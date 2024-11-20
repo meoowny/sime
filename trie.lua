@@ -202,6 +202,10 @@ function Datrie:range_query(prefix)
   return Iterator.new(self, state)
 end
 
+function Datrie:end_iter()
+  return Iterator.new(self)
+end
+
 ---
 --- Getter
 ---
@@ -250,10 +254,15 @@ end
 
 function Iterator:step(byte)
   local state = table.remove(self.stack)
-  if state == nil then return end
+  if state == nil then return self end
   local next_state = self.trie:step(state, byte)
-  if next_state == nil then return end
   table.insert(self.stack, next_state)
+  return self
+end
+
+function Iterator:move(byte)
+  self:step(byte)
+  self.root_state = self.stack[#self.stack]
   return self
 end
 
@@ -270,7 +279,7 @@ function Iterator:next()
       ::continue::
     end
 
-    local current_state = self.stack[#self.stack]
+    local current_state = self:peek()
     if current_state == nil or self.trie:is_leaf(current_state) then
       return current_state
     end
@@ -292,12 +301,21 @@ function Iterator:each(func)
   end
 end
 
-function Iterator:clear()
-  for k in ipairs(self.stack) do self.stack[k] = nil end
+function Iterator:peek()
+  return self.stack[#self.stack]
+end
+
+function Iterator:nth(n)
+  return self:skip(n):peek()
+end
+
+function Iterator:is_consumed()
+  return #self.stack == 0
 end
 
 function Iterator:reset()
   self.stack = { self.root_state }
+  return self
 end
 
 return Datrie

@@ -1,6 +1,30 @@
 local datrie = require "trie"
 
 ---
+--- General Function
+---
+
+-- TODO: characters filter
+
+-- For output the original input chars
+local function normal_process(state, env, _, output)
+  output.output = nil
+  output.confirm = true
+  env:reset()
+  return state
+end
+
+local function loadCandidate(env, output)
+  for i = 1, env.page_size do
+    local state = env.candidate:next()
+    if state == nil then break end
+    -- local v = self.db:get_value(state, ' ')
+    local char = string.char(unpack(env.db:get_value(state, ' ')))
+    output.display[i] = char
+  end
+end
+
+---
 --- 1. 码表加载模块
 ---
 
@@ -9,32 +33,27 @@ local datrie = require "trie"
 local Dict = {}
 
 function Dict:renewCandidate(env, output)
-  -- 根据使用的码表 im 读取不同的文件
-  local limit = 25
-  local offset = 0
-  local fuzzy = true
-
-  local iter = self.db:range_query(env.input .. (fuzzy and '' or ' '))
+  local iter = self.db:range_query(env.input)
   if iter == nil then
     print("Query failed.")
     return nil
   end
+  env.candidate = iter
 
-  iter:skip(offset)
-  for index = 1, limit do
-    local state = iter:next()
-    if state == nil then break end
-    -- local v = self.db:get_value(state, ' ')
-    local char = string.char(unpack(self.db:get_value(state, ' ')))
+  loadCandidate(env, output)
+end
 
-    env.candidate[index] = char
-    env.candidate_size = index
+function Dict:refineCandidate(env, byte, output)
+  env.candidate:reset():move(byte)
+  loadCandidate(env, output)
+end
 
-    local displayId = index + offset - env.page_offset
-    if displayId <= env.page_size and displayId > 0 then
-      output.display[displayId] = char
-    end
-  end
+function Dict:end_iter()
+  return self.db:end_iter()
+end
+
+function Dict:get_value(state, delimiter)
+  return self.db:get_value(state, delimiter)
 end
 
 ---comment
@@ -42,7 +61,6 @@ end
 ---@param db_mode "r"|"w"
 ---@return Dict
 function Dict.new(dict_path, db_mode)
-  -- TODO: config for r or w mode
   local trie = datrie.new(dict_path, db_mode)
   assert(trie, "Lookup table open failed.")
 
@@ -56,20 +74,6 @@ end
 local EmptyState = {}
 local ChineseState = {}
 local TmpEnState = {}
-
----
---- General Function
----
-
--- TODO: characters filter
-
--- For output the original input chars
-local function normal(state, env, _, output)
-  output.output = nil
-  output.confirm = true
-  env:reset()
-  return state
-end
 
 ---
 --- Empty Mode
@@ -96,12 +100,16 @@ function EmptyState:letter(env, input, output)
     self:select(env, input, output)
   end
 
+  local is_new_input = env.input == ''
   env.page_offset = 0
-  -- TODO: if page_offset ~= 0, reset candidate
   env.input = env.input .. input
 
   output.input = env.input
-  env.db:renewCandidate(env, output)
+  if is_new_input then
+    env.db:renewCandidate(env, output)
+  else
+    env.db:refineCandidate(env, input:byte(1), output)
+  end
   return ChineseState
 end
 
@@ -175,7 +183,8 @@ end
 
 function ChineseState:select(env, input, output)
   local index = env.page_offset + (input and input.id or 1)
-  local selected_char = index <= env.candidate_size and env.candidate[index] or ''
+  local state = env.candidate:reset():nth(index)
+  local selected_char = state and string.char(unpack(env.db:get_value(state, ' '))) or ''
   env:reset()
   output:reset()
 
@@ -202,6 +211,7 @@ function ChineseState:backspace(env, _, output)
     output.output = ''
     return EmptyState
   else
+    env.page_offset = 0
     env.db:renewCandidate(env, output)
     output.input = env.input
     return ChineseState
@@ -216,18 +226,17 @@ function ChineseState:enter(env, _, output)
 end
 
 function ChineseState:page(env, input, output)
-  if input and input.isUp and env.candidate_size >= (env.page_offset + env.page_size + 1) or not input then
+  if (not input or input.isUp) and not env.candidate:is_consumed() then
     env.page_offset = env.page_offset + env.page_size
-  elseif input and not input.isUp and env.page_offset > 0 then
-    env.page_offset = env.page_offset - env.page_size
+  else
+    if input and not input.isUp and env.page_offset > 0 then
+      env.page_offset = env.page_offset - env.page_size
+    end
+    env.candidate:reset():skip(env.page_offset)
   end
 
-  local offset = env.page_offset
   output.input = env.input
-  for i = 1, env.page_size do
-    -- TODO: use new update candidate function?
-    output.display[i] = (offset + i) <= env.candidate_size and env.candidate[offset + i] or nil
-  end
+  loadCandidate(env, output)
   return ChineseState
 end
 
@@ -239,7 +248,7 @@ TmpEnState.config = {
   ['/'] = { 'punc' }, [' '] = { 'punc' }, ['\n'] = { 'toEmpty' }, [':'] = { 'toCmd' }, ['\027'] = { 'toEmpty' }
 }
 
-TmpEnState.toCmd = normal
+TmpEnState.toCmd = normal_process
 
 function TmpEnState:toEmpty(_, _, output)
   output.confirm = true
@@ -285,6 +294,10 @@ end
 --- Interface
 ---
 
+---comment
+---@param db Dict
+---@param user_config table
+---@return fun(input: string):Output
 local function im_generator(db, user_config)
   local fsm = EmptyState
   -- @param page_offset: work with display and candidate, which range of
@@ -300,16 +313,14 @@ local function im_generator(db, user_config)
     input = '',
     page_offset = 0,
     page_size = 5,
-    candidate_size = 0,
     -- TODO: replace table with iter
-    candidate = {},
+    candidate = db:end_iter(),
 
     reset = function(self)
       self.number_prefix = false
       self.input = ''
       self.page_offset = 0
-      self.candidate_size = 0
-      for k in pairs(self.candidate) do self.candidate[k] = nil end
+      self.candidate:reset()
     end,
   }
 
@@ -317,7 +328,7 @@ local function im_generator(db, user_config)
   return function(input)
     local output = Output.new()
     local func = fsm.config[input] or {}
-    local f = func[1] and fsm[func[1]] or normal
+    local f = func[1] and fsm[func[1]] or normal_process
     fsm = f(fsm, env, func.params or input, output)
     return output
   end
@@ -364,11 +375,9 @@ local function handler(im, input)
     local output = im(ch)
 
     for k, _ in pairs(popup_bar) do popup_bar[k] = nil end
-    local i = 1
-    popup_bar[i] = { string.format("%-4s", output.input or ''), "PmenuSel" }
-    for _, v in ipairs(output.display) do
-      i = i + 1
-      popup_bar[i] = { ' ' .. tostring(i - 1) .. ' ' .. v, "Pmenu" }
+    popup_bar[1] = { string.format("%-4s", output.input or ''), "PmenuSel" }
+    for i, v in ipairs(output.display) do
+      popup_bar[i + 1] = { ' ' .. tostring(i) .. ' ' .. v, "Pmenu" }
     end
 
     -- Get cursor position

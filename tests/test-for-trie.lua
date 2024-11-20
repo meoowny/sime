@@ -11,11 +11,16 @@ local trie = datrie.new"db"
   print(trie:has_prefix"aabb", trie:contain "aabb")
 --end
 
-local iter = trie:range_query("ppt")
+local iter = trie:range_query("pp")
 ---[[
 iter:each(function (state)
   print(state .. ": " .. string.char(unpack(trie:get_value(state))))
 end)
 --]]
+iter:reset():step(string.byte('p')):reset():step(string.byte('p'))
+print("Reset")
+iter:each(function (state)
+  print(state .. ": " .. string.char(unpack(trie:get_value(state))))
+end)
 
 trie:close()
