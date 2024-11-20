@@ -13,14 +13,14 @@ local trie = datrie.new"db"
 
 local iter = trie:range_query("pp")
 ---[[
-iter:each(function (state)
+for state in iter.next, iter do
   print(state .. ": " .. string.char(unpack(trie:get_value(state))))
-end)
+end
 --]]
-iter:reset():step(string.byte('p')):reset():step(string.byte('p'))
+iter:reset():move(string.byte('p')):reset():step(string.byte('p'))
 print("Reset")
-iter:each(function (state)
+for state in iter.next, iter do
   print(state .. ": " .. string.char(unpack(trie:get_value(state))))
-end)
+end
 
 trie:close()

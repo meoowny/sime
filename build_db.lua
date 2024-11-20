@@ -19,3 +19,4 @@ for line in io.lines('./yuhao.txt') do
 end
 
 trie:dump"db"
+-- vim: set tw=75 ts=2 sw=2 nu nuw=4 list lcs=eol\:$:

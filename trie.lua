@@ -1,5 +1,4 @@
 local array = require "farray"
-local abs = math.abs
 
 ---@class Datrie
 ---@field private base Farray|Marray
@@ -17,12 +16,9 @@ local Iterator = {}
 ---@param mode? "r"|"w"
 ---@return Datrie
 function Datrie.new(db_path, mode)
-  local Array = array.farray
-  if mode == "w" then
-    Array = array.marray
-  end
-  local base = Array.open(vim.fs.joinpath((db_path or ""), "trie.base"), { 1 })
-  local check = Array.open(vim.fs.joinpath((db_path or ""), "trie.check"), { Datrie.ROOT_CHECK })
+  local Array = mode == "w" and array.marray or array.farray
+  local base = Array.open((db_path or "") .. "/trie.base", { 1 })
+  local check = Array.open((db_path or "") .. "/trie.check", { Datrie.ROOT_CHECK })
   return setmetatable({ base = base, check = check }, { __index = Datrie })
 end
 
@@ -31,12 +27,13 @@ function Datrie:close()
   self.check:close()
 end
 
+local counter = 0
 function Datrie:dump(path)
   -- BUG: unused __len
   print(#self.base, self.base.type)
-  local farray = array.farray
-  farray.dump(vim.fs.joinpath((path or ""), "trie.base"), self.base:to_array()):close()
-  farray.dump(vim.fs.joinpath((path or ""), "trie.check"), self.check:to_array()):close()
+  print(counter)
+  array.farray.dump((path or "") .. "/trie.base", self.base:to_array()):close()
+  array.farray.dump((path or "") .. "/trie.check", self.check:to_array()):close()
 end
 
 function Datrie:is_spare(state)
@@ -63,8 +60,7 @@ end
 ---@param byte integer
 ---@return integer?
 function Datrie:step(state, byte)
-  -- base[state] maybe nil, which causes abs panic
-  local next_state = abs(self.base[state]) + byte
+  local next_state = math.abs(self.base[state]) + byte
   if self:is_spare(next_state) then
     return nil
   elseif self.check[next_state] ~= state then
@@ -87,11 +83,11 @@ function Datrie:insert(init_state, value)
 end
 
 function Datrie:insert_byte(state, byte)
-  local next_state = abs(self.base[state]) + byte
+  local next_state = math.abs(self.base[state]) + byte
 
   if self:is_spare(next_state) then
     self.check[next_state] = state
-    self.base[next_state] = abs(self.base[state])
+    self.base[next_state] = math.abs(self.base[state])
   elseif self.check[next_state] ~= state then
     local new_base = self:find_available_base(state, byte)
 
@@ -106,40 +102,45 @@ function Datrie:insert_byte(state, byte)
 end
 
 function Datrie:find_available_base(state, byte)
-  local new_base = abs(self.base[state])
-  while not self:is_usable(state, new_base, byte) do
+  local new_base = math.abs(self.base[state]) + 1
+  local child_bytes = self:get_child_bytes(state)
+  while byte and not self:is_spare(new_base + byte) or not self:is_usable(child_bytes, new_base) do
     new_base = new_base + 1
   end
   return new_base
 end
 
-function Datrie:is_usable(state, new_base, byte)
-  local origin_base = abs(self.base[state])
+function Datrie:get_child_bytes(state)
+  local result = {}
+  local origin_base = math.abs(self.base[state])
   for child_state = origin_base, origin_base + 256 do
-    if self.check[child_state] ~= state then
-      goto continue
+    if self.check[child_state] == state then
+      local byte = child_state - origin_base
+      table.insert(result, byte)
     end
-    local b = (child_state - origin_base)
-    local new_state = new_base + b
+  end
+  return result
+end
+
+function Datrie:is_usable(child_bytes, new_base)
+  for _, byte in ipairs(child_bytes) do
+    local new_state = new_base + byte
     if not self:is_spare(new_state) then
       return false
     end
-    ::continue::
   end
-  local new_state = new_base + byte
-  return self:is_spare(new_state)
+  return true
 end
 
 function Datrie:rebase(state, new_base)
-  local old_base = abs(self.base[state])
+  counter = counter + 1
+  local old_base = math.abs(self.base[state])
   for byte = 256, 0, -1 do
     local old_state = old_base + byte
-    if self.check[old_state] ~= state then
-      goto continue
+    if self.check[old_state] == state then
+      local new_state = new_base + byte
+      self:migrate(old_state, new_state, state)
     end
-    local new_state = new_base + byte
-    self:migrate(old_state, new_state, state)
-    ::continue::
   end
   local is_leaf = self:is_leaf(state)
   self.base[state] = new_base
@@ -153,7 +154,7 @@ function Datrie:migrate(old_state, new_state, parent_state)
   self.base[new_state] = old_base
   self.check[new_state] = parent_state
 
-  old_base = abs(old_base)
+  old_base = math.abs(old_base)
   for state = old_base, old_base + 256 do
     if self.check[state] == old_state then
       self.check[state] = new_state
@@ -178,6 +179,7 @@ end
 ---
 
 function Datrie:walk(prefix)
+  if prefix == nil then return end
   local state = self.INITIAL_STATE
   for _, byte in ipairs { prefix:byte(1, -1) } do
     local next_state = self:step(state, byte)
@@ -202,10 +204,6 @@ function Datrie:range_query(prefix)
   return Iterator.new(self, state)
 end
 
-function Datrie:end_iter()
-  return Iterator.new(self)
-end
-
 ---
 --- Getter
 ---
@@ -214,7 +212,7 @@ function Datrie:count(state)
   local count = 0
   local base = self.base[state]
   if base == nil then return 0 end
-  base = abs(base)
+  base = math.abs(base)
   for i = base, base + 256 do
     if self.check[i] == state then
       count = count + 1
@@ -226,7 +224,7 @@ end
 function Datrie:get_byte(state)
   local parent = self.check[state]
   if parent == nil or parent == 0 then return end
-  local base = abs(self.base[parent])
+  local base = math.abs(self.base[parent])
   return state - base
 end
 
@@ -272,11 +270,9 @@ function Iterator:next()
     if state == nil then return end
     for byte = 256, 0, -1 do
       local next_state = self.trie:step(state, byte)
-      if next_state == nil then
-        goto continue
+      if next_state ~= nil then
+        table.insert(self.stack, next_state)
       end
-      table.insert(self.stack, next_state)
-      ::continue::
     end
 
     local current_state = self:peek()
@@ -293,20 +289,8 @@ function Iterator:skip(n)
   return self
 end
 
----comment
----@param func fun(state: integer)
-function Iterator:each(func)
-  for state in self.next, self do
-    func(state)
-  end
-end
-
 function Iterator:peek()
   return self.stack[#self.stack]
-end
-
-function Iterator:nth(n)
-  return self:skip(n):peek()
 end
 
 function Iterator:is_consumed()
@@ -319,3 +303,4 @@ function Iterator:reset()
 end
 
 return Datrie
+-- vim: set tw=75 ts=2 sw=2 nu nuw=4 list lcs=eol\:$:

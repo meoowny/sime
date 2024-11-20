@@ -14,11 +14,11 @@ local function normal_process(state, env, _, output)
   return state
 end
 
-local function loadCandidate(env, output)
+local function load_candidate(env, output)
   for i = 1, env.page_size do
     local state = env.candidate:next()
     if state == nil then break end
-    -- local v = self.db:get_value(state, ' ')
+    -- local char = self.db:get_value(state, ' ')
     local char = string.char(unpack(env.db:get_value(state, ' ')))
     output.display[i] = char
   end
@@ -40,16 +40,16 @@ function Dict:renewCandidate(env, output)
   end
   env.candidate = iter
 
-  loadCandidate(env, output)
+  load_candidate(env, output)
 end
 
 function Dict:refineCandidate(env, byte, output)
   env.candidate:reset():move(byte)
-  loadCandidate(env, output)
+  load_candidate(env, output)
 end
 
 function Dict:end_iter()
-  return self.db:end_iter()
+  return self.db:range_query()
 end
 
 function Dict:get_value(state, delimiter)
@@ -183,7 +183,7 @@ end
 
 function ChineseState:select(env, input, output)
   local index = env.page_offset + (input and input.id or 1)
-  local state = env.candidate:reset():nth(index)
+  local state = env.candidate:reset():skip(index):peek()
   local selected_char = state and string.char(unpack(env.db:get_value(state, ' '))) or ''
   env:reset()
   output:reset()
@@ -236,7 +236,7 @@ function ChineseState:page(env, input, output)
   end
 
   output.input = env.input
-  loadCandidate(env, output)
+  load_candidate(env, output)
   return ChineseState
 end
 
@@ -305,7 +305,6 @@ local function im_generator(db, user_config)
   -- @param candidate: all output items.
   local env = {
     db = db,
-    -- TODO: buffer and offset
     punc = user_config.punc,
     number_prefix = false,
     punc_state = {},
@@ -313,7 +312,6 @@ local function im_generator(db, user_config)
     input = '',
     page_offset = 0,
     page_size = 5,
-    -- TODO: replace table with iter
     candidate = db:end_iter(),
 
     reset = function(self)
@@ -340,7 +338,7 @@ end
 
 local db
 local config = {
-  db_path = vim.fs.joinpath(vim.fn.stdpath('config').."", 'sime.txt'),
+  db_path = vim.fn.stdpath('config') .. '/sime.txt',
   db_mode = 'r',
   im_name = "sime", -- table name
   punc = {        -- punc should include as much as keys
