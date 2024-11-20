@@ -291,8 +291,7 @@ end
 
 function Iterator:clear()
   self.root_state = nil
-  self.stack = {}
-  return self
+  return self:reset()
 end
 
 return Datrie
