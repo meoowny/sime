@@ -21,6 +21,7 @@ local function load_candidate(env, output)
     -- local char = self.db:get_value(state, ' ')
     local char = string.char(unpack(env.db:get_value(state, ' ')))
     output.display[i] = char
+    env.display[i] = char
   end
 end
 
@@ -182,9 +183,8 @@ function ChineseState:punc(env, input, output)
 end
 
 function ChineseState:select(env, input, output)
-  local index = env.page_offset + (input and input.id or 1)
-  local state = env.candidate:reset():skip(index):peek()
-  local selected_char = state and string.char(unpack(env.db:get_value(state, ' '))) or ''
+  local index = (input and input.id or 1)
+  local selected_char = env.display[index] or ''
   env:reset()
   output:reset()
 
@@ -313,12 +313,14 @@ local function im_generator(db, user_config)
     page_offset = 0,
     page_size = 5,
     candidate = db:end_iter(),
+    display = {},
 
     reset = function(self)
       self.number_prefix = false
       self.input = ''
       self.page_offset = 0
-      self.candidate:reset()
+      self.candidate:clear()
+      self.display = {}
     end,
   }
 

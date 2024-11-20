@@ -289,5 +289,11 @@ function Iterator:reset()
   return self
 end
 
+function Iterator:clear()
+  self.root_state = nil
+  self.stack = {}
+  return self
+end
+
 return Datrie
 -- vim: set tw=75 ts=2 sw=2 nu nuw=4 list lcs=eol\:$:
