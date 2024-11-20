@@ -11,7 +11,6 @@ local Datrie = { INITIAL_STATE = 1, ROOT_CHECK = -2 }
 ---@field private root_state integer
 local Iterator = {}
 
----comment
 ---@param db_path string?
 ---@param mode? "r"|"w"
 ---@return Datrie
@@ -55,7 +54,6 @@ function Datrie:mark_leaf(state)
   end
 end
 
----comment
 ---@param state integer
 ---@param byte integer
 ---@return integer?
@@ -110,18 +108,6 @@ function Datrie:find_available_base(state, byte)
   return new_base
 end
 
-function Datrie:get_child_bytes(state)
-  local result = {}
-  local origin_base = math.abs(self.base[state])
-  for child_state = origin_base, origin_base + 256 do
-    if self.check[child_state] == state then
-      local byte = child_state - origin_base
-      table.insert(result, byte)
-    end
-  end
-  return result
-end
-
 function Datrie:is_usable(child_bytes, new_base)
   for _, byte in ipairs(child_bytes) do
     local new_state = new_base + byte
@@ -167,7 +153,7 @@ end
 function Datrie:push(key, value)
   local state = self:insert(self.INITIAL_STATE, key)
   state = self:insert(state, ' ')
-  state = self:insert_byte(state, self:count(state))
+  state = self:insert_byte(state, #self:get_child_bytes(state))
   state = self:insert(state, ' ')
   state = self:insert(state, value)
   self:mark_leaf(state)
@@ -180,11 +166,11 @@ end
 
 function Datrie:walk(prefix)
   if prefix == nil then return end
+  ---@type integer?
   local state = self.INITIAL_STATE
   for _, byte in ipairs { prefix:byte(1, -1) } do
-    local next_state = self:step(state, byte)
-    if next_state == nil then return end
-    state = next_state
+    if state == nil then break end
+    state = self:step(state, byte)
   end
   return state
 end
@@ -208,17 +194,18 @@ end
 --- Getter
 ---
 
-function Datrie:count(state)
-  local count = 0
+function Datrie:get_child_bytes(state)
+  local result = {}
   local base = self.base[state]
-  if base == nil then return 0 end
+  if base == nil then return result end
   base = math.abs(base)
-  for i = base, base + 256 do
-    if self.check[i] == state then
-      count = count + 1
+  for child_state = base, base + 256 do
+    if self.check[child_state] == state then
+      local byte = child_state - base
+      table.insert(result, byte)
     end
   end
-  return count
+  return result
 end
 
 function Datrie:get_byte(state)
