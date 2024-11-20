@@ -2,3 +2,5 @@
 *.base
 *.check
 *.tar.gz
+dist/
+db/

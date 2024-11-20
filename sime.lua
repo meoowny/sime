@@ -57,7 +57,7 @@ local TmpEnState = {}
 -- TODO: characters filter
 
 -- For output the original input chars
-local function normal(state, env, input, output, params)
+local function normal(state, env, _, output)
   output.output = nil
   output.confirm = true
   env:reset()
@@ -67,7 +67,8 @@ end
 -- Return a callback function of the db:handleCandidate
 local function updateCandidate(env, output)
   local index = 0
-  return function(code, char)
+  -- code, char
+  return function(_, char)
     index = index + 1
     env.candidate[index] = char
     env.candidate_size = index
@@ -112,7 +113,7 @@ function EmptyState:letter(env, input, output)
   return ChineseState
 end
 
-function EmptyState:number(env, input, output)
+function EmptyState:number(env, _, output)
   env.number_prefix = true
   output.confirm = true
   output.output = nil
@@ -141,7 +142,7 @@ function EmptyState:punc(env, input, output)
   return EmptyState
 end
 
-function EmptyState:toTmpEn(env, input, output)
+function EmptyState:toTmpEn(env, _, output)
   output.confirm = true
   env.number_prefix = false
   return TmpEnState
@@ -180,8 +181,8 @@ function ChineseState:punc(env, input, output)
   return EmptyState
 end
 
-function ChineseState:select(env, input, output, params)
-  local index = env.page_offset + (params and params.id or 1)
+function ChineseState:select(env, input, output)
+  local index = env.page_offset + (input and input.id or 1)
   local selected_char = index <= env.candidate_size and env.candidate[index] or ''
   env:reset()
   output:reset()
@@ -191,13 +192,13 @@ function ChineseState:select(env, input, output, params)
   return EmptyState
 end
 
-function ChineseState:clear(env, input, output)
+function ChineseState:clear(env, _, output)
   output.confirm = true
   env:reset()
   return EmptyState
 end
 
-function ChineseState:backspace(env, input, output)
+function ChineseState:backspace(env, _, output)
   local len = #env.input
   if len ~= 0 then
     env.input = env.input:sub(1, -2)
@@ -215,17 +216,17 @@ function ChineseState:backspace(env, input, output)
   end
 end
 
-function ChineseState:enter(env, input, output)
+function ChineseState:enter(env, _, output)
   output.output = env.input
   output.confirm = true
   env:reset()
   return EmptyState
 end
 
-function ChineseState:page(env, input, output, params)
-  if params and params.isUp and env.candidate_size >= (env.page_offset + env.page_size + 1) or not params then
+function ChineseState:page(env, input, output)
+  if input and input.isUp and env.candidate_size >= (env.page_offset + env.page_size + 1) or not input then
     env.page_offset = env.page_offset + env.page_size
-  elseif params and not params.isUp and env.page_offset > 0 then
+  elseif input and not input.isUp and env.page_offset > 0 then
     env.page_offset = env.page_offset - env.page_size
   end
 
@@ -247,7 +248,7 @@ TmpEnState.config = {
 
 TmpEnState.toCmd = normal
 
-function TmpEnState:toEmpty(env, input, output)
+function TmpEnState:toEmpty(_, _, output)
   output.confirm = true
   return EmptyState
 end
@@ -317,7 +318,7 @@ local function im_generator(db, user_config)
     output:reset()
     local func = fsm.config[input] or {}
     local f = func[1] and fsm[func[1]] or normal
-    fsm = f(fsm, env, input, output, func.params)
+    fsm = f(fsm, env, func.params or input, output)
     return output
   end
 end
