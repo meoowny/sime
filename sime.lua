@@ -8,25 +8,32 @@ local datrie = require "trie"
 ---@field private db Datrie
 local Dict = {}
 
-function Dict:handleCandidate(str, func, opts)
+function Dict:renewCandidate(env, output)
   -- 根据使用的码表 im 读取不同的文件
-  local limit = opts and opts.limit or 25
-  local offset = opts and opts.offset or 0
-  local fuzzy = opts and opts.fuzzy or true
+  local limit = 25
+  local offset = 0
+  local fuzzy = true
 
-  local iter = self.db:range_query(str .. (fuzzy and '' or ' '))
+  local iter = self.db:range_query(env.input .. (fuzzy and '' or ' '))
   if iter == nil then
     print("Query failed.")
     return nil
   end
 
   iter:skip(offset)
-  for _ = 1, limit do
+  for index = 1, limit do
     local state = iter:next()
     if state == nil then break end
     -- local v = self.db:get_value(state, ' ')
-    local v = string.char(unpack(self.db:get_value(state, ' ')))
-    func(str, v)
+    local char = string.char(unpack(self.db:get_value(state, ' ')))
+
+    env.candidate[index] = char
+    env.candidate_size = index
+
+    local displayId = index + offset - env.page_offset
+    if displayId <= env.page_size and displayId > 0 then
+      output.display[displayId] = char
+    end
   end
 end
 
@@ -64,7 +71,8 @@ local function normal(state, env, _, output)
   return state
 end
 
--- Return a callback function of the db:handleCandidate
+-- Return a callback function of the db:renewCandidate
+--[[
 local function updateCandidate(env, output)
   local index = 0
   -- code, char
@@ -79,6 +87,7 @@ local function updateCandidate(env, output)
     end
   end
 end
+--]]
 
 ---
 --- Empty Mode
@@ -109,7 +118,7 @@ function EmptyState:letter(env, input, output)
   env.input = env.input .. input
 
   output.input = env.input
-  env.db:handleCandidate(env.input, updateCandidate(env, output))
+  env.db:renewCandidate(env, output)
   return ChineseState
 end
 
@@ -210,7 +219,7 @@ function ChineseState:backspace(env, _, output)
     output.output = ''
     return EmptyState
   else
-    env.db:handleCandidate(env.input, updateCandidate(env, output))
+    env.db:renewCandidate(env, output)
     output.input = env.input
     return ChineseState
   end
@@ -233,6 +242,7 @@ function ChineseState:page(env, input, output)
   local offset = env.page_offset
   output.input = env.input
   for i = 1, env.page_size do
+    -- TODO: use new update candidate function?
     output.display[i] = (offset + i) <= env.candidate_size and env.candidate[offset + i] or nil
   end
   return ChineseState
@@ -259,11 +269,44 @@ function TmpEnState:punc(env, input, output)
 end
 
 ---
+--- Output
+---
+
+---@class Output
+---@field input string?: what codes user input. See usage below.
+---@field output string?: nil for origin input and '' for empty output, when confirm is true the output is written on the screen
+---@field confirm boolean: whether the output should be written.
+---@field display string[]: items to be displayed, include items to be selected and input chars.
+---
+---confirm = true and output = nil means the origin input will be written
+---confirm = true and input = nil means the IMInserted should be triggered
+local Output = {}
+
+function Output.new()
+  return setmetatable({
+    input = nil,
+    output = '',
+    confirm = false,
+    display = {},
+  }, { __index = Output })
+end
+
+function Output:reset()
+  self.input = nil
+  self.output = ''
+  self.confirm = false
+  for k in pairs(self.display) do self.display[k] = nil end
+end
+
+---
 --- Interface
 ---
 
 local function im_generator(db, user_config)
   local fsm = EmptyState
+  -- @param page_offset: work with display and candidate, which range of
+  --                    candidate items will be displayed.
+  -- @param candidate: all output items.
   local env = {
     db = db,
     -- TODO: buffer and offset
@@ -286,36 +329,9 @@ local function im_generator(db, user_config)
       for k in pairs(self.candidate) do self.candidate[k] = nil end
     end,
   }
-  -- @param output: nil for origin input and '' for empty output, when
-  --                confirm is true the output is written on the screen.
-  -- @param confirm: whether the output should be written.
-  -- @param page_offset: work with display and candidate, which range of
-  --                    candidate items will be displayed.
-  --                    (moved to the env)
-  -- @param candidate: all output items.
-  --                   (moved to the env)
-  -- @param display: items to be displayed, include items to be selected
-  --                 and input chars.
-  -- @param input: what codes user input. See usage below.
-  --
-  -- confirm = true and output = nil means the origin input will be written
-  -- confirm = true and input = nil means the IMInserted should be
-  --   triggered.
-  local output = {
-    input = nil,
-    output = '',
-    confirm = false,
-    display = {}, -- include input item to display
-    reset = function(self)
-      self.input = nil
-      self.output = ''
-      self.confirm = false
-      for k in pairs(self.display) do self.display[k] = nil end
-    end,
-  }
 
   return function(input)
-    output:reset()
+    local output = Output.new()
     local func = fsm.config[input] or {}
     local f = func[1] and fsm[func[1]] or normal
     fsm = f(fsm, env, func.params or input, output)
@@ -360,6 +376,7 @@ local popup_opts = {
 local function handler(im, input)
   local ch = convert[input] or input
   return function()
+    ---@type Output
     local output = im(ch)
 
     for k, _ in pairs(popup_bar) do popup_bar[k] = nil end
