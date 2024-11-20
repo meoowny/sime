@@ -71,24 +71,6 @@ local function normal(state, env, _, output)
   return state
 end
 
--- Return a callback function of the db:renewCandidate
---[[
-local function updateCandidate(env, output)
-  local index = 0
-  -- code, char
-  return function(_, char)
-    index = index + 1
-    env.candidate[index] = char
-    env.candidate_size = index
-
-    local displayId = index - env.page_offset
-    if displayId <= env.page_size and displayId > 0 then
-      output.display[displayId] = char
-    end
-  end
-end
---]]
-
 ---
 --- Empty Mode
 ---
@@ -115,6 +97,7 @@ function EmptyState:letter(env, input, output)
   end
 
   env.page_offset = 0
+  -- TODO: if page_offset ~= 0, reset candidate
   env.input = env.input .. input
 
   output.input = env.input
@@ -130,7 +113,7 @@ function EmptyState:number(env, _, output)
 end
 
 function EmptyState:punc(env, input, output)
-  local punc = env.config.punc
+  local punc = env.punc
   output.confirm = true
 
   -- TODO: add an origin-output puncs table
@@ -310,7 +293,7 @@ local function im_generator(db, user_config)
   local env = {
     db = db,
     -- TODO: buffer and offset
-    config = user_config,
+    punc = user_config.punc,
     number_prefix = false,
     punc_state = {},
 
@@ -330,6 +313,7 @@ local function im_generator(db, user_config)
     end,
   }
 
+  ---@type fun(input: string): Output
   return function(input)
     local output = Output.new()
     local func = fsm.config[input] or {}
@@ -345,9 +329,9 @@ end
 
 local db
 local config = {
-  db_path = vim.fn.stdpath('config') .. 'sime.txt',
+  db_path = vim.fs.joinpath(vim.fn.stdpath('config').."", 'sime.txt'),
   db_mode = 'r',
-  im_name = "yu", -- table name
+  im_name = "sime", -- table name
   punc = {        -- punc should include as much as keys
     [' '] = ' ', ['\t'] = '\t', ['`'] = '`', ['~'] = '·',
     ['.'] = '。', [','] = '，', ['/'] = '/', [';'] = '；', ['\''] = { '‘', '’' },
@@ -402,7 +386,7 @@ local function handler(im, input)
 end
 
 ---
---- Plugin Setup(TODO: lazy load)
+--- Plugin Setup
 ---
 
 local function bufSetup(user_config)
