@@ -59,9 +59,7 @@ end
 ---@return integer?
 function Datrie:step(state, byte)
   local next_state = math.abs(self.base[state]) + byte
-  if self:is_spare(next_state) then
-    return nil
-  elseif self.check[next_state] ~= state then
+  if self:is_spare(next_state) or self.check[next_state] ~= state then
     return nil
   else
     return next_state
@@ -81,27 +79,40 @@ function Datrie:insert(init_state, value)
 end
 
 function Datrie:insert_byte(state, byte)
-  local next_state = math.abs(self.base[state]) + byte
+  local next_base = math.abs(self.base[state])
+  local next_state = next_base + byte
 
   if self:is_spare(next_state) then
     self.check[next_state] = state
-    self.base[next_state] = math.abs(self.base[state])
+    self.base[next_state] = next_base
   elseif self.check[next_state] ~= state then
-    local new_base = self:find_available_base(state, byte)
+    local conflict_state = self.check[next_state]
 
-    self:rebase(state, new_base)
-    next_state = new_base + byte
+    local child_bytes = self:get_child_bytes(state)
+    local conflict_child_bytes = self:get_child_bytes(conflict_state)
+    local conflict_bytes_len = #conflict_child_bytes
 
-    self.check[next_state] = state
-    self.base[next_state] = new_base
+    if self.check[state] ~= conflict_state and conflict_bytes_len < #child_bytes then
+      if conflict_bytes_len > 0 then
+        local new_base = self:find_available_base(conflict_state, conflict_child_bytes)
+        self:rebase(conflict_state, new_base)
+      end
+      self.check[next_state] = state
+      self.base[next_state] = next_base
+    else
+      next_base = self:find_available_base(state, child_bytes, byte)
+      self:rebase(state, next_base)
+      next_state = next_base + byte
+      self.check[next_state] = state
+      self.base[next_state] = next_base
+    end
   end
 
   return next_state
 end
 
-function Datrie:find_available_base(state, byte)
+function Datrie:find_available_base(state, child_bytes, byte)
   local new_base = math.abs(self.base[state]) + 1
-  local child_bytes = self:get_child_bytes(state)
   while byte and not self:is_spare(new_base + byte) or not self:is_usable(child_bytes, new_base) do
     new_base = new_base + 1
   end
@@ -119,7 +130,6 @@ function Datrie:is_usable(child_bytes, new_base)
 end
 
 function Datrie:rebase(state, new_base)
-  counter = counter + 1
   local old_base = math.abs(self.base[state])
   for byte = 256, 0, -1 do
     local old_state = old_base + byte
@@ -136,6 +146,7 @@ function Datrie:rebase(state, new_base)
 end
 
 function Datrie:migrate(old_state, new_state, parent_state)
+  counter = counter + 1
   local old_base = self.base[old_state]
   self.base[new_state] = old_base
   self.check[new_state] = parent_state
@@ -151,11 +162,9 @@ function Datrie:migrate(old_state, new_state, parent_state)
 end
 
 function Datrie:push(key, value)
-  local state = self:insert(self.INITIAL_STATE, key)
-  state = self:insert(state, ' ')
+  local state = self:insert(self.INITIAL_STATE, key .. ' ')
   state = self:insert_byte(state, #self:get_child_bytes(state))
-  state = self:insert(state, ' ')
-  state = self:insert(state, value)
+  state = self:insert(state, ' ' .. value)
   self:mark_leaf(state)
   return state
 end
