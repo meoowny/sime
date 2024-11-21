@@ -1,8 +1,8 @@
 local array = require "farray"
 
 ---@class Datrie
----@field private base Farray|Marray
----@field private check Farray|Marray
+---@field private base Farray|Marray|Warray
+---@field private check Farray|Marray|Warray
 local Datrie = { INITIAL_STATE = 1, ROOT_CHECK = -2 }
 
 ---@class Iterator
@@ -12,10 +12,10 @@ local Datrie = { INITIAL_STATE = 1, ROOT_CHECK = -2 }
 local Iterator = {}
 
 ---@param db_path string?
----@param mode? "r"|"w"
+---@param mode? "f"|"r"|"w"
 ---@return Datrie
 function Datrie.new(db_path, mode)
-  local Array = mode == "w" and array.marray or array.farray
+  local Array = mode == "w" and array.marray or mode == "r" and array.warray or array.farray
   local base = Array.open((db_path or "") .. "/trie.base", { 1 })
   local check = Array.open((db_path or "") .. "/trie.check", { Datrie.ROOT_CHECK })
   return setmetatable({ base = base, check = check }, { __index = Datrie })

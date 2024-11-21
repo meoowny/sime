@@ -53,9 +53,8 @@ function Dict:get_value(state, delimiter)
   return self.db:get_value(state, delimiter)
 end
 
----comment
 ---@param dict_path string
----@param db_mode "r"|"w"
+---@param db_mode "f"|"r"|"w"
 ---@return Dict
 function Dict.new(dict_path, db_mode)
   local trie = datrie.new(dict_path, db_mode)
@@ -284,7 +283,6 @@ end
 --- Interface
 ---
 
----comment
 ---@param db Dict
 ---@param user_config table
 ---@return fun(input: string):Output

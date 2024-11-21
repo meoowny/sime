@@ -22,10 +22,10 @@ function Farray.dumpInt(num)
   return string.char(b1, b2, b3, b4)
 end
 
-function Farray.open(filename, default)
+function Farray.open(filename, _)
   local file = io.open(filename, "rb")
   local is_empty = file == nil or file:read(8) == nil
-  local arr = { file = not is_empty and file or default, is_empty = is_empty }
+  local arr = { file = not is_empty and file or io.tmpfile(), is_empty = is_empty }
   return setmetatable(arr, {
     __index = function(self, key)
       if type(key) == "number" then
@@ -90,18 +90,16 @@ end
 
 ---@class Marray
 ---@field private trie integer[]
-local Marray = { type = "Marray" }
+local Marray = { type = "Marray", close = function() end }
 
----comment
 ---@param filename string
 ---@param default integer[]
 ---@return Marray
 function Marray.open(filename, default)
-  local trie = Farray.open(filename, default)
+  local trie = Farray.open(filename)
   local arr = { trie = trie.is_empty and default or trie:to_array() }
   return setmetatable(arr, {
     __index = function(self, key)
-      -- NOTE: number to trie and string to Marray
       return self.trie[key] or Marray[key]
     end,
     __newindex = arr.trie,
@@ -112,11 +110,39 @@ function Marray:to_array()
   return self.trie
 end
 
-function Marray:close()
+---
+--- Warray
+---
+
+---@class Warray
+---@field private buf string
+local Warray = { type = "Warray", close = function() end }
+
+function Warray.open(filename, _)
+  local file = io.open(filename, "rb")
+  local buf = file and file:seek("set", 4) and file:read("*a") or ""
+  local _ = file and file:close()
+  local arr = { buf = buf }
+  return setmetatable(arr, {
+    __index = function(self, key)
+      local tail = 4 * key
+      return Farray.parseInt(self.buf:sub(tail - 3, tail))
+    end,
+    __newindex = function() end,
+  })
+end
+
+function Warray:to_array()
+  local result = {}
+  for byte in self.buf:gmatch("....") do
+    table.insert(result, Farray.parseInt(byte))
+  end
+  return result
 end
 
 return {
   farray = Farray,
   marray = Marray,
+  warray = Warray,
 }
 -- vim: set tw=75 ts=2 sw=2 nu nuw=4 list lcs=eol\:$:
