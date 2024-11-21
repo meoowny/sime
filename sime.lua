@@ -35,12 +35,8 @@ local Dict = {}
 
 function Dict:renewCandidate(env, output)
   local iter = self.db:range_query(env.input)
-  if iter == nil then
-    print("Query failed.")
-    return nil
-  end
+  if iter == nil then return end
   env.candidate = iter
-
   load_candidate(env, output)
 end
 
@@ -77,7 +73,7 @@ local ChineseState = {}
 local TmpEnState = {}
 
 ---
---- Empty Mode
+--- Empty State
 ---
 
 EmptyState.config = {
@@ -150,7 +146,7 @@ function EmptyState:toTmpEn(env, _, output)
 end
 
 ---
---- Chinese Mode
+--- Chinese State
 ---
 
 ChineseState.config = vim.tbl_deep_extend("force", EmptyState.config, {
@@ -218,11 +214,9 @@ function ChineseState:backspace(env, _, output)
   end
 end
 
-function ChineseState:enter(env, _, output)
+function ChineseState:enter(env, input, output)
   output.output = env.input
-  output.confirm = true
-  env:reset()
-  return EmptyState
+  return self:clear(env, input, output)
 end
 
 function ChineseState:page(env, input, output)
@@ -241,7 +235,7 @@ function ChineseState:page(env, input, output)
 end
 
 ---
---- Temp Engligh Mode (Or Command Mode?)
+--- Temp Engligh State (Or Command State?)
 ---
 
 TmpEnState.config = {
@@ -249,14 +243,10 @@ TmpEnState.config = {
 }
 
 TmpEnState.toCmd = normal_process
+TmpEnState.punc = EmptyState.punc
 
 function TmpEnState:toEmpty(_, _, output)
   output.confirm = true
-  return EmptyState
-end
-
-function TmpEnState:punc(env, input, output)
-  EmptyState:punc(env, input, output)
   return EmptyState
 end
 
@@ -374,21 +364,29 @@ local function handler(im, input)
     ---@type Output
     local output = im(ch)
 
+    local input_header = string.format("%-4s", output.input or '')
+    local prompt = input_header .. '|'
     for k, _ in pairs(popup_bar) do popup_bar[k] = nil end
-    popup_bar[1] = { string.format("%-4s", output.input or ''), "PmenuSel" }
+    popup_bar[1] = { input_header, "PmenuSel" }
     for i, v in ipairs(output.display) do
-      popup_bar[i + 1] = { ' ' .. tostring(i) .. ' ' .. v, "Pmenu" }
+      local piece = ' ' .. tostring(i) .. ' ' .. v
+      popup_bar[i + 1] = { piece, "Pmenu" }
+      prompt = prompt .. piece
     end
 
-    -- Get cursor position
-    local current_row = vim.api.nvim_win_get_cursor(0)[1] - 1
-    -- popup_opts.virt_lines_above = current_row ~= 0
-    vim.api.nvim_buf_set_extmark(0, vim.b.ns_id, current_row, 0, popup_opts)
+    if vim.b.ns_id then
+      -- Get cursor position
+      local current_row = vim.api.nvim_win_get_cursor(0)[1] - 1
+      -- popup_opts.virt_lines_above = current_row ~= 0
+      vim.api.nvim_buf_set_extmark(0, vim.b.ns_id, current_row, 0, popup_opts)
+    end
 
+    if not output.input then
+      vim.cmd [[doautocmd User IMInserted]]
+    else
+      print(prompt)
+    end
     if output.confirm then
-      if not output.input then
-        vim.cmd [[doautocmd User IMInserted]]
-      end
       return output.output or input
     end
   end
@@ -432,7 +430,10 @@ end
 vim.api.nvim_create_autocmd({ 'User' }, {
   pattern = 'IMInserted',
   callback = function()
-    vim.api.nvim_buf_clear_namespace(0, vim.b.ns_id, 0, -1)
+    if vim.b.ns_id then
+      vim.api.nvim_buf_clear_namespace(0, vim.b.ns_id, 0, -1)
+    end
+    print(' ')
   end,
 })
 vim.api.nvim_create_autocmd({ 'BufWinEnter' }, {
