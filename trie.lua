@@ -1,4 +1,145 @@
-local array = require "farray"
+local bit = require "bit" -- used for signed 32 bit numbers
+
+---@class Farray
+---@field private file file*
+local Farray = { type = "Farray" }
+
+---
+--- Bytecode Handler
+---
+
+function Farray.parseInt(str)
+  if not str or #str < 4 then return end
+  local b1, b2, b3, b4 = str:byte(1, 4)
+  return bit.lshift(b1, 24) + bit.lshift(b2, 16) + bit.lshift(b3, 8) + b4
+end
+
+function Farray.dumpInt(num)
+  local b1 = bit.band(bit.rshift(num, 24), 0xff)
+  local b2 = bit.band(bit.rshift(num, 16), 0xff)
+  local b3 = bit.band(bit.rshift(num, 8), 0xff)
+  local b4 = bit.band(bit.rshift(num, 0), 0xff)
+  return string.char(b1, b2, b3, b4)
+end
+
+function Farray.str2array(str)
+  local result = {}
+  for byte in str:gmatch("....") do
+    table.insert(result, Farray.parseInt(byte))
+  end
+  return result
+end
+
+function Farray.open(filename, _)
+  local file = io.open(filename, "rb")
+  local is_empty = file == nil or file:read(8) == nil
+  local arr = { file = not is_empty and file or io.tmpfile(), is_empty = is_empty }
+  return setmetatable(arr, {
+    __index = function(self, key)
+      if type(key) == "number" then
+        self.file:seek("set", key * 4)
+        -- when beyond eof, set to default as 0
+        local result = Farray.parseInt(self.file:read(4)) or 0
+        return result
+      elseif type(key) == "string" then
+        return Farray[key]
+      end
+    end,
+    __newindex = function() end,
+  })
+end
+
+function Farray:close()
+  self.file:close()
+end
+
+---get the max index of an array
+---@param arr integer[]
+---@return integer
+local function max_key(arr)
+  local max = #arr
+  for i in pairs(arr) do
+    max = i > max and i or max
+  end
+  return max
+end
+
+---@param filename string
+---@param arr integer[]
+---@return Farray?
+function Farray.dump(filename, arr)
+  local file = io.open(filename, "wb")
+  if file == nil then return end
+
+  file:seek("set", 4)
+  for i = 1, max_key(arr) do
+    file:write(Farray.dumpInt(arr[i] or 0))
+  end
+  file:close()
+
+  return Farray.open(filename)
+end
+
+---@return integer[]
+function Farray:to_array()
+  self.file:seek("set", 4)
+  return Farray.str2array(self.file:read("*a"))
+end
+
+---
+--- Marray
+---
+
+---@class Marray
+---@field private trie integer[]
+local Marray = { type = "Marray", close = function() end }
+
+---@param filename string
+---@param default integer[]
+---@return Marray
+function Marray.open(filename, default)
+  local trie = Farray.open(filename)
+  local arr = { trie = trie.is_empty and default or trie:to_array() }
+  return setmetatable(arr, {
+    __index = function(self, key)
+      return self.trie[key] or Marray[key]
+    end,
+    __newindex = arr.trie,
+  })
+end
+
+function Marray:to_array()
+  return self.trie
+end
+
+---
+--- Warray
+---
+
+---@class Warray
+---@field private buf string
+local Warray = { type = "Warray", close = function() end }
+
+function Warray.open(filename, _)
+  local file = io.open(filename, "rb")
+  local arr = { buf = file and file:seek("set", 4) and file:read("*a") or "" }
+  local _ = file and file:close()
+  return setmetatable(arr, {
+    __index = function(self, key)
+      local tail = 4 * key
+      return Farray.parseInt(self.buf:sub(tail - 3, tail))
+    end,
+    __newindex = function() end,
+  })
+end
+
+function Warray:to_array()
+  return Farray.str2array(self.buf)
+end
+
+---
+--- Datrie
+---
 
 ---@class Datrie
 ---@field private base Farray|Marray|Warray
@@ -15,7 +156,7 @@ local Iterator = {}
 ---@param mode? "f"|"r"|"w"
 ---@return Datrie
 function Datrie.new(db_path, mode)
-  local Array = mode == "w" and array.marray or mode == "r" and array.warray or array.farray
+  local Array = mode == "w" and Marray or mode == "r" and Warray or Farray
   local base = Array.open((db_path or "") .. "/trie.base", { 1 })
   local check = Array.open((db_path or "") .. "/trie.check", { Datrie.ROOT_CHECK })
   return setmetatable({ base = base, check = check }, { __index = Datrie })
@@ -31,8 +172,8 @@ function Datrie:dump(path)
   -- BUG: unused __len
   print(#self.base, self.base.type)
   print(counter)
-  array.farray.dump((path or "") .. "/trie.base", self.base:to_array()):close()
-  array.farray.dump((path or "") .. "/trie.check", self.check:to_array()):close()
+  Farray.dump((path or "") .. "/trie.base", self.base:to_array()):close()
+  Farray.dump((path or "") .. "/trie.check", self.check:to_array()):close()
 end
 
 function Datrie:is_spare(state)
@@ -301,6 +442,15 @@ end
 function Iterator:clear()
   self.root_state = nil
   return self:reset()
+end
+
+if arg[1] and arg[2] then
+  local trie = Datrie.new(nil, "w")
+  for line in io.lines(arg[1]) do
+    local pair = vim.split(line, ' ')
+    trie:push(pair[1], pair[2])
+  end
+  trie:dump(arg[2])
 end
 
 return Datrie

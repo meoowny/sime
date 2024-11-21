@@ -1,3 +1,4 @@
+--- Example Usage: require"sime".setup{ db_path = "db", db_mode="r" }
 local datrie = require "trie"
 
 ---
@@ -59,7 +60,6 @@ end
 function Dict.new(dict_path, db_mode)
   local trie = datrie.new(dict_path, db_mode)
   assert(trie, "Lookup table open failed.")
-
   return setmetatable({ db = trie }, { __index = Dict })
 end
 
