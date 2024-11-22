@@ -153,7 +153,7 @@ local Datrie = { INITIAL_STATE = 1, ROOT_CHECK = -2 }
 local Iterator = {}
 
 ---@param db_path string?
----@param mode? "f"|"r"|"w"
+---@param mode? "f"|"r"|"w": default as 'f'
 ---@return Datrie
 function Datrie.new(db_path, mode)
   local Array = mode == "w" and Marray or mode == "r" and Warray or Farray
@@ -211,9 +211,9 @@ end
 --- Build
 ---
 
-function Datrie:insert(init_state, value)
+function Datrie:insert(init_state, bytes)
   local state = init_state
-  for _, byte in ipairs { value:byte(1, -1) } do
+  for _, byte in ipairs(bytes) do
     state = self:insert_byte(state, byte)
   end
   return state
@@ -223,31 +223,25 @@ function Datrie:insert_byte(state, byte)
   local next_base = math.abs(self.base[state])
   local next_state = next_base + byte
 
-  if self:is_spare(next_state) then
-    self.check[next_state] = state
-    self.base[next_state] = next_base
-  elseif self.check[next_state] ~= state then
+  if self.check[next_state] == state then
+    return next_state
+  elseif not self:is_spare(next_state) then
     local conflict_state = self.check[next_state]
 
     local child_bytes = self:get_child_bytes(state)
     local conflict_child_bytes = self:get_child_bytes(conflict_state)
-    local conflict_bytes_len = #conflict_child_bytes
 
-    if self.check[state] ~= conflict_state and conflict_bytes_len < #child_bytes then
-      if conflict_bytes_len > 0 then
-        local new_base = self:find_available_base(conflict_state, conflict_child_bytes)
-        self:rebase(conflict_state, new_base)
-      end
-      self.check[next_state] = state
-      self.base[next_state] = next_base
+    if self.check[state] ~= conflict_state and #conflict_child_bytes < #child_bytes then
+      local new_base = self:find_available_base(conflict_state, conflict_child_bytes)
+      self:rebase(conflict_state, new_base, conflict_child_bytes)
     else
       next_base = self:find_available_base(state, child_bytes, byte)
-      self:rebase(state, next_base)
+      self:rebase(state, next_base, child_bytes)
       next_state = next_base + byte
-      self.check[next_state] = state
-      self.base[next_state] = next_base
     end
   end
+  self.check[next_state] = state
+  self.base[next_state] = next_base
 
   return next_state
 end
@@ -270,14 +264,12 @@ function Datrie:is_usable(child_bytes, new_base)
   return true
 end
 
-function Datrie:rebase(state, new_base)
+function Datrie:rebase(state, new_base, child_bytes)
   local old_base = math.abs(self.base[state])
-  for byte = 256, 0, -1 do
+  for _, byte in ipairs(child_bytes) do
     local old_state = old_base + byte
-    if self.check[old_state] == state then
-      local new_state = new_base + byte
-      self:migrate(old_state, new_state, state)
-    end
+    local new_state = new_base + byte
+    self:migrate(old_state, new_state, state)
   end
   local is_leaf = self:is_leaf(state)
   self.base[state] = new_base
@@ -293,19 +285,17 @@ function Datrie:migrate(old_state, new_state, parent_state)
   self.check[new_state] = parent_state
 
   old_base = math.abs(old_base)
-  for state = old_base, old_base + 256 do
-    if self.check[state] == old_state then
-      self.check[state] = new_state
-    end
+  for _, byte in ipairs(self:get_child_bytes(old_state)) do
+    self.check[old_base + byte] = new_state
   end
   self.base[old_state] = nil
   self.check[old_state] = nil
 end
 
 function Datrie:push(key, value)
-  local state = self:insert(self.INITIAL_STATE, key .. ' ')
+  local state = self:insert(self.INITIAL_STATE, {(key .. ' '):byte(1, -1)})
   state = self:insert_byte(state, #self:get_child_bytes(state))
-  state = self:insert(state, ' ' .. value)
+  state = self:insert(state, {(' ' .. value):byte(1, -1)})
   self:mark_leaf(state)
   return state
 end
@@ -325,16 +315,6 @@ function Datrie:walk(prefix)
   return state
 end
 
-function Datrie:has_prefix(prefix)
-  local state = self:walk(prefix)
-  return state ~= nil
-end
-
-function Datrie:contain(value)
-  local state = self:walk(value)
-  return state ~= nil and self:is_leaf(state)
-end
-
 function Datrie:range_query(prefix)
   local state = self:walk(prefix)
   return Iterator.new(self, state)
@@ -349,7 +329,7 @@ function Datrie:get_child_bytes(state)
   local base = self.base[state]
   if base == nil then return result end
   base = math.abs(base)
-  for child_state = base, base + 256 do
+  for child_state = base + 256, base, -1 do
     if self.check[child_state] == state then
       local byte = child_state - base
       table.insert(result, byte)
@@ -406,10 +386,9 @@ function Iterator:next()
     local state = table.remove(self.stack)
     if state == nil then return end
     for byte = 256, 0, -1 do
+      ---@type integer?
       local next_state = self.trie:step(state, byte)
-      if next_state ~= nil then
-        table.insert(self.stack, next_state)
-      end
+      table.insert(self.stack, next_state)
     end
 
     local current_state = self:peek()

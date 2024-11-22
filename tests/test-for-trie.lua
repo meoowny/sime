@@ -1,14 +1,25 @@
+---@class Datrie
 local datrie = require"trie"
+
+function datrie:has_prefix(prefix)
+  local state = self:walk(prefix)
+  return state ~= nil
+end
+
+function datrie:contain(value)
+  local state = self:walk(value)
+  return state ~= nil and self:is_leaf(state)
+end
 
 local trie = datrie.new"db"
 --for _ = 1, 1000 do
-  print(trie:has_prefix"测", trie:contain "测")
-  print(trie:has_prefix"测试", trie:contain "测试")
-  print(trie:has_prefix"测试对于", trie:contain "测试对于")
-  print(trie:has_prefix"测试对", trie:contain "测试对")
-  print(trie:has_prefix"对于这个", trie:contain "对于这个")
-  print(trie:has_prefix"aabc", trie:contain "aabc")
-  print(trie:has_prefix"aabb", trie:contain "aabb")
+  print(trie:has_prefix "测", trie:contain "测")
+  print(trie:has_prefix "测试", trie:contain "测试")
+  print(trie:has_prefix "测试对于", trie:contain "测试对于")
+  print(trie:has_prefix "测试对", trie:contain "测试对")
+  print(trie:has_prefix "对于这个", trie:contain "对于这个")
+  print(trie:has_prefix "aabc", trie:contain "aabc")
+  print(trie:has_prefix "aabb", trie:contain "aabb")
 --end
 
 local iter = trie:range_query("pp")

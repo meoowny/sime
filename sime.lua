@@ -41,7 +41,7 @@ function Dict:renewCandidate(env, output)
   load_candidate(env, output)
 end
 
-function Dict:refineCandidate(env, byte, output)
+function Dict:refineCandidate(env, output, byte)
   env.candidate:reset():move(byte)
   load_candidate(env, output)
 end
@@ -104,7 +104,7 @@ function EmptyState:letter(env, input, output)
   if is_new_input then
     env.db:renewCandidate(env, output)
   else
-    env.db:refineCandidate(env, input:byte(1), output)
+    env.db:refineCandidate(env, output, input:byte(1))
   end
   return ChineseState
 end
@@ -173,8 +173,7 @@ end
 
 function ChineseState:punc(env, input, output)
   self:select(env, input, output)
-  EmptyState:punc(env, input, output)
-  return EmptyState
+  return EmptyState:punc(env, input, output)
 end
 
 function ChineseState:select(env, input, output)
@@ -194,18 +193,12 @@ function ChineseState:clear(env, _, output)
   return EmptyState
 end
 
-function ChineseState:backspace(env, _, output)
-  local len = #env.input
-  if len ~= 0 then
-    env.input = env.input:sub(1, -2)
-  end
-
-  if len == 1 then
-    env:reset()
-    output.confirm = true
+function ChineseState:backspace(env, input, output)
+  if #env.input <= 1 then
     output.output = ''
-    return EmptyState
+    return self:clear(env, input, output)
   else
+    env.input = env.input:sub(1, -2)
     env.page_offset = 0
     env.db:renewCandidate(env, output)
     output.input = env.input
