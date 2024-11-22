@@ -8,7 +8,7 @@ print("num: " .. farr[2])
 print("2: " .. farr[3])
 print("2: ", farr[9])
 ---[[
-local loadedArray = farr:to_array()
+local loadedArray = farr:toArray()
 for i = 1, 2147483648 / 128 do
   loadedArray[i] = i
 end

@@ -5,22 +5,20 @@ local datrie = require "trie"
 --- General Function
 ---
 
--- TODO: characters filter
-
 -- For output the original input chars
-local function normal_process(state, env, _, output)
+local function normalProcess(state, env, _, output)
   output.output = nil
   output.confirm = true
   env:reset()
   return state
 end
 
-local function load_candidate(env, output)
+local function loadCandidate(env, output)
   for i = 1, env.page_size do
     local state = env.candidate:next()
     if state == nil then break end
-    -- local char = self.db:get_value(state, ' ')
-    local char = string.char(unpack(env.db:get_value(state, ' ')))
+    -- local char = self.db:getValue(state, ' ')
+    local char = string.char(unpack(env.db:getValue(state, ' ')))
     output.display[i] = char
     env.display[i] = char
   end
@@ -35,23 +33,23 @@ end
 local Dict = {}
 
 function Dict:renewCandidate(env, output)
-  local iter = self.db:range_query(env.input)
+  local iter = self.db:rangeQuery(env.input)
   if iter == nil then return end
   env.candidate = iter
-  load_candidate(env, output)
+  loadCandidate(env, output)
 end
 
 function Dict:refineCandidate(env, output, byte)
   env.candidate:reset():move(byte)
-  load_candidate(env, output)
+  loadCandidate(env, output)
 end
 
-function Dict:end_iter()
-  return self.db:range_query()
+function Dict:endIter()
+  return self.db:rangeQuery()
 end
 
-function Dict:get_value(state, delimiter)
-  return self.db:get_value(state, delimiter)
+function Dict:getValue(state, delimiter)
+  return self.db:getValue(state, delimiter)
 end
 
 ---@param dict_path string
@@ -212,7 +210,7 @@ function ChineseState:enter(env, input, output)
 end
 
 function ChineseState:page(env, input, output)
-  if (not input or input.isUp) and not env.candidate:is_consumed() then
+  if (not input or input.isUp) and not env.candidate:isConsumed() then
     env.page_offset = env.page_offset + env.page_size
   else
     if input and not input.isUp and env.page_offset > 0 then
@@ -222,7 +220,7 @@ function ChineseState:page(env, input, output)
   end
 
   output.input = env.input
-  load_candidate(env, output)
+  loadCandidate(env, output)
   return ChineseState
 end
 
@@ -234,7 +232,7 @@ TmpEnState.config = {
   ['/'] = { 'punc' }, [' '] = { 'punc' }, ['\n'] = { 'toEmpty' }, [':'] = { 'toCmd' }, ['\027'] = { 'toEmpty' }
 }
 
-TmpEnState.toCmd = normal_process
+TmpEnState.toCmd = normalProcess
 TmpEnState.punc = EmptyState.punc
 
 function TmpEnState:toEmpty(_, _, output)
@@ -279,7 +277,7 @@ end
 ---@param db Dict
 ---@param user_config table
 ---@return fun(input: string):Output
-local function im_generator(db, user_config)
+local function imGenerator(db, user_config)
   local fsm = EmptyState
   -- @param page_offset: work with display and candidate, which range of
   --                    candidate items will be displayed.
@@ -293,7 +291,7 @@ local function im_generator(db, user_config)
     input = '',
     page_offset = 0,
     page_size = 5,
-    candidate = db:end_iter(),
+    candidate = db:endIter(),
     display = {},
 
     reset = function(self)
@@ -309,7 +307,7 @@ local function im_generator(db, user_config)
   return function(input)
     local output = Output.new()
     local func = fsm.config[input] or {}
-    local f = func[1] and fsm[func[1]] or normal_process
+    local f = func[1] and fsm[func[1]] or normalProcess
     fsm = f(fsm, env, func.params or input, output)
     return output
   end
@@ -321,7 +319,7 @@ end
 
 local db
 local config = {
-  db_path = vim.fn.stdpath('config') .. '/sime.txt',
+  db_path = vim.fn.stdpath('config') .. '/db',
   db_mode = 'r',
   im_name = "sime", -- table name
   punc = {        -- punc should include as much as keys
@@ -337,7 +335,7 @@ local config = {
 local Sime = {}
 
 local convert = {
-  ['<ESC>'] = '\027', ['<CR>'] = '\n', ['<SPACE>'] = ' ', ['<TAB>'] = '\t', ['<BS>'] = '\b',
+  ['<ESC>'] = '\027', ['<CR>'] = '\n', ['<SPACE>'] = ' ', ['<TAB>'] = '\t', ['<BS>'] = '\b', ['<C-H>'] = '\b',
 }
 
 local popup_bar = {}
@@ -390,7 +388,7 @@ end
 local function bufSetup(user_config)
   vim.b.ns_id = vim.api.nvim_create_namespace("im" .. tonumber(vim.api.nvim_get_current_buf()))
   vim.b.keymap_name = user_config.im_name
-  vim.b.im = im_generator(db, user_config)
+  vim.b.im = imGenerator(db, user_config)
 
   -- keymap set: all puncs and letters
   for i = 33, 126 do
@@ -404,7 +402,7 @@ local function bufSetup(user_config)
 end
 
 function Sime.setup(user_config)
-  config = vim.tbl_deep_extend('force', config, user_config)
+  config = vim.tbl_deep_extend('force', config, user_config or {})
   db = Dict.new(config.db_path, config.db_mode)
   bufSetup(config)
 

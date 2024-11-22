@@ -22,7 +22,7 @@ function Farray.dumpInt(num)
   return string.char(b1, b2, b3, b4)
 end
 
-function Farray.str2array(str)
+function Farray.parseBytes(str)
   local result = {}
   for byte in str:gmatch("....") do
     table.insert(result, Farray.parseInt(byte))
@@ -36,14 +36,11 @@ function Farray.open(filename, _)
   local arr = { file = not is_empty and file or io.tmpfile(), is_empty = is_empty }
   return setmetatable(arr, {
     __index = function(self, key)
-      if type(key) == "number" then
-        self.file:seek("set", key * 4)
-        -- when beyond eof, set to default as 0
-        local result = Farray.parseInt(self.file:read(4)) or 0
-        return result
-      elseif type(key) == "string" then
-        return Farray[key]
-      end
+      if type(key) ~= "number" then return Farray[key] end
+      self.file:seek("set", key * 4)
+      -- when beyond eof, set to default as 0
+      local result = Farray.parseInt(self.file:read(4)) or 0
+      return result
     end,
     __newindex = function() end,
   })
@@ -51,17 +48,6 @@ end
 
 function Farray:close()
   self.file:close()
-end
-
----get the max index of an array
----@param arr integer[]
----@return integer
-local function max_key(arr)
-  local max = #arr
-  for i in pairs(arr) do
-    max = i > max and i or max
-  end
-  return max
 end
 
 ---@param filename string
@@ -72,7 +58,7 @@ function Farray.dump(filename, arr)
   if file == nil then return end
 
   file:seek("set", 4)
-  for i = 1, max_key(arr) do
+  for i = 1, table.maxn(arr) do
     file:write(Farray.dumpInt(arr[i] or 0))
   end
   file:close()
@@ -81,9 +67,9 @@ function Farray.dump(filename, arr)
 end
 
 ---@return integer[]
-function Farray:to_array()
+function Farray:toArray()
   self.file:seek("set", 4)
-  return Farray.str2array(self.file:read("*a"))
+  return Farray.parseBytes(self.file:read("*a"))
 end
 
 ---
@@ -99,16 +85,15 @@ local Marray = { type = "Marray", close = function() end }
 ---@return Marray
 function Marray.open(filename, default)
   local trie = Farray.open(filename)
-  local arr = { trie = trie.is_empty and default or trie:to_array() }
+  local arr = { trie = trie.is_empty and default or trie:toArray() }
+  local _ = trie.is_empty or trie:close()
   return setmetatable(arr, {
-    __index = function(self, key)
-      return self.trie[key] or Marray[key]
-    end,
+    __index = setmetatable(arr.trie, { __index = Marray }),
     __newindex = arr.trie,
   })
 end
 
-function Marray:to_array()
+function Marray:toArray()
   return self.trie
 end
 
@@ -126,6 +111,7 @@ function Warray.open(filename, _)
   local _ = file and file:close()
   return setmetatable(arr, {
     __index = function(self, key)
+      if type(key) ~= "number" then return Warray[key] end
       local tail = 4 * key
       return Farray.parseInt(self.buf:sub(tail - 3, tail))
     end,
@@ -133,8 +119,8 @@ function Warray.open(filename, _)
   })
 end
 
-function Warray:to_array()
-  return Farray.str2array(self.buf)
+function Warray:toArray()
+  return Farray.parseBytes(self.buf)
 end
 
 ---
@@ -172,24 +158,24 @@ function Datrie:dump(path)
   -- BUG: unused __len
   print(#self.base, self.base.type)
   print(counter)
-  Farray.dump((path or "") .. "/trie.base", self.base:to_array()):close()
-  Farray.dump((path or "") .. "/trie.check", self.check:to_array()):close()
+  Farray.dump((path or "") .. "/trie.base", self.base:toArray()):close()
+  Farray.dump((path or "") .. "/trie.check", self.check:toArray()):close()
 end
 
-function Datrie:is_spare(state)
+function Datrie:isSpare(state)
   return (self.base[state] == nil or self.base[state] == 0)
       and (self.check[state] == nil or self.check[state] == 0)
 end
 
-function Datrie:is_leaf(state)
+function Datrie:isLeaf(state)
   return self.base[state] and self.base[state] < 0
 end
 
-function Datrie:is_root(state)
+function Datrie:isRoot(state)
   return self.check[state] == Datrie.ROOT_CHECK
 end
 
-function Datrie:mark_leaf(state)
+function Datrie:markLeaf(state)
   if self.base[state] and self.base[state] > 0 then
     self.base[state] = -self.base[state]
   end
@@ -200,11 +186,7 @@ end
 ---@return integer?
 function Datrie:step(state, byte)
   local next_state = math.abs(self.base[state]) + byte
-  if self:is_spare(next_state) or self.check[next_state] ~= state then
-    return nil
-  else
-    return next_state
-  end
+  return self.check[next_state] == state and next_state or nil
 end
 
 ---
@@ -214,28 +196,28 @@ end
 function Datrie:insert(init_state, bytes)
   local state = init_state
   for _, byte in ipairs(bytes) do
-    state = self:insert_byte(state, byte)
+    state = self:insertByte(state, byte)
   end
   return state
 end
 
-function Datrie:insert_byte(state, byte)
+function Datrie:insertByte(state, byte)
   local next_base = math.abs(self.base[state])
   local next_state = next_base + byte
 
   if self.check[next_state] == state then
     return next_state
-  elseif not self:is_spare(next_state) then
+  elseif not self:isSpare(next_state) then
     local conflict_state = self.check[next_state]
 
-    local child_bytes = self:get_child_bytes(state)
-    local conflict_child_bytes = self:get_child_bytes(conflict_state)
+    local child_bytes = self:getChildBytes(state)
+    local conflict_child_bytes = self:getChildBytes(conflict_state)
 
     if self.check[state] ~= conflict_state and #conflict_child_bytes < #child_bytes then
-      local new_base = self:find_available_base(conflict_state, conflict_child_bytes)
+      local new_base = self:findAvailableBase(conflict_state, conflict_child_bytes)
       self:rebase(conflict_state, new_base, conflict_child_bytes)
     else
-      next_base = self:find_available_base(state, child_bytes, byte)
+      next_base = self:findAvailableBase(state, child_bytes, byte)
       self:rebase(state, next_base, child_bytes)
       next_state = next_base + byte
     end
@@ -246,18 +228,17 @@ function Datrie:insert_byte(state, byte)
   return next_state
 end
 
-function Datrie:find_available_base(state, child_bytes, byte)
+function Datrie:findAvailableBase(state, child_bytes, byte)
   local new_base = math.abs(self.base[state]) + 1
-  while byte and not self:is_spare(new_base + byte) or not self:is_usable(child_bytes, new_base) do
+  while byte and not self:isSpare(new_base + byte) or not self:isUsable(child_bytes, new_base) do
     new_base = new_base + 1
   end
   return new_base
 end
 
-function Datrie:is_usable(child_bytes, new_base)
+function Datrie:isUsable(child_bytes, new_base)
   for _, byte in ipairs(child_bytes) do
-    local new_state = new_base + byte
-    if not self:is_spare(new_state) then
+    if not self:isSpare(new_base + byte) then
       return false
     end
   end
@@ -271,10 +252,10 @@ function Datrie:rebase(state, new_base, child_bytes)
     local new_state = new_base + byte
     self:migrate(old_state, new_state, state)
   end
-  local is_leaf = self:is_leaf(state)
+  local is_leaf = self:isLeaf(state)
   self.base[state] = new_base
   if is_leaf then
-    self:mark_leaf(state)
+    self:markLeaf(state)
   end
 end
 
@@ -285,7 +266,7 @@ function Datrie:migrate(old_state, new_state, parent_state)
   self.check[new_state] = parent_state
 
   old_base = math.abs(old_base)
-  for _, byte in ipairs(self:get_child_bytes(old_state)) do
+  for _, byte in ipairs(self:getChildBytes(old_state)) do
     self.check[old_base + byte] = new_state
   end
   self.base[old_state] = nil
@@ -293,10 +274,10 @@ function Datrie:migrate(old_state, new_state, parent_state)
 end
 
 function Datrie:push(key, value)
-  local state = self:insert(self.INITIAL_STATE, {(key .. ' '):byte(1, -1)})
-  state = self:insert_byte(state, #self:get_child_bytes(state))
-  state = self:insert(state, {(' ' .. value):byte(1, -1)})
-  self:mark_leaf(state)
+  local state = self:insert(self.INITIAL_STATE, { (key .. ' '):byte(1, -1) })
+  state = self:insertByte(state, #self:getChildBytes(state))
+  state = self:insert(state, { (' ' .. value):byte(1, -1) })
+  self:markLeaf(state)
   return state
 end
 
@@ -315,7 +296,7 @@ function Datrie:walk(prefix)
   return state
 end
 
-function Datrie:range_query(prefix)
+function Datrie:rangeQuery(prefix)
   local state = self:walk(prefix)
   return Iterator.new(self, state)
 end
@@ -324,11 +305,10 @@ end
 --- Getter
 ---
 
-function Datrie:get_child_bytes(state)
+function Datrie:getChildBytes(state)
   local result = {}
-  local base = self.base[state]
-  if base == nil then return result end
-  base = math.abs(base)
+  if self:isSpare(state) then return result end
+  local base = math.abs(self.base[state])
   for child_state = base + 256, base, -1 do
     if self.check[child_state] == state then
       local byte = child_state - base
@@ -338,19 +318,18 @@ function Datrie:get_child_bytes(state)
   return result
 end
 
-function Datrie:get_byte(state)
-  local parent = self.check[state]
-  if parent == nil or parent == 0 then return end
-  local base = math.abs(self.base[parent])
+function Datrie:getByte(state)
+  if self:isSpare(state) then return end
+  local base = math.abs(self.base[self.check[state]])
   return state - base
 end
 
-function Datrie:get_value(state, delimiter)
+function Datrie:getValue(state, delimiter)
   local d = delimiter and string.byte(delimiter)
   local result = {}
   -- local result = ""
-  while not self:is_root(state) do
-    local byte = self:get_byte(state)
+  while not self:isRoot(state) do
+    local byte = self:getByte(state)
     if byte == nil or d and byte == d then break end
     -- result = string.char(byte) .. result
     table.insert(result, 1, byte)
@@ -392,7 +371,7 @@ function Iterator:next()
     end
 
     local current_state = self:peek()
-    if current_state == nil or self.trie:is_leaf(current_state) then
+    if current_state == nil or self.trie:isLeaf(current_state) then
       return current_state
     end
   end
@@ -409,7 +388,7 @@ function Iterator:peek()
   return self.stack[#self.stack]
 end
 
-function Iterator:is_consumed()
+function Iterator:isConsumed()
   return #self.stack == 0
 end
 

@@ -8,7 +8,7 @@ end
 
 function datrie:contain(value)
   local state = self:walk(value)
-  return state ~= nil and self:is_leaf(state)
+  return state ~= nil and self:isLeaf(state)
 end
 
 local trie = datrie.new"db"
@@ -22,16 +22,16 @@ local trie = datrie.new"db"
   print(trie:has_prefix "aabb", trie:contain "aabb")
 --end
 
-local iter = trie:range_query("pp")
+local iter = trie:rangeQuery("pp")
 ---[[
 for state in iter.next, iter do
-  print(state .. ": " .. string.char(unpack(trie:get_value(state))))
+  print(state .. ": " .. string.char(unpack(trie:getValue(state))))
 end
 --]]
 iter:reset():move(string.byte('p')):reset():step(string.byte('p'))
 print("Reset")
 for state in iter.next, iter do
-  print(state .. ": " .. string.char(unpack(trie:get_value(state))))
+  print(state .. ": " .. string.char(unpack(trie:getValue(state))))
 end
 
 trie:close()
