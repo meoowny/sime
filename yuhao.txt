@@ -1586,6 +1586,7 @@ adjr 瓸
 adjr 𢫦
 adjs 拢岸
 adjt 擂
+adjt 下确界
 adjv 㨴
 adjw 𢴿
 adjw 𢵕
@@ -2432,6 +2433,7 @@ aevx 𢯚
 aevy 授给
 aewa 折射
 aewb 採錄
+aewc 抓包
 aewd 折腰
 aewd 挺腰
 aewf 採集
@@ -54101,6 +54103,7 @@ fdrl 无名
 fdrl 政协委员
 fdrl 政協委員
 fdrm 无利
+fdrn 无向
 fdro 功成名就
 fdro 无往
 fdro 𮬫
@@ -69262,6 +69265,7 @@ gdmt 瑱
 gdmu 大虎
 gdmv 大眼
 gdmv 环县
+gdne 环路
 gdne 大路
 gdne 大黑
 gdne 𩉧
@@ -97856,6 +97860,7 @@ iqei 兴风作浪
 iqek 流年似水
 iqen 汽修
 iqep 活血化瘀
+iqer 泛化
 iqer 汽化
 iqer 没货
 iqer 没貨
@@ -116601,6 +116606,7 @@ ksna 𨷯
 ksnb 赈
 ksnb 上紧
 ksnc 蜄
+ksne 上图
 ksne 上路
 ksnh 𮤪
 ksnh 𰿟
@@ -118770,6 +118776,7 @@ kwlk 网员
 kwll 肉制品
 kwll 肉製品
 kwlp 䗢
+kwlv 网口
 kwlv 蚼
 kwlv 𧋓
 kwlv 𨴬
@@ -131780,6 +131787,7 @@ mmed 買價
 mmef 𮯓
 mmeh 贁
 mmeh 𭐯
+mmem 当且仅当
 mmen 貼條
 mmeo 罩住
 mmeo 懸停
@@ -146354,6 +146362,7 @@ ojoh 课室
 ojol 孰是孰非
 ojol 谁是谁非
 ojom 宜昌市
+ojoq 课设
 ojoq 高山族
 ojor 𧙬
 ojor 𧙴
@@ -158485,6 +158494,7 @@ ppw 闵
 ppwb 𤵒
 ppwd 磨穿鐵硯
 ppwd 𥽅
+ppwh 这周
 ppwh 闭门造车
 ppwl 这句
 ppwm 这身
@@ -183152,6 +183162,7 @@ sbey 友愛
 sbf 葵
 sbfa 腎盂
 sbfa 𮒴
+sbfb 二叉树
 sbfb 花紅柳綠
 sbfc 𮓍
 sbfd 决无
@@ -196837,6 +196848,7 @@ swrl 郁积
 swrl 警种
 swrm 有利
 swrm 𣮠
+swrn 有向
 swro 鴱
 swro 䳑
 swrq 有疑
@@ -203343,6 +203355,7 @@ tndu 自圓其說
 tndw 𨗃
 tneb 𨕼
 tnef 个体
+tnef 用例
 tnef 用兵
 tnef 个例
 tnei 个位
@@ -211215,6 +211228,7 @@ ugrh 𮵣
 ugri 𭅑
 ugrj 遵旨
 ugrj 𮍨
+ugrl 卷积
 ugrl 美名
 ugrl 总面积
 ugrm 羊毛
@@ -229393,6 +229407,7 @@ weif 錦江
 weig 𣢡
 weih 錦濤
 weij 欽
+weij 服务端
 weik 牧童
 weil 服务部
 weil 𦟋
@@ -240010,6 +240025,7 @@ wyqu 脆瓜
 wyr 脓
 wyrj 錎
 wyrj 䐄
+wyrl 重命名
 wyrm 月租
 wyrm 月利
 wyrr 𲇚
