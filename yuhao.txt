@@ -21976,6 +21976,7 @@ cevt 预付费
 cevt 預付費
 cevv 降级
 cevv 𨸻
+cevw 降维
 cevx 𡝦
 cewa 隱射
 cewb 附錄
@@ -30332,6 +30333,7 @@ dffl 𣓺
 dffm 感想
 dffn 礎
 dffn 𥗈
+dffo 硬核
 dffq 成本核算
 dffq 雨林木风
 dffr 雨林木風
@@ -44086,6 +44088,7 @@ efpr 后窗
 efps 釉料
 efpt 𣁝
 efpv 便被
+efpw 后文
 efpw 条文
 efpw 例文
 efpw 亂頭粗服
@@ -45608,6 +45611,7 @@ eitu 作法自斃
 eitu 𢮣
 eitx 化学键
 eiub 偏廢
+eiuc 偏序
 eiuf 偏差
 eium 欠着
 eiuo 儦
@@ -51630,6 +51634,7 @@ ewvk 鷂子
 ewvl 爲了
 ewvl 爳
 ewvm 乌纱
+ewvv 优先级
 ewvv 𪜩
 ewvx 乌绿
 eww 乌
@@ -68038,6 +68043,7 @@ gaot 奇效
 gaot 𱯅
 gaou 奉
 gaou 𫯠
+gaov 套接字
 gaow 專為
 gaow 奉為
 gaow 㻙
@@ -98372,6 +98378,7 @@ iqvg 海参
 iqvh 海疆
 iqvi 汔
 iqvi 䇄
+iqvk 泛函
 iqvk 海子
 iqvl 没了
 iqvm 𤃾
@@ -112046,6 +112053,7 @@ kfvq 同鄉
 kfvs 𢍭
 kfvs 𬂞
 kfvv 同级
+kfwd 同胚
 kfvw 赋能
 kfwg 同生
 kfwi 開鏡
@@ -153708,6 +153716,7 @@ pavo 麻纺
 pavq 精打细算
 pavt 衬纸
 pavu 𫃗
+pawc 闭包
 pawc 数据包
 pawf 数据集
 pawi 间接选举
@@ -181057,6 +181066,7 @@ rvt 彿
 rvta 私邸
 rvtb 私分
 rvte 狻
+rvte 狠人
 rvte 私人
 rvte 犯人
 rvte 外乡人
@@ -223397,6 +223407,7 @@ vkvi 鄉里鄉親
 vkvi 氶
 vkvi 氹
 vkvj 邋里邋遢
+vkvk 函子
 vkvk 邋里邋遢
 vkvk 𬻈
 vkvl 承台
@@ -223954,6 +223965,7 @@ vmj 绰
 vmjd 绰
 vmjm 𢐸
 vmkq 组曲
+vmkw 组网
 vmkw 纱网
 vmlf 孙吴
 vmlk 组员
