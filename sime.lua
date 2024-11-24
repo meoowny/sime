@@ -742,25 +742,31 @@ local function imGenerator(db, user_config)
   end
 end
 
-if arg[1] and arg[2] then
-  local trie = Datrie.new(nil, "w")
-  for line in io.lines(arg[1]) do
-    local pair = vim.split(line, ' ')
-    trie:push(pair[1], pair[2])
-  end
-  trie:dump(arg[2])
-elseif arg[1] then
-  local db = Dict.new("db", "r")
-  local im = imGenerator(db)
-  local result = ""
-  for ch in arg[1]:gmatch(".") do
-    local output = im(ch)
-    if output.confirm then
-      result = result .. (output.output or ch)
+if arg[1] then
+  if #arg >= 3 and ("dump"):match(arg[1]) then
+    local trie = Datrie.new(nil, "w")
+    for line in io.lines(arg[2]) do
+      local pair = vim.split(line, ' ')
+      trie:push(pair[1], pair[2])
+    end
+    trie:dump(arg[3])
+  elseif arg[2] and ("translate"):match(arg[1]) then
+    local db = Dict.new(arg[3] or "db", "r")
+    local im = imGenerator(db)
+    local result = ""
+    local output = { display = {} }
+    for ch in arg[2]:gmatch(".") do
+      output = im(ch)
+      if output.confirm then
+        result = result .. (output.output or ch)
+      end
+    end
+
+    if #output.display == 0 then print(result) end
+    for _, v in ipairs(output.display) do
+      print(result .. v)
     end
   end
-  print(result)
-  return result
 end
 
 return {
