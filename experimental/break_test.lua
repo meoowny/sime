@@ -6,7 +6,7 @@ local function bw(str)
   local breaks = wordBreak(str, false)
   local stack = { { tail = #str, a = '', index = 1 } }
   local result = {}
-  return function()
+  return coroutine.wrap(function()
     while #stack > 0 do
       local top = stack[#stack]
 
@@ -25,11 +25,11 @@ local function bw(str)
         if head > 1 then
           table.insert(stack, { tail = head - 1, a = top.a .. ' ', index = 1 })
         elseif head == 1 then
-          return result
+          coroutine.yield(result)
         end
       end
     end
-  end
+  end)
 end
 
 local LoopIter = {}

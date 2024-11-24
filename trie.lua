@@ -723,7 +723,6 @@ local function imGenerator(db, user_config)
   local fsm = EmptyState
   local context = Context.new(user_config, db)
 
-  ---@type fun(input: string): Output
   return function(input)
     local output = Output.new()
     fsm = fsm:process(context, input, output)
