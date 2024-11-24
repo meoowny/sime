@@ -653,9 +653,22 @@ end
 local Context = {}
 
 function Context.new(config, db)
+  local user_punc = config and config.punc or {}
+  local punc = {        -- punc should include as much as keys
+    [' '] = ' ', ['\t'] = '\t', ['`'] = '`', ['~'] = '·',
+    ['.'] = '。', [','] = '，', ['/'] = '/', [';'] = '；', ['\''] = { '‘', '’' },
+    ['<'] = '《', ['>'] = '》', ['?'] = '？', [':'] = '：', ['\"'] = { '“', '”' },
+    ['['] = '【', [']'] = '】', ['\\'] = '、', ['-'] = '-', ['='] = '=',
+    ['{'] = '〖', ['}'] = '〗', ['|'] = '|', ['_'] = '——', ['+'] = '+',
+    ['!'] = '！', ['@'] = '@', ['#'] = '#', ['$'] = '￥', ['%'] = '%',
+    ['^'] = '……', ['&'] = '&', ['*'] = '*', ['('] = '（', [')'] = '）',
+  }
+  for k, v in pairs(punc) do
+    punc[k] = user_punc[k] or v
+  end
   return setmetatable({
     db = db,
-    punc = config.punc,
+    punc = punc,
     number_prefix = false,
     punc_state = {},
 
@@ -717,7 +730,7 @@ end
 ---
 
 ---@param db Dict
----@param user_config table
+---@param user_config table?
 ---@return fun(input: string):Output
 local function imGenerator(db, user_config)
   local fsm = EmptyState
@@ -737,6 +750,18 @@ if arg[1] and arg[2] then
     trie:push(pair[1], pair[2])
   end
   trie:dump(arg[2])
+elseif arg[1] then
+  local db = Dict.new("db", "r")
+  local im = imGenerator(db)
+  local result = ""
+  for ch in arg[1]:gmatch(".") do
+    local output = im(ch)
+    if output.confirm then
+      result = result .. (output.output or ch)
+    end
+  end
+  print(result)
+  return result
 end
 
 return {
