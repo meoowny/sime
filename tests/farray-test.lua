@@ -1,4 +1,4 @@
-local farray = require "trie".Farray
+local farray = require "sime".Farray
 
 local farr = farray.dump("tests/test.bin", { 2, -5, 8, [9] = 9 })
 
