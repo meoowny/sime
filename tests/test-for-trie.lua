@@ -1,5 +1,5 @@
 ---@class Datrie
-local datrie = require"trie"
+local datrie = require"trie".Datrie
 
 function datrie:has_prefix(prefix)
   local state = self:walk(prefix)

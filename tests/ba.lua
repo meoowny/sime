@@ -1,4 +1,4 @@
-local farray = require"farray".farray
+local farray = require"trie".Farray
 
 local farr = farray.open"tests/ab.bin"
 if farr == nil then return end
