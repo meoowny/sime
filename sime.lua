@@ -476,12 +476,12 @@ EmptyState.config = {
   i = { 'letter' }, j = { 'letter' }, k = { 'letter' }, l = { 'letter' }, m = { 'letter' }, n = { 'letter' },
   o = { 'letter' }, p = { 'letter' }, q = { 'letter' }, r = { 'letter' }, s = { 'letter' }, t = { 'letter' },
   u = { 'letter' }, v = { 'letter' }, w = { 'letter' }, x = { 'letter' }, y = { 'letter' }, z = { 'letter' },
-  [','] = { 'punc' }, ['.'] = { 'punc' }, ['/'] = { 'toTmpEn' }, [';'] = { 'punc' }, ['\''] = { 'punc' },
-  ['<'] = { 'punc' }, ['>'] = { 'punc' }, ['?'] = { 'punc' }, [':'] = { 'punc' }, ['\"'] = { 'punc' },
-  ['['] = { 'punc' }, [']'] = { 'punc' }, ['\\'] = { 'punc' }, ['-'] = { 'punc' }, ['='] = { 'punc' },
-  ['{'] = { 'punc' }, ['}'] = { 'punc' }, ['|'] = { 'punc' }, ['_'] = { 'punc' }, ['+'] = { 'punc' },
-  ['!'] = { 'punc' }, ['@'] = { 'punc' }, ['#'] = { 'punc' }, ['$'] = { 'punc' }, ['%'] = { 'punc' }, ['^'] = { 'punc' },
-  ['&'] = { 'punc' }, ['*'] = { 'punc' }, ['('] = { 'punc' }, [')'] = { 'punc' }, ['`'] = { 'punc' }, ['~'] = { 'punc' },
+  [','] = { 'punct' }, ['.'] = { 'punct' }, ['/'] = { 'toTmpEn' }, [';'] = { 'punct' }, ['\''] = { 'punct' },
+  ['<'] = { 'punct' }, ['>'] = { 'punct' }, ['?'] = { 'punct' }, [':'] = { 'punct' }, ['\"'] = { 'punct' },
+  ['['] = { 'punct' }, [']'] = { 'punct' }, ['\\'] = { 'punct' }, ['-'] = { 'punct' }, ['='] = { 'punct' },
+  ['{'] = { 'punct' }, ['}'] = { 'punct' }, ['|'] = { 'punct' }, ['_'] = { 'punct' }, ['+'] = { 'punct' },
+  ['!'] = { 'punct' }, ['@'] = { 'punct' }, ['#'] = { 'punct' }, ['$'] = { 'punct' }, ['%'] = { 'punct' }, ['^'] = { 'punct' },
+  ['&'] = { 'punct' }, ['*'] = { 'punct' }, ['('] = { 'punct' }, [')'] = { 'punct' }, ['`'] = { 'punct' }, ['~'] = { 'punct' },
 }
 
 function EmptyState:letter(context, input, output)
@@ -510,8 +510,8 @@ function EmptyState:number(context, _, output)
   return EmptyState
 end
 
-function EmptyState:punc(context, input, output)
-  local punc = context.punc
+function EmptyState:punct(context, input, output)
+  local punct = context.punct
   output.confirm = true
 
   -- TODO: add an origin-output puncs table
@@ -522,12 +522,12 @@ function EmptyState:punc(context, input, output)
   end
 
   context.number_prefix = false
-  if type(punc[input]) == 'table' then
+  if type(punct[input]) == 'table' then
     local state = context.punc_state[input] or 1
-    context.punc_state[input] = state % #punc[input] + 1
-    output.output = output.output .. punc[input][state]
+    context.punc_state[input] = state % #punct[input] + 1
+    output.output = output.output .. punct[input][state]
   else
-    output.output = output.output .. punc[input]
+    output.output = output.output .. punct[input]
   end
   return EmptyState
 end
@@ -549,7 +549,7 @@ ChineseState.config = vim.tbl_deep_extend("force", EmptyState.config, {
   [' '] = { 'select', params = { id = 1 } }, [';'] = { 'select', params = { id = 2 } }, ['\''] = { 'select', params = { id = 3 } }, ['\t'] = { 'select', params = { id = 4 } },
   ['['] = { 'page', params = { isUp = false } }, [']'] = { 'page', params = { isUp = true } },
   -- [','] = {'page', params = {isUp = false}}, ['.'] = {'page', params = {isUp = true}},
-  ['\n'] = { 'enter' }, ['\027'] = { 'clear' }, ['\b'] = { 'backspace' }, ['/'] = { 'punc' },
+  ['\n'] = { 'enter' }, ['\027'] = { 'clear' }, ['\b'] = { 'backspace' }, ['/'] = { 'punct' },
   -- ['+'] = {'add'}, ['-'] = {'delete'},
   A = { 'caps' }, B = { 'caps' }, C = { 'caps' }, D = { 'caps' }, E = { 'caps' }, F = { 'caps' }, G = { 'caps' },
   H = { 'caps' }, I = { 'caps' }, J = { 'caps' }, K = { 'caps' }, L = { 'caps' }, M = { 'caps' }, N = { 'caps' },
@@ -565,9 +565,9 @@ function ChineseState:caps(context, input, output)
   return EmptyState
 end
 
-function ChineseState:punc(context, input, output)
+function ChineseState:punct(context, input, output)
   self:select(context, input, output)
-  return EmptyState:punc(context, input, output)
+  return EmptyState:punct(context, input, output)
 end
 
 function ChineseState:select(context, input, output)
@@ -625,11 +625,11 @@ end
 ---
 
 TmpEnState.config = {
-  ['/'] = { 'punc' }, [' '] = { 'punc' }, ['\n'] = { 'toEmpty' }, [':'] = { 'toCmd' }, ['\027'] = { 'toEmpty' }
+  ['/'] = { 'punct' }, [' '] = { 'punct' }, ['\n'] = { 'toEmpty' }, [':'] = { 'toCmd' }, ['\027'] = { 'toEmpty' }
 }
 
 TmpEnState.toCmd = State.normalProcess
-TmpEnState.punc = EmptyState.punc
+TmpEnState.punct = EmptyState.punct
 
 function TmpEnState:toEmpty(_, _, output)
   output.confirm = true
@@ -642,7 +642,7 @@ end
 
 ---@class Context
 ---@field db Dict
----@field punc table
+---@field punct table
 ---@field number_prefix boolean
 ---@field punc_state table
 ---@field input string
@@ -652,9 +652,8 @@ end
 ---@field display string[]
 local Context = {}
 
-function Context.new(config, db)
-  local user_punc = config and config.punc or {}
-  local punc = {        -- punc should include as much as keys
+function Context.new(user_punct, db)
+  local punct = {  -- punct should include as much as keys
     [' '] = ' ', ['\t'] = '\t', ['`'] = '`', ['~'] = '·',
     ['.'] = '。', [','] = '，', ['/'] = '/', [';'] = '；', ['\''] = { '‘', '’' },
     ['<'] = '《', ['>'] = '》', ['?'] = '？', [':'] = '：', ['\"'] = { '“', '”' },
@@ -663,12 +662,12 @@ function Context.new(config, db)
     ['!'] = '！', ['@'] = '@', ['#'] = '#', ['$'] = '￥', ['%'] = '%',
     ['^'] = '……', ['&'] = '&', ['*'] = '*', ['('] = '（', [')'] = '）',
   }
-  for k, v in pairs(punc) do
-    punc[k] = user_punc[k] or v
+  for k, v in pairs(punct) do
+    punct[k] = user_punct and user_punct[k] or v
   end
   return setmetatable({
     db = db,
-    punc = punc,
+    punct = punct,
     number_prefix = false,
     punc_state = {},
 
@@ -772,4 +771,4 @@ return {
   Dict = Dict,
   imGenerator = imGenerator,
 }
--- vim: set tw=75 ts=2 sw=2 nu nuw=4 list lcs=eol\:$:
+-- vim: set tw=75 ts=2 sw=2 et nu nuw=4 list lcs=eol\:$:

@@ -7,7 +7,7 @@ local config = {
   db_path = vim.fn.stdpath('config') .. '/db',
   db_mode = 'r',
   im_name = "sime", -- table name
-  punc = {},
+  punct = {},
 }
 
 local convert = {
@@ -64,7 +64,7 @@ end
 local function bufSetup(user_config)
   vim.b.ns_id = vim.api.nvim_create_namespace("im" .. tonumber(vim.api.nvim_get_current_buf()))
   vim.b.keymap_name = user_config.im_name
-  vim.b.im = Sime.imGenerator(db, user_config)
+  vim.b.im = Sime.imGenerator(db, user_config.punct)
 
   -- keymap set: all puncs and letters
   for i = 33, 126 do
@@ -109,4 +109,4 @@ vim.api.nvim_create_autocmd({ 'BufWinEnter' }, {
 })
 
 return M
--- vim: set tw=75 ts=2 sw=2 nu nuw=4 list lcs=eol\:$:
+-- vim: set tw=75 ts=2 sw=2 et nu nuw=4 list lcs=eol\:$:
