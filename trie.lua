@@ -403,29 +403,6 @@ function Iterator:clear()
 end
 
 ---
---- General Function
----
-
--- For output the original input chars
-local function normalProcess(state, env, _, output)
-  output.output = nil
-  output.confirm = true
-  env:reset()
-  return state
-end
-
-local function loadCandidate(env, output)
-  for i = 1, env.page_size do
-    local state = env.candidate:next()
-    if state == nil then break end
-    -- local char = self.db:getValue(state, ' ')
-    local char = string.char(unpack(env.db:getValue(state, ' ')))
-    output.display[i] = char
-    env.display[i] = char
-  end
-end
-
----
 --- 1. 码表加载模块
 ---
 
@@ -433,16 +410,16 @@ end
 ---@field private db Datrie
 local Dict = {}
 
-function Dict:renewCandidate(env, output)
-  local iter = self.db:rangeQuery(env.input)
+function Dict:renewCandidate(context, output)
+  local iter = self.db:rangeQuery(context.input)
   if iter == nil then return end
-  env.candidate = iter
-  loadCandidate(env, output)
+  context.candidate = iter
+  context:loadCandidate(output)
 end
 
-function Dict:refineCandidate(env, output, byte)
-  env.candidate:reset():move(byte)
-  loadCandidate(env, output)
+function Dict:refineCandidate(context, output, byte)
+  context.candidate:reset():move(byte)
+  context:loadCandidate(output)
 end
 
 function Dict:endIter()
@@ -466,9 +443,27 @@ end
 --- 2. 一个简单有限状态机的实现
 ---
 
-local EmptyState = {}
-local ChineseState = {}
-local TmpEnState = {}
+local State = { config = {} }
+State.__index = State
+
+function State:process(context, input, output)
+  local func = self.config[input] or {}
+  local f = func[1] and self[func[1]] or self.normalProcess
+  return f(self, context, func.params or input, output)
+end
+
+-- For output the original input chars
+function State:normalProcess(context, _, output)
+  output.output = nil
+  output.confirm = true
+  context:reset()
+  return self
+end
+
+
+local EmptyState = setmetatable({}, State)
+local ChineseState = setmetatable({}, State)
+local TmpEnState = setmetatable({}, State)
 
 ---
 --- Empty State
@@ -489,47 +484,47 @@ EmptyState.config = {
   ['&'] = { 'punc' }, ['*'] = { 'punc' }, ['('] = { 'punc' }, [')'] = { 'punc' }, ['`'] = { 'punc' }, ['~'] = { 'punc' },
 }
 
-function EmptyState:letter(env, input, output)
-  env.number_prefix = false
-  if #env.input >= 4 then
-    self:select(env, input, output)
+function EmptyState:letter(context, input, output)
+  context.number_prefix = false
+  if #context.input >= 4 then
+    self:select(context, input, output)
   end
 
-  local is_new_input = env.input == ''
-  env.page_offset = 0
-  env.input = env.input .. input
+  local is_new_input = context.input == ''
+  context.page_offset = 0
+  context.input = context.input .. input
 
-  output.input = env.input
+  output.input = context.input
   if is_new_input then
-    env.db:renewCandidate(env, output)
+    context.db:renewCandidate(context, output)
   else
-    env.db:refineCandidate(env, output, input:byte(1))
+    context.db:refineCandidate(context, output, input:byte(1))
   end
   return ChineseState
 end
 
-function EmptyState:number(env, _, output)
-  env.number_prefix = true
+function EmptyState:number(context, _, output)
+  context.number_prefix = true
   output.confirm = true
   output.output = nil
   return EmptyState
 end
 
-function EmptyState:punc(env, input, output)
-  local punc = env.punc
+function EmptyState:punc(context, input, output)
+  local punc = context.punc
   output.confirm = true
 
   -- TODO: add an origin-output puncs table
-  if env.number_prefix and (input == '.' or input == ':') then
-    env.number_prefix = false
+  if context.number_prefix and (input == '.' or input == ':') then
+    context.number_prefix = false
     output.output = nil
     return EmptyState
   end
 
-  env.number_prefix = false
+  context.number_prefix = false
   if type(punc[input]) == 'table' then
-    local state = env.punc_state[input] or 1
-    env.punc_state[input] = state % #punc[input] + 1
+    local state = context.punc_state[input] or 1
+    context.punc_state[input] = state % #punc[input] + 1
     output.output = output.output .. punc[input][state]
   else
     output.output = output.output .. punc[input]
@@ -537,9 +532,9 @@ function EmptyState:punc(env, input, output)
   return EmptyState
 end
 
-function EmptyState:toTmpEn(env, _, output)
+function EmptyState:toTmpEn(context, _, output)
   output.confirm = true
-  env.number_prefix = false
+  context.number_prefix = false
   return TmpEnState
 end
 
@@ -564,21 +559,21 @@ ChineseState.config = vim.tbl_deep_extend("force", EmptyState.config, {
 
 ChineseState.letter = EmptyState.letter
 
-function ChineseState:caps(env, input, output)
-  self:select(env, input, output)
+function ChineseState:caps(context, input, output)
+  self:select(context, input, output)
   output.output = output.output .. ' ' .. input
   return EmptyState
 end
 
-function ChineseState:punc(env, input, output)
-  self:select(env, input, output)
-  return EmptyState:punc(env, input, output)
+function ChineseState:punc(context, input, output)
+  self:select(context, input, output)
+  return EmptyState:punc(context, input, output)
 end
 
-function ChineseState:select(env, input, output)
+function ChineseState:select(context, input, output)
   local index = (input and input.id or 1)
-  local selected_char = env.display[index] or ''
-  env:reset()
+  local selected_char = context.display[index] or ''
+  context:reset()
   output:reset()
 
   output.confirm = true
@@ -586,42 +581,42 @@ function ChineseState:select(env, input, output)
   return EmptyState
 end
 
-function ChineseState:clear(env, _, output)
+function ChineseState:clear(context, _, output)
   output.confirm = true
-  env:reset()
+  context:reset()
   return EmptyState
 end
 
-function ChineseState:backspace(env, input, output)
-  if #env.input <= 1 then
+function ChineseState:backspace(context, input, output)
+  if #context.input <= 1 then
     output.output = ''
-    return self:clear(env, input, output)
+    return self:clear(context, input, output)
   else
-    env.input = env.input:sub(1, -2)
-    env.page_offset = 0
-    env.db:renewCandidate(env, output)
-    output.input = env.input
+    context.input = context.input:sub(1, -2)
+    context.page_offset = 0
+    context.db:renewCandidate(context, output)
+    output.input = context.input
     return ChineseState
   end
 end
 
-function ChineseState:enter(env, input, output)
-  output.output = env.input
-  return self:clear(env, input, output)
+function ChineseState:enter(context, input, output)
+  output.output = context.input
+  return self:clear(context, input, output)
 end
 
-function ChineseState:page(env, input, output)
-  if (not input or input.isUp) and not env.candidate:isConsumed() then
-    env.page_offset = env.page_offset + env.page_size
+function ChineseState:page(context, input, output)
+  if (not input or input.isUp) and not context.candidate:isConsumed() then
+    context.page_offset = context.page_offset + context.page_size
   else
-    if input and not input.isUp and env.page_offset > 0 then
-      env.page_offset = env.page_offset - env.page_size
+    if input and not input.isUp and context.page_offset > 0 then
+      context.page_offset = context.page_offset - context.page_size
     end
-    env.candidate:reset():skip(env.page_offset)
+    context.candidate:reset():skip(context.page_offset)
   end
 
-  output.input = env.input
-  loadCandidate(env, output)
+  output.input = context.input
+  context:loadCandidate(output)
   return ChineseState
 end
 
@@ -633,7 +628,7 @@ TmpEnState.config = {
   ['/'] = { 'punc' }, [' '] = { 'punc' }, ['\n'] = { 'toEmpty' }, [':'] = { 'toCmd' }, ['\027'] = { 'toEmpty' }
 }
 
-TmpEnState.toCmd = normalProcess
+TmpEnState.toCmd = State.normalProcess
 TmpEnState.punc = EmptyState.punc
 
 function TmpEnState:toEmpty(_, _, output)
@@ -642,8 +637,54 @@ function TmpEnState:toEmpty(_, _, output)
 end
 
 ---
---- Output
+--- Context & Output
 ---
+
+---@class Context
+---@field db Dict
+---@field punc table
+---@field number_prefix boolean
+---@field punc_state table
+---@field input string
+---@field page_offset integer: work with display and candidate, which range of candidate items will be displayed
+---@field page_size integer
+---@field candidate Iterator: all output items
+---@field display string[]
+local Context = {}
+
+function Context.new(config, db)
+  return setmetatable({
+    db = db,
+    punc = config.punc,
+    number_prefix = false,
+    punc_state = {},
+
+    input = '',
+    page_offset = 0,
+    page_size = 5,
+    candidate = db:endIter(),
+    display = {},
+  }, { __index = Context })
+end
+
+function Context:loadCandidate(output)
+  for i = 1, self.page_size do
+    local state = self.candidate:next()
+    if state == nil then break end
+    -- local char = self.db:getValue(state, ' ')
+    local char = string.char(unpack(self.db:getValue(state, ' ')))
+    output.display[i] = char
+    self.display[i] = char
+  end
+end
+
+function Context:reset()
+  self.number_prefix = false
+  self.input = ''
+  self.page_offset = 0
+  self.candidate:clear()
+  self.display = {}
+end
 
 ---@class Output
 ---@field input string?: what codes user input. See usage below.
@@ -680,36 +721,12 @@ end
 ---@return fun(input: string):Output
 local function imGenerator(db, user_config)
   local fsm = EmptyState
-  -- @param page_offset: work with display and candidate, which range of
-  --                    candidate items will be displayed.
-  -- @param candidate: all output items.
-  local env = {
-    db = db,
-    punc = user_config.punc,
-    number_prefix = false,
-    punc_state = {},
-
-    input = '',
-    page_offset = 0,
-    page_size = 5,
-    candidate = db:endIter(),
-    display = {},
-
-    reset = function(self)
-      self.number_prefix = false
-      self.input = ''
-      self.page_offset = 0
-      self.candidate:clear()
-      self.display = {}
-    end,
-  }
+  local context = Context.new(user_config, db)
 
   ---@type fun(input: string): Output
   return function(input)
     local output = Output.new()
-    local func = fsm.config[input] or {}
-    local f = func[1] and fsm[func[1]] or normalProcess
-    fsm = f(fsm, env, func.params or input, output)
+    fsm = fsm:process(context, input, output)
     return output
   end
 end
