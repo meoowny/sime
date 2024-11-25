@@ -1,12 +1,15 @@
 local bit = require "bit" -- used for signed 32 bit numbers
 
+---------------
+--- Arrays {{{1
+--- Farray {{{2
+
 ---@class Farray
 ---@field private file file*
 local Farray = { type = "Farray" }
 
----
---- Bytecode Handler
----
+-------------------------
+--- Bytecode Handler {{{3
 
 function Farray.parseInt(str)
   if not str or #str < 4 then return end
@@ -29,6 +32,9 @@ function Farray.parseBytes(str)
   end
   return result
 end
+
+---------------
+--- Loader {{{3
 
 function Farray.open(filename, _)
   local file = io.open(filename, "rb")
@@ -72,9 +78,8 @@ function Farray:toArray()
   return Farray.parseBytes(self.file:read("*a"))
 end
 
----
---- Marray
----
+---------------
+--- Marray {{{2
 
 ---@class Marray
 ---@field private trie integer[]
@@ -97,9 +102,8 @@ function Marray:toArray()
   return self.trie
 end
 
----
---- Warray
----
+---------------
+--- Warray {{{2
 
 ---@class Warray
 ---@field private buf string
@@ -123,9 +127,8 @@ function Warray:toArray()
   return Farray.parseBytes(self.buf)
 end
 
----
---- Datrie
----
+---------------
+--- Datrie {{{1
 
 ---@class Datrie
 ---@field private base Farray|Marray|Warray
@@ -162,6 +165,9 @@ function Datrie:dump(path)
   Farray.dump((path or "") .. "/trie.check", self.check:toArray()):close()
 end
 
+--------------
+--- Utils {{{2
+
 function Datrie:isSpare(state)
   return (self.base[state] == nil or self.base[state] == 0)
       and (self.check[state] == nil or self.check[state] == 0)
@@ -189,9 +195,8 @@ function Datrie:step(state, byte)
   return self.check[next_state] == state and next_state or nil
 end
 
----
---- Build
----
+--------------
+--- Build {{{2
 
 function Datrie:insert(init_state, bytes)
   local state = init_state
@@ -281,9 +286,8 @@ function Datrie:push(key, value)
   return state
 end
 
----
---- Query
----
+--------------
+--- Query {{{2
 
 function Datrie:walk(prefix)
   if prefix == nil then return end
@@ -301,9 +305,8 @@ function Datrie:rangeQuery(prefix)
   return Iterator.new(self, state)
 end
 
----
---- Getter
----
+---------------
+--- Getter {{{2
 
 function Datrie:getChildBytes(state)
   local result = {}
@@ -336,9 +339,8 @@ function Datrie:getValue(state, delimiter)
   return result
 end
 
----
---- Iterator
----
+-----------------
+--- Iterator {{{1
 
 function Iterator.new(trie, root_state)
   return setmetatable({ trie = trie, stack = { root_state }, root_state = root_state }, { __index = Iterator })
@@ -400,9 +402,8 @@ function Iterator:clear()
   return self:reset()
 end
 
----
---- 1. 码表加载模块
----
+-----------------------
+--- 1. Dict Loader {{{1
 
 ---@class Dict
 ---@field private db Datrie
@@ -437,9 +438,8 @@ function Dict.new(dict_path, db_mode)
   return setmetatable({ db = trie }, { __index = Dict })
 end
 
----
---- 2. 一个简单有限状态机的实现
----
+---------------------------------
+--- 2. Simple FSM Implements {{{1
 
 local State = { config = {} }
 State.__index = State
@@ -463,9 +463,8 @@ local EmptyState = setmetatable({}, State)
 local ChineseState = setmetatable({}, State)
 local TmpEnState = setmetatable({}, State)
 
----
---- Empty State
----
+--------------------
+--- Empty State {{{2
 
 EmptyState.config = {
   ['0'] = { 'number' }, ['1'] = { 'number' }, ['2'] = { 'number' }, ['3'] = { 'number' }, ['4'] = { 'number' },
@@ -536,9 +535,8 @@ function EmptyState:toTmpEn(context, _, output)
   return TmpEnState
 end
 
----
---- Chinese State
----
+----------------------
+--- Chinese State {{{2
 
 ChineseState.config = vim.tbl_deep_extend("force", EmptyState.config, {
   ['1'] = { 'select', params = { id = 1 } }, ['2'] = { 'select', params = { id = 2 } }, ['3'] = { 'select', params = { id = 3 } },
@@ -618,9 +616,8 @@ function ChineseState:page(context, input, output)
   return ChineseState
 end
 
----
---- Temp Engligh State (Or Command State?)
----
+-----------------------------------------------
+--- Temp Engligh State (Or Command State?) {{{2
 
 TmpEnState.config = {
   ['/'] = { 'punct' }, [' '] = { 'punct' }, ['\n'] = { 'toEmpty' }, [':'] = { 'toCmd' }, ['\027'] = { 'toEmpty' }
@@ -634,9 +631,8 @@ function TmpEnState:toEmpty(_, _, output)
   return EmptyState
 end
 
----
---- Context & Output
----
+-------------------------
+--- Context & Output {{{1
 
 ---@class Context
 ---@field db Dict
@@ -721,9 +717,8 @@ function Output:reset()
   for k in pairs(self.display) do self.display[k] = nil end
 end
 
----
---- Interface
----
+------------------
+--- Interface {{{1
 
 ---@param db Dict
 ---@param user_config table?
@@ -738,6 +733,8 @@ local function imGenerator(db, user_config)
     return output
   end
 end
+
+--- }}}
 
 if arg[1] then
   if #arg >= 3 and ("dump"):match(arg[1]) then
@@ -774,4 +771,4 @@ return {
   Dict = Dict,
   imGenerator = imGenerator,
 }
--- vim: set tw=75 ts=2 sw=2 et nu nuw=4 list lcs=eol\:$:
+-- vim: set tw=75 ts=2 sw=2 et nu nuw=4 list lcs=eol\:$ fdm=marker:
