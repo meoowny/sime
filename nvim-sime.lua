@@ -5,9 +5,7 @@ local db
 local M = {}
 local config = {
   db_path = vim.fn.stdpath('config') .. '/db',
-  db_mode = 'r',
-  im_name = "sime", -- table name
-  punct = {},
+  im_name = "sime", db_mode = 'r', punct = {},
 }
 
 local convert = {
@@ -30,7 +28,7 @@ local function handler(im, input)
     local output = im(ch)
 
     local input_header = string.format("%-4s", output.input or '')
-    local prompt = input_header .. '|'
+    local prompt = output.input and input_header .. '|' or ' '
     for k, _ in pairs(popup_bar) do popup_bar[k] = nil end
     popup_bar[1] = { input_header, "PmenuSel" }
     for i, v in ipairs(output.display) do
@@ -38,19 +36,16 @@ local function handler(im, input)
       popup_bar[i + 1] = { piece, "Pmenu" }
       prompt = prompt .. piece
     end
+    print(prompt)
 
     if vim.b.ns_id then
-      -- Get cursor position
       local current_row = vim.api.nvim_win_get_cursor(0)[1] - 1
-      -- popup_opts.virt_lines_above = current_row ~= 0
       vim.api.nvim_buf_set_extmark(0, vim.b.ns_id, current_row, 0, popup_opts)
+      if not output.input then
+        vim.api.nvim_buf_clear_namespace(0, vim.b.ns_id, 0, -1)
+      end
     end
 
-    if not output.input then
-      vim.cmd [[doautocmd User IMInserted]]
-    else
-      print(prompt)
-    end
     if output.confirm then
       return output.output or input
     end
@@ -92,15 +87,6 @@ end
 --- AutoCommand
 ---
 
-vim.api.nvim_create_autocmd({ 'User' }, {
-  pattern = 'IMInserted',
-  callback = function()
-    if vim.b.ns_id then
-      vim.api.nvim_buf_clear_namespace(0, vim.b.ns_id, 0, -1)
-    end
-    print(' ')
-  end,
-})
 vim.api.nvim_create_autocmd({ 'BufWinEnter' }, {
   pattern = "*",
   callback = function()

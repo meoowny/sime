@@ -327,11 +327,9 @@ end
 function Datrie:getValue(state, delimiter)
   local d = delimiter and string.byte(delimiter)
   local result = {}
-  -- local result = ""
   while not self:isRoot(state) do
     local byte = self:getByte(state)
     if byte == nil or d and byte == d then break end
-    -- result = string.char(byte) .. result
     table.insert(result, 1, byte)
     state = self.check[state]
   end
@@ -642,9 +640,9 @@ end
 
 ---@class Context
 ---@field db Dict
----@field punct table
+---@field punct table<string, string>
 ---@field number_prefix boolean
----@field punc_state table
+---@field punc_state table<string, integer>
 ---@field input string
 ---@field page_offset integer: work with display and candidate, which range of candidate items will be displayed
 ---@field page_size integer
@@ -683,7 +681,6 @@ function Context:loadCandidate(output)
   for i = 1, self.page_size do
     local state = self.candidate:next()
     if state == nil then break end
-    -- local char = self.db:getValue(state, ' ')
     local char = string.char(unpack(self.db:getValue(state, ' ')))
     output.display[i] = char
     self.display[i] = char
@@ -705,7 +702,7 @@ end
 ---@field display string[]: items to be displayed, include items to be selected and input chars.
 ---
 ---confirm = true and output = nil means the origin input will be written
----confirm = true and input = nil means the IMInserted should be triggered
+---confirm = true and input = nil means that the candidates should be removed
 local Output = {}
 
 function Output.new()
