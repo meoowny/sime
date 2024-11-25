@@ -1,6 +1,6 @@
 local bit = require "bit" -- used for signed 32 bit numbers
 
----------------
+----------------------------------------------------------------------
 --- Arrays {{{1
 --- Farray {{{2
 
@@ -8,7 +8,7 @@ local bit = require "bit" -- used for signed 32 bit numbers
 ---@field private file file*
 local Farray = { type = "Farray" }
 
--------------------------
+----------------------------------------------------------------------
 --- Bytecode Handler {{{3
 
 function Farray.parseInt(str)
@@ -33,7 +33,7 @@ function Farray.parseBytes(str)
   return result
 end
 
----------------
+----------------------------------------------------------------------
 --- Loader {{{3
 
 function Farray.open(filename, _)
@@ -78,7 +78,7 @@ function Farray:toArray()
   return Farray.parseBytes(self.file:read("*a"))
 end
 
----------------
+----------------------------------------------------------------------
 --- Marray {{{2
 
 ---@class Marray
@@ -102,7 +102,7 @@ function Marray:toArray()
   return self.trie
 end
 
----------------
+----------------------------------------------------------------------
 --- Warray {{{2
 
 ---@class Warray
@@ -127,7 +127,7 @@ function Warray:toArray()
   return Farray.parseBytes(self.buf)
 end
 
----------------
+----------------------------------------------------------------------
 --- Datrie {{{1
 
 ---@class Datrie
@@ -165,7 +165,7 @@ function Datrie:dump(path)
   Farray.dump((path or "") .. "/trie.check", self.check:toArray()):close()
 end
 
---------------
+----------------------------------------------------------------------
 --- Utils {{{2
 
 function Datrie:isSpare(state)
@@ -195,7 +195,7 @@ function Datrie:step(state, byte)
   return self.check[next_state] == state and next_state or nil
 end
 
---------------
+----------------------------------------------------------------------
 --- Build {{{2
 
 function Datrie:insert(init_state, bytes)
@@ -286,7 +286,7 @@ function Datrie:push(key, value)
   return state
 end
 
---------------
+----------------------------------------------------------------------
 --- Query {{{2
 
 function Datrie:walk(prefix)
@@ -305,7 +305,7 @@ function Datrie:rangeQuery(prefix)
   return Iterator.new(self, state)
 end
 
----------------
+----------------------------------------------------------------------
 --- Getter {{{2
 
 function Datrie:getChildBytes(state)
@@ -339,7 +339,7 @@ function Datrie:getValue(state, delimiter)
   return result
 end
 
------------------
+----------------------------------------------------------------------
 --- Iterator {{{1
 
 function Iterator.new(trie, root_state)
@@ -402,7 +402,7 @@ function Iterator:clear()
   return self:reset()
 end
 
------------------------
+----------------------------------------------------------------------
 --- 1. Dict Loader {{{1
 
 ---@class Dict
@@ -438,7 +438,7 @@ function Dict.new(dict_path, db_mode)
   return setmetatable({ db = trie }, { __index = Dict })
 end
 
----------------------------------
+----------------------------------------------------------------------
 --- 2. Simple FSM Implements {{{1
 
 local State = { config = {} }
@@ -463,7 +463,7 @@ local EmptyState = setmetatable({}, State)
 local ChineseState = setmetatable({}, State)
 local TmpEnState = setmetatable({}, State)
 
---------------------
+----------------------------------------------------------------------
 --- Empty State {{{2
 
 EmptyState.config = {
@@ -535,7 +535,7 @@ function EmptyState:toTmpEn(context, _, output)
   return TmpEnState
 end
 
-----------------------
+----------------------------------------------------------------------
 --- Chinese State {{{2
 
 ChineseState.config = vim.tbl_deep_extend("force", EmptyState.config, {
@@ -616,7 +616,7 @@ function ChineseState:page(context, input, output)
   return ChineseState
 end
 
------------------------------------------------
+----------------------------------------------------------------------
 --- Temp Engligh State (Or Command State?) {{{2
 
 TmpEnState.config = {
@@ -631,7 +631,7 @@ function TmpEnState:toEmpty(_, _, output)
   return EmptyState
 end
 
--------------------------
+----------------------------------------------------------------------
 --- Context & Output {{{1
 
 ---@class Context
@@ -717,7 +717,7 @@ function Output:reset()
   for k in pairs(self.display) do self.display[k] = nil end
 end
 
-------------------
+----------------------------------------------------------------------
 --- Interface {{{1
 
 ---@param db Dict
