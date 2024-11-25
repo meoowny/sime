@@ -1,3 +1,4 @@
+#!/usr/bin/env -S nvim -ll
 local bit = require "bit" -- used for signed 32 bit numbers
 
 ----------------------------------------------------------------------
