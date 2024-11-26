@@ -46,8 +46,7 @@ function Farray.open(filename, _)
       if type(key) ~= "number" then return Farray[key] end
       self.file:seek("set", key * 4)
       -- when beyond eof, set to default as 0
-      local result = Farray.parseInt(self.file:read(4)) or 0
-      return result
+      return Farray.parseInt(self.file:read(4)) or 0
     end,
     __newindex = function() end,
   })
@@ -215,9 +214,7 @@ function Datrie:insertByte(state, byte)
     return next_state
   elseif not self:isSpare(next_state) then
     local conflict_state = self.check[next_state]
-
-    local child_bytes = self:getChildBytes(state)
-    local conflict_child_bytes = self:getChildBytes(conflict_state)
+    local child_bytes, conflict_child_bytes = self:getChildBytes(state), self:getChildBytes(conflict_state)
 
     if self.check[state] ~= conflict_state and #conflict_child_bytes < #child_bytes then
       local new_base = self:findAvailableBase(conflict_state, conflict_child_bytes)
@@ -254,8 +251,7 @@ end
 function Datrie:rebase(state, new_base, child_bytes)
   local old_base = math.abs(self.base[state])
   for _, byte in ipairs(child_bytes) do
-    local old_state = old_base + byte
-    local new_state = new_base + byte
+    local old_state, new_state = old_base + byte, new_base + byte
     self:migrate(old_state, new_state, state)
   end
   local is_leaf = self:isLeaf(state)
@@ -685,9 +681,7 @@ function Context:loadCandidate(output)
 end
 
 function Context:reset()
-  self.number_prefix = false
-  self.input = ''
-  self.page_offset = 0
+  self.number_prefix, self.input, self.page_offset = false, '', 0
   self.candidate:clear()
   self.display = {}
 end
@@ -712,9 +706,7 @@ function Output.new()
 end
 
 function Output:reset()
-  self.input = nil
-  self.output = ''
-  self.confirm = false
+  self.input, self.output, self.confirm = nil, '', false
   for k in pairs(self.display) do self.display[k] = nil end
 end
 
@@ -748,8 +740,7 @@ if arg[1] then
   elseif arg[2] and ("translate"):match(arg[1]) then
     local db = Dict.new(arg[3] or "db", "r")
     local im = imGenerator(db)
-    local result = ""
-    local output = { display = {} }
+    local result, output = "", { display = {} }
     for ch in arg[2]:gmatch(".") do
       output = im(ch)
       if output.confirm then
