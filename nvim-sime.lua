@@ -59,15 +59,15 @@ end
 local function bufSetup(user_config)
   vim.b.ns_id = vim.api.nvim_create_namespace("im" .. tonumber(vim.api.nvim_get_current_buf()))
   vim.b.keymap_name = user_config.im_name
-  vim.b.im = Sime.imGenerator(db, user_config.punct)
+  local im = Sime.imGenerator(db, user_config.punct)
 
   -- keymap set: all puncs and letters
   for i = 33, 126 do
-    vim.keymap.set('l', string.char(i), handler(vim.b.im, string.char(i)),
+    vim.keymap.set('l', string.char(i), handler(im, string.char(i)),
       { expr = true, noremap = true, buffer = false, silent = true, desc = "Input Method Keymap" })
   end
   for k, _ in pairs(convert) do
-    vim.keymap.set('l', k, handler(vim.b.im, k),
+    vim.keymap.set('l', k, handler(im, k),
       { expr = true, noremap = true, buffer = false, silent = true })
   end
 end
