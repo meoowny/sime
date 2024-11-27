@@ -27,7 +27,7 @@ end
 function M.setup(user_config)
   config = vim.tbl_deep_extend('force', config, user_config or {})
   local db = Sime.Dict.new(config.db_path, config.db_mode)
-  local im = Sime.imGenerator(db, user_config.punct)
+  local im = Sime.imGenerator(db, config.punct)
   local convert = { ['<ESC>'] = '\027', ['<CR>'] = '\n', ['<SPACE>'] = ' ', ['<TAB>'] = '\t', ['<BS>'] = '\b', ['<C-H>'] = '\b' }
   vim.b.keymap_name = config.im_name
 

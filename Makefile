@@ -3,11 +3,11 @@ all: package
 light: sime.lua nvim-sime.lua yuhao.txt dist/
 	tar czvf dist/light-sime.tar.gz sime.lua nvim-sime.lua yuhao.txt
 
-lite: sime.lua nvim-sime.lua lite.txt dist/
+lite: sime.lua lite-sime.lua lite.txt dist/
 	if [ -e db ]; then rm -r db/; fi
 	mkdir db
 	nvim -ll sime.lua d lite.txt db/
-	tar czvf dist/lite-sime.tar.gz sime.lua nvim-sime.lua lite.txt db/
+	tar czvf dist/lite-sime.tar.gz sime.lua lite-sime.lua lite.txt db/
 
 package: sime.lua nvim-sime.lua yuhao.txt db/trie.base db/trie.check dist/
 	tar czvf dist/sime.tar.gz sime.lua nvim-sime.lua yuhao.txt db/
