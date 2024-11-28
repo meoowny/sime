@@ -1,16 +1,14 @@
 #!/usr/bin/env -S nvim -ll
 local bit = require "bit" -- used for signed 32 bit numbers
 
-----------------------------------------------------------------------
---- Arrays {{{1
---- Farray {{{2
+--- Arrays ------------------------------------------------------ {{{1
+--- Farray ------------------------------------------------------ {{{2
 
 ---@class Farray
 ---@field private file file*
 local Farray = { type = "Farray" }
 
-----------------------------------------------------------------------
---- Bytecode Handler {{{3
+--- Bytecode Handler -------------------------------------------- {{{3
 
 function Farray.parseInt(str)
   if not str or #str < 4 then return end
@@ -34,8 +32,7 @@ function Farray.parseBytes(str)
   return result
 end
 
-----------------------------------------------------------------------
---- Loader {{{3
+--- Loader ------------------------------------------------------ {{{3
 
 function Farray.open(filename, _)
   local file = io.open(filename, "rb")
@@ -78,8 +75,7 @@ function Farray:toArray()
   return Farray.parseBytes(self.file:read("*a"))
 end
 
-----------------------------------------------------------------------
---- Marray {{{2
+--- Marray ------------------------------------------------------ {{{2
 
 ---@class Marray
 ---@field private trie integer[]
@@ -102,8 +98,7 @@ function Marray:toArray()
   return self.trie
 end
 
-----------------------------------------------------------------------
---- Warray {{{2
+--- Warray ------------------------------------------------------ {{{2
 
 ---@class Warray
 ---@field private buf string
@@ -127,8 +122,7 @@ function Warray:toArray()
   return Farray.parseBytes(self.buf)
 end
 
-----------------------------------------------------------------------
---- Datrie {{{1
+--- Datrie ------------------------------------------------------ {{{1
 
 ---@class Datrie
 ---@field private base Farray|Marray|Warray
@@ -165,8 +159,7 @@ function Datrie:dump(path)
   Farray.dump((path or "") .. "/trie.check", self.check:toArray()):close()
 end
 
-----------------------------------------------------------------------
---- Utils {{{2
+--- Utils ------------------------------------------------------- {{{2
 
 function Datrie:isSpare(state)
   return (self.base[state] == nil or self.base[state] == 0)
@@ -195,8 +188,7 @@ function Datrie:step(state, byte)
   return self.check[next_state] == state and next_state or nil
 end
 
-----------------------------------------------------------------------
---- Build {{{2
+--- Build ------------------------------------------------------- {{{2
 
 function Datrie:insert(init_state, bytes)
   local state = init_state
@@ -283,8 +275,7 @@ function Datrie:push(key, value)
   return state
 end
 
-----------------------------------------------------------------------
---- Query {{{2
+--- Query ------------------------------------------------------- {{{2
 
 function Datrie:walk(prefix)
   if prefix == nil then return end
@@ -302,8 +293,7 @@ function Datrie:rangeQuery(prefix)
   return Iterator.new(self, state)
 end
 
-----------------------------------------------------------------------
---- Getter {{{2
+--- Getter ------------------------------------------------------ {{{2
 
 function Datrie:getChildBytes(state)
   local result = {}
@@ -336,8 +326,7 @@ function Datrie:getValue(state, delimiter)
   return result
 end
 
-----------------------------------------------------------------------
---- Iterator {{{1
+--- Iterator ---------------------------------------------------- {{{1
 
 function Iterator.new(trie, root_state)
   return setmetatable({ trie = trie, stack = { root_state }, root_state = root_state }, { __index = Iterator })
@@ -399,8 +388,7 @@ function Iterator:clear()
   return self:reset()
 end
 
-----------------------------------------------------------------------
---- 1. Dict Loader {{{1
+--- 1. Dict Loader ---------------------------------------------- {{{1
 
 ---@class Dict
 ---@field private db Datrie
@@ -435,8 +423,7 @@ function Dict.new(dict_path, db_mode)
   return setmetatable({ db = trie }, { __index = Dict })
 end
 
-----------------------------------------------------------------------
---- 2. Simple FSM Implements {{{1
+--- 2. Simple FSM Implements ------------------------------------ {{{1
 
 local State = { config = {} }
 State.__index = State
@@ -460,8 +447,7 @@ local EmptyState = setmetatable({}, State)
 local ChineseState = setmetatable({}, State)
 local TmpEnState = setmetatable({}, State)
 
-----------------------------------------------------------------------
---- Empty State {{{2
+--- Empty State ------------------------------------------------- {{{2
 
 EmptyState.config = {
   ['0'] = { 'number' }, ['1'] = { 'number' }, ['2'] = { 'number' }, ['3'] = { 'number' }, ['4'] = { 'number' },
@@ -532,8 +518,7 @@ function EmptyState:toTmpEn(context, _, output)
   return TmpEnState
 end
 
-----------------------------------------------------------------------
---- Chinese State {{{2
+--- Chinese State ----------------------------------------------- {{{2
 
 ChineseState.config = vim.tbl_deep_extend("force", EmptyState.config, {
   ['1'] = { 'select', params = { id = 1 } }, ['2'] = { 'select', params = { id = 2 } }, ['3'] = { 'select', params = { id = 3 } },
@@ -614,8 +599,7 @@ function ChineseState:page(context, input, output)
   return ChineseState
 end
 
-----------------------------------------------------------------------
---- Temp Engligh State (Or Command State?) {{{2
+--- Temp Engligh State (Or Command State?) ---------------------- {{{2
 
 TmpEnState.config = {
   ['/'] = { 'punct' }, [' '] = { 'punct' }, ['\n'] = { 'toEmpty' }, [':'] = { 'toCmd' }, ['\027'] = { 'toEmpty' }
@@ -629,8 +613,7 @@ function TmpEnState:toEmpty(_, _, output)
   return EmptyState
 end
 
-----------------------------------------------------------------------
---- Context & Output {{{1
+--- Context & Output -------------------------------------------- {{{1
 
 ---@class Context
 ---@field db Dict
@@ -711,8 +694,7 @@ function Output:reset()
   for k in pairs(self.display) do self.display[k] = nil end
 end
 
-----------------------------------------------------------------------
---- Interface {{{1
+--- Interface --------------------------------------------------- {{{1
 
 ---@param db Dict
 ---@param user_config table?

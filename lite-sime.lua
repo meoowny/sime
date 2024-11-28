@@ -7,7 +7,6 @@ local config = {
   im_name = "sime", db_mode = 'r', punct = {},
 }
 
--- handle the output table, including displaying candidate bar
 local function handler(im, input, keycode)
   local ch = keycode or input
   return function()
@@ -34,10 +33,8 @@ function M.setup(user_config)
   vim.keymap.set({ 'i', 'c' }, '<C-S>', '<C-^>')
   vim.keymap.set('n', '<C-S>', 'a<C-^><ESC>')
 
-  -- keymap set: all puncs and letters
-  for i = 33, 126 do
-    vim.keymap.set('l', string.char(i), handler(im, string.char(i)),
-      { expr = true, desc = "Input Method Keymap" })
+  for i = 33, 126 do -- keymap set: all puncs and letters
+    vim.keymap.set('l', string.char(i), handler(im, string.char(i)), { expr = true })
   end
   for k, v in pairs(convert) do
     vim.keymap.set('l', k, handler(im, k, v), { expr = true })
