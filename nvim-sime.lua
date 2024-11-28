@@ -28,15 +28,14 @@ local function handler(im, input)
     local output = im(ch)
 
     local input_header = string.format("%-4s", output.input or '')
-    local prompt = output.input and input_header .. '|' or ' '
+    local prompt = output.input and (input_header .. '|') or ' '
     for k, _ in pairs(popup_bar) do popup_bar[k] = nil end
     popup_bar[1] = { input_header, "PmenuSel" }
-    for i, v in ipairs(output.display) do
+    print(vim.iter(output.display):enumerate():fold(prompt, function (p, i, v)
       local piece = ' ' .. tostring(i) .. ' ' .. v
       popup_bar[i + 1] = { piece, "Pmenu" }
-      prompt = prompt .. piece
-    end
-    print(prompt)
+      return p .. piece
+    end))
 
     if vim.b.ns_id then
       local current_row = vim.api.nvim_win_get_cursor(0)[1] - 1
@@ -95,4 +94,4 @@ vim.api.nvim_create_autocmd({ 'BufWinEnter' }, {
 })
 
 return M
--- vim: set tw=75 ts=2 sw=2 et nu nuw=4 list lcs=eol\:$:
+-- vim: set tw=75 ts=2 sw=2 et nu nuw=4 list lcs=eol\:$ fdm=marker:

@@ -712,7 +712,7 @@ end
 
 --- }}}
 
-if arg[1] then
+if arg[1] or not vim.fn then
   if #arg >= 3 and ("dump"):match(arg[1]) then
     local trie = Datrie.new(nil, "w")
     for line in io.lines(arg[2]) do
@@ -736,6 +736,7 @@ if arg[1] then
       print(result .. v)
     end
   end
+  return
 end
 
 return {

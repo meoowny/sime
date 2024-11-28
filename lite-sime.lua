@@ -12,7 +12,7 @@ local function handler(im, input, keycode)
   return function()
     local output = im(ch)
 
-    local prompt = output.input and (string.format("%-4s", output.input or '') .. '|') or ' '
+    local prompt = output.input and (string.format("%-4s", output.input) .. '|') or ' '
     print(vim.iter(output.display):enumerate():fold(prompt, function (p, i, v)
       return p .. ' ' .. tostring(i) .. ' ' .. v
     end))
@@ -42,4 +42,4 @@ function M.setup(user_config)
 end
 
 return M
--- vim: set tw=75 ts=2 sw=2 et nu nuw=4 list lcs=eol\:$:
+-- vim: set tw=75 ts=2 sw=2 et nu nuw=4 list lcs=eol\:$ fdm=marker:
