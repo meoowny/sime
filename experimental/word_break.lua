@@ -17,6 +17,16 @@ local function breakWord(input, word_dict)
   return record
 end
 
+-- 三种零声母方案：
+-- 1 单一零声母方案（固定零声母方案）：固定一个字母做零声母，加上韵母所在键
+-- 2 三分零声母方案（非固定零声母方案）：韵母首字母，加上韵母所在键
+-- 3 双字母音节保留全拼，其余与 2 相同，如此处的小鹤
+_G.XIAOHE = {
+  q = {'q', 'iu'}, w = {'w', 'ei'}, e = {'e'}, r = {'r', 'uan', 'van'}, t = {'t', 'ue', 've'}, y = {'y', 'un'}, u = {'sh', 'u'}, i = {'ch', 'i'}, o = {'o', 'uo'}, p = {'p', 'ie'},
+  a = {'a'}, s = {'s', 'ong', 'iong'}, d = {'d', 'ai'}, f = {'f', 'en'}, g = {'g', 'eng'}, h = {'h', 'ang'}, j = {'j', 'an'}, k = {'k', 'uai', 'ing'}, l = {'l', 'iang', 'uang'},
+  z = {'z', 'ou'}, x = {'x', 'ua', 'ia'}, c = {'c', 'ao'}, v = {'zh', 'v', 'ui'}, b = {'b', 'in'}, n = {'n', 'iao'}, m = {'m', 'ian'},
+}
+
 local SYLLABLES = {
   a = true, ai = true, an = true, ang = true, ao = true, ba = true, bai = true, ban = true, bang = true, bao = true, bei = true, ben = true, beng = true, bi = true,
   bian = true, biao = true, bie = true, bin = true, bing = true, bo = true, bu = true, ca = true, cai = true, can = true, cang = true, cao = true, ce = true,

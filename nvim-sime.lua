@@ -1,8 +1,8 @@
 --- Example Usage: require"nvim-sime".setup{ db_path = "db", db_mode="r" }
 local Sime = require "sime"
 
-local db
 local M = {}
+local ns_id
 local config = {
   db_path = vim.fn.stdpath('config') .. '/db',
   im_name = "sime", db_mode = 'r', punct = {},
@@ -37,11 +37,11 @@ local function handler(im, input)
       return p .. piece
     end))
 
-    if vim.b.ns_id then
+    if ns_id then
       local current_row = vim.api.nvim_win_get_cursor(0)[1] - 1
-      vim.api.nvim_buf_set_extmark(0, vim.b.ns_id, current_row, 0, popup_opts)
+      vim.api.nvim_buf_set_extmark(0, ns_id, current_row, 0, popup_opts)
       if not output.input then
-        vim.api.nvim_buf_clear_namespace(0, vim.b.ns_id, 0, -1)
+        vim.api.nvim_buf_clear_namespace(0, ns_id, 0, -1)
       end
     end
 
@@ -55,43 +55,24 @@ end
 --- Plugin Setup
 ---
 
-local function bufSetup(user_config)
-  vim.b.ns_id = vim.api.nvim_create_namespace("im" .. tonumber(vim.api.nvim_get_current_buf()))
-  vim.b.keymap_name = user_config.im_name
-  local im = Sime.imGenerator(db, user_config.punct)
+function M.setup(user_config)
+  config = vim.tbl_deep_extend('force', config, user_config or {})
+  local db = Sime.Dict.new(config.db_path, config.db_mode)
+  local im = Sime.imGenerator(db, config.punct)
+  ns_id = vim.api.nvim_create_namespace("im")
+  vim.b.keymap_name = config.im_name
+
+  vim.keymap.set({ 'i', 'c' }, '<C-S>', '<C-^>')
+  vim.keymap.set('n', '<C-S>', 'a<C-^><ESC>')
 
   -- keymap set: all puncs and letters
   for i = 33, 126 do
-    vim.keymap.set('l', string.char(i), handler(im, string.char(i)),
-      { expr = true, noremap = true, buffer = false, silent = true, desc = "Input Method Keymap" })
+    vim.keymap.set('l', string.char(i), handler(im, string.char(i)), { expr = true })
   end
   for k, _ in pairs(convert) do
-    vim.keymap.set('l', k, handler(im, k),
-      { expr = true, noremap = true, buffer = false, silent = true })
+    vim.keymap.set('l', k, handler(im, k), { expr = true })
   end
 end
-
-function M.setup(user_config)
-  config = vim.tbl_deep_extend('force', config, user_config or {})
-  db = Sime.Dict.new(config.db_path, config.db_mode)
-  bufSetup(config)
-
-  vim.keymap.set({ 'i', 'c' }, '<C-S>', '<C-^>',
-    { noremap = true, buffer = false, silent = true })
-  vim.keymap.set('n', '<C-S>', 'a<C-^><ESC>',
-    { noremap = true, buffer = false, silent = true })
-end
-
----
---- AutoCommand
----
-
-vim.api.nvim_create_autocmd({ 'BufWinEnter' }, {
-  pattern = "*",
-  callback = function()
-    bufSetup(config)
-  end,
-})
 
 return M
 -- vim: set tw=75 ts=2 sw=2 et nu nuw=4 list lcs=eol\:$ fdm=marker:
