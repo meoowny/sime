@@ -655,6 +655,7 @@ function Context.new(user_punct, db)
 end
 
 function Context:loadCandidate(output)
+  self.display = {}
   for i = 1, self.page_size do
     local state = self.candidate:next()
     if state == nil then break end

@@ -1,10 +1,19 @@
 --- Example Usage: require"nvim-sime".setup{ db_path = "db", db_mode="r" }
 local Sime = require "sime"
 
-local M = {}
+local M = { buf_id = 0, win_id = 0 }
 local config = {
   db_path = vim.fn.stdpath('config') .. '/db',
   im_name = "sime", db_mode = 'r', punct = {},
+}
+local buf_config = {
+  relative = "cursor",
+  height = 1,
+  width = 0,
+  style = "minimal",
+  border = "rounded",
+  row = 1,
+  col = 0,
 }
 
 local function handler(im, input, keycode)
@@ -12,10 +21,40 @@ local function handler(im, input, keycode)
   return function()
     local output = im(ch)
 
-    local prompt = output.input and (string.format("%-4s", output.input) .. '|') or ' '
-    print(vim.iter(output.display):enumerate():fold(prompt, function (p, i, v)
-      return p .. ' ' .. tostring(i) .. ' ' .. v
-    end))
+    if output.input then
+      local lines = {}
+      local win_width = #output.input
+      local prompt = (string.format("%-4s", output.input) .. '|')
+      print(vim.iter(output.display):enumerate():fold(prompt, function (p, i, v)
+        local cand = i .. ' ' .. v
+        table.insert(lines, cand)
+        win_width = math.max(win_width, #cand)
+        return p .. ' ' .. cand
+      end))
+
+      if M.buf_id == 0 or not vim.api.nvim_buf_is_valid(M.buf_id) then
+        M.buf_id = vim.api.nvim_create_buf(false, true)
+      end
+      vim.schedule(function()
+        vim.api.nvim_buf_set_lines(M.buf_id, 0, -1, false, lines)
+        buf_config.title = {{output.input}}
+        buf_config.height = math.max(#lines, 1)
+        buf_config.width = win_width
+        if M.win_id == 0 or not vim.api.nvim_win_is_valid(M.win_id) then
+          M.win_id = vim.api.nvim_open_win(M.buf_id, false, buf_config)
+        else
+          vim.api.nvim_win_set_config(M.win_id, buf_config)
+        end
+      end)
+    else
+      print(' ')
+      vim.schedule(function()
+        if M.win_id ~= 0 and vim.api.nvim_win_is_valid(M.win_id) then
+          vim.api.nvim_win_close(M.win_id, false)
+        end
+        M.win_id = 0
+      end)
+    end
 
     if output.confirm then
       return output.output or input

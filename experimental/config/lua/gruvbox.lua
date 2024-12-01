@@ -1,3 +1,4 @@
+--- https://github.com/ellisonleao/gruvbox.nvim
 ---@class Gruvbox
 ---@field config GruvboxConfig
 ---@field palette GruvboxPalette
