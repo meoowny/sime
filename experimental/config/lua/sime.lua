@@ -656,6 +656,7 @@ function Context.new(user_punct, db)
 end
 
 function Context:loadCandidate(output)
+  self.display = {}
   for i = 1, self.page_size do
     local state = self.candidate:next()
     if state == nil then break end
@@ -740,10 +741,17 @@ if arg[1] or not vim.fn then
   return
 end
 
-local M = {}
+local M = { buf_id = 0, win_id = 0 }
 local config = {
   db_path = vim.fn.stdpath('config') .. '/db',
   im_name = "sime", db_mode = 'r', punct = {},
+}
+local buf_config = { -- set height and width below
+  relative = "cursor",
+  style = "minimal",
+  border = "rounded",
+  row = 1,
+  col = 0,
 }
 
 local function handler(im, input, keycode)
@@ -751,10 +759,41 @@ local function handler(im, input, keycode)
   return function()
     local output = im(ch)
 
-    local prompt = output.input and (string.format("%-4s", output.input) .. '|') or ' '
-    print(vim.iter(output.display):enumerate():fold(prompt, function (p, i, v)
-      return p .. ' ' .. tostring(i) .. ' ' .. v
-    end))
+    if output.input then
+      local win_width = #output.input
+      local lines = vim.iter(output.display):enumerate():map(function (i, v)
+        local cand = i .. ' ' .. v
+        win_width = math.max(win_width, #cand)
+        return cand
+      end):totable()
+
+      if vim.fn.mode() ~= "c" then
+        if M.buf_id == 0 or not vim.api.nvim_buf_is_valid(M.buf_id) then
+          M.buf_id = vim.api.nvim_create_buf(false, true)
+        end
+        vim.schedule(function()
+          vim.api.nvim_buf_set_lines(M.buf_id, 0, -1, false, lines)
+          buf_config.title = output.input
+          buf_config.height = math.max(#lines, 1)
+          buf_config.width = win_width
+          if M.win_id == 0 or not vim.api.nvim_win_is_valid(M.win_id) then
+            M.win_id = vim.api.nvim_open_win(M.buf_id, false, buf_config)
+          else
+            vim.api.nvim_win_set_config(M.win_id, buf_config)
+          end
+        end)
+      else
+        print(string.format("%-4s", output.input) .. '| ' .. table.concat(lines, ' '))
+      end
+    else
+      -- print(' ')
+      vim.schedule(function()
+        if M.win_id ~= 0 and vim.api.nvim_win_is_valid(M.win_id) then
+          vim.api.nvim_win_close(M.win_id, false)
+        end
+        M.win_id = 0
+      end)
+    end
 
     if output.confirm then
       return output.output or input

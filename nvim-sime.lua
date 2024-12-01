@@ -1,48 +1,58 @@
 --- Example Usage: require"nvim-sime".setup{ db_path = "db", db_mode="r" }
 local Sime = require "sime"
 
-local M = {}
-local ns_id
+local M = { buf_id = 0, win_id = 0 }
 local config = {
   db_path = vim.fn.stdpath('config') .. '/db',
   im_name = "sime", db_mode = 'r', punct = {},
 }
-
-local convert = {
-  ['<ESC>'] = '\027', ['<CR>'] = '\n', ['<SPACE>'] = ' ', ['<TAB>'] = '\t', ['<BS>'] = '\b', ['<C-H>'] = '\b',
+local buf_config = { -- set height and width below
+  relative = "cursor",
+  style = "minimal",
+  border = "rounded",
+  row = 1,
+  col = 0,
 }
 
-local popup_bar = {}
-local popup_opts = {
-  id = 1,
-  virt_lines = { popup_bar },
-  virt_lines_above = false,
-  virt_text_pos = "overlay",
-}
-
--- handle the output table, including displaying candidate bar
-local function handler(im, input)
-  local ch = convert[input] or input
+local function handler(im, input, keycode)
+  local ch = keycode or input
   return function()
-    ---@type Output
     local output = im(ch)
 
-    local input_header = string.format("%-4s", output.input or '')
-    local prompt = output.input and (input_header .. '|') or ' '
-    for k, _ in pairs(popup_bar) do popup_bar[k] = nil end
-    popup_bar[1] = { input_header, "PmenuSel" }
-    print(vim.iter(output.display):enumerate():fold(prompt, function (p, i, v)
-      local piece = ' ' .. tostring(i) .. ' ' .. v
-      popup_bar[i + 1] = { piece, "Pmenu" }
-      return p .. piece
-    end))
+    if output.input then
+      local win_width = #output.input
+      local lines = vim.iter(output.display):enumerate():map(function (i, v)
+        local cand = i .. ' ' .. v
+        win_width = math.max(win_width, #cand)
+        return cand
+      end):totable()
 
-    if ns_id then
-      local current_row = vim.api.nvim_win_get_cursor(0)[1] - 1
-      vim.api.nvim_buf_set_extmark(0, ns_id, current_row, 0, popup_opts)
-      if not output.input then
-        vim.api.nvim_buf_clear_namespace(0, ns_id, 0, -1)
+      if vim.fn.mode() ~= "c" then
+        if M.buf_id == 0 or not vim.api.nvim_buf_is_valid(M.buf_id) then
+          M.buf_id = vim.api.nvim_create_buf(false, true)
+        end
+        vim.schedule(function()
+          vim.api.nvim_buf_set_lines(M.buf_id, 0, -1, false, lines)
+          buf_config.title = output.input
+          buf_config.height = math.max(#lines, 1)
+          buf_config.width = win_width
+          if M.win_id == 0 or not vim.api.nvim_win_is_valid(M.win_id) then
+            M.win_id = vim.api.nvim_open_win(M.buf_id, false, buf_config)
+          else
+            vim.api.nvim_win_set_config(M.win_id, buf_config)
+          end
+        end)
+      else
+        print(string.format("%-4s", output.input) .. '| ' .. table.concat(lines, ' '))
       end
+    else
+      -- print(' ')
+      vim.schedule(function()
+        if M.win_id ~= 0 and vim.api.nvim_win_is_valid(M.win_id) then
+          vim.api.nvim_win_close(M.win_id, false)
+        end
+        M.win_id = 0
+      end)
     end
 
     if output.confirm then
@@ -51,26 +61,21 @@ local function handler(im, input)
   end
 end
 
----
---- Plugin Setup
----
-
 function M.setup(user_config)
   config = vim.tbl_deep_extend('force', config, user_config or {})
   local db = Sime.Dict.new(config.db_path, config.db_mode)
   local im = Sime.imGenerator(db, config.punct)
-  ns_id = vim.api.nvim_create_namespace("im")
+  local convert = { ['<ESC>'] = '\027', ['<CR>'] = '\n', ['<SPACE>'] = ' ', ['<TAB>'] = '\t', ['<BS>'] = '\b', ['<C-H>'] = '\b' }
   vim.b.keymap_name = config.im_name
 
   vim.keymap.set({ 'i', 'c' }, '<C-S>', '<C-^>')
   vim.keymap.set('n', '<C-S>', 'a<C-^><ESC>')
 
-  -- keymap set: all puncs and letters
-  for i = 33, 126 do
+  for i = 33, 126 do -- keymap set: all puncs and letters
     vim.keymap.set('l', string.char(i), handler(im, string.char(i)), { expr = true })
   end
-  for k, _ in pairs(convert) do
-    vim.keymap.set('l', k, handler(im, k), { expr = true })
+  for k, v in pairs(convert) do
+    vim.keymap.set('l', k, handler(im, k, v), { expr = true })
   end
 end
 
