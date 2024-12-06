@@ -1,5 +1,7 @@
 --- Example Usage: require"nvim-sime".setup{ db_path = "db", db_mode="r" }
 local Sime = require "sime"
+local Dict = Sime.Dict
+local imGenerator = Sime.imGenerator
 
 local M = { buf_id = 0, win_id = 0 }
 local config = {
@@ -12,6 +14,7 @@ local buf_config = { -- set height and width below
   border = "rounded",
   row = 1,
   col = 0,
+  zindex = 800,
 }
 
 local function handler(im, input, keycode)
@@ -27,7 +30,8 @@ local function handler(im, input, keycode)
         return cand
       end):totable()
 
-      if vim.fn.mode() ~= "c" then
+      local mode = vim.fn.mode()
+      if mode ~= "c" and mode ~= "n" then
         if M.buf_id == 0 or not vim.api.nvim_buf_is_valid(M.buf_id) then
           M.buf_id = vim.api.nvim_create_buf(false, true)
         end
@@ -43,10 +47,9 @@ local function handler(im, input, keycode)
           end
         end)
       else
-        print(string.format("%-4s", output.input) .. '| ' .. table.concat(lines, ' '))
+        print(("%-4s| %s"):format(output.input, table.concat(lines, ' ')))
       end
     else
-      -- print(' ')
       vim.schedule(function()
         if M.win_id ~= 0 and vim.api.nvim_win_is_valid(M.win_id) then
           vim.api.nvim_win_close(M.win_id, false)
@@ -63,13 +66,10 @@ end
 
 function M.setup(user_config)
   config = vim.tbl_deep_extend('force', config, user_config or {})
-  local db = Sime.Dict.new(config.db_path, config.db_mode)
-  local im = Sime.imGenerator(db, config.punct)
+  local db = Dict.new(config.db_path, config.db_mode)
+  local im = imGenerator(db, config.punct)
   local convert = { ['<ESC>'] = '\027', ['<CR>'] = '\n', ['<SPACE>'] = ' ', ['<TAB>'] = '\t', ['<BS>'] = '\b', ['<C-H>'] = '\b' }
   vim.b.keymap_name = config.im_name
-
-  vim.keymap.set({ 'i', 'c' }, '<C-S>', '<C-^>')
-  vim.keymap.set('n', '<C-S>', 'a<C-^><ESC>')
 
   for i = 33, 126 do -- keymap set: all puncs and letters
     vim.keymap.set('l', string.char(i), handler(im, string.char(i)), { expr = true })

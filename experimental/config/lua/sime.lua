@@ -752,6 +752,7 @@ local buf_config = { -- set height and width below
   border = "rounded",
   row = 1,
   col = 0,
+  zindex = 800,
 }
 
 local function handler(im, input, keycode)
@@ -767,7 +768,7 @@ local function handler(im, input, keycode)
         return cand
       end):totable()
 
-      if vim.fn.mode() ~= "c" then
+      if vim.fn.mode() ~= "c" and vim.fn.mode() ~= "n" then
         if M.buf_id == 0 or not vim.api.nvim_buf_is_valid(M.buf_id) then
           M.buf_id = vim.api.nvim_create_buf(false, true)
         end
@@ -807,9 +808,6 @@ function M.setup(user_config)
   local im = imGenerator(db, config.punct)
   local convert = { ['<ESC>'] = '\027', ['<CR>'] = '\n', ['<SPACE>'] = ' ', ['<TAB>'] = '\t', ['<BS>'] = '\b', ['<C-H>'] = '\b' }
   vim.b.keymap_name = config.im_name
-
-  vim.keymap.set({ 'i', 'c' }, '<C-S>', '<C-^>')
-  vim.keymap.set('n', '<C-S>', 'a<C-^><ESC>')
 
   for i = 33, 126 do -- keymap set: all puncs and letters
     vim.keymap.set('l', string.char(i), handler(im, string.char(i)), { expr = true })
