@@ -761,14 +761,15 @@ local function handler(im, input, keycode)
     local output = im(ch)
 
     if output.input then
-      local win_width = #output.input
+      buf_config.width = #output.input
       local lines = vim.iter(output.display):enumerate():map(function (i, v)
         local cand = i .. ' ' .. v
-        win_width = math.max(win_width, #cand)
+        buf_config.width = math.max(buf_config.width, #cand)
         return cand
       end):totable()
 
-      if vim.fn.mode() ~= "c" and vim.fn.mode() ~= "n" then
+      local mode = vim.fn.mode()
+      if mode ~= "c" and mode ~= "n" then
         if M.buf_id == 0 or not vim.api.nvim_buf_is_valid(M.buf_id) then
           M.buf_id = vim.api.nvim_create_buf(false, true)
         end
@@ -776,7 +777,6 @@ local function handler(im, input, keycode)
           vim.api.nvim_buf_set_lines(M.buf_id, 0, -1, false, lines)
           buf_config.title = output.input
           buf_config.height = math.max(#lines, 1)
-          buf_config.width = win_width
           if M.win_id == 0 or not vim.api.nvim_win_is_valid(M.win_id) then
             M.win_id = vim.api.nvim_open_win(M.buf_id, false, buf_config)
           else
@@ -784,10 +784,9 @@ local function handler(im, input, keycode)
           end
         end)
       else
-        print(string.format("%-4s", output.input) .. '| ' .. table.concat(lines, ' '))
+        print(("%-4s| %s"):format(output.input, table.concat(lines, ' ')))
       end
     else
-      -- print(' ')
       vim.schedule(function()
         if M.win_id ~= 0 and vim.api.nvim_win_is_valid(M.win_id) then
           vim.api.nvim_win_close(M.win_id, false)
@@ -816,6 +815,28 @@ function M.setup(user_config)
     vim.keymap.set('l', k, handler(im, k, v), { expr = true })
   end
 end
+
+vim.api.nvim_create_user_command("SimeDump", function(opts)
+  local trie = Datrie.new(nil, "w")
+  local lines = io.lines(opts.fargs[1])
+
+  local function run_step()
+    local line = lines()
+    if line ~= nil then
+      local pair = vim.split(line, ' ')
+      trie:push(pair[1], pair[2])
+      vim.defer_fn(run_step, 0)
+    else
+      vim.defer_fn(function()
+        trie:dump(opts.fargs[2] or config.db_path)
+        M.setup()
+        vim.notify("All dumped")
+      end, 0)
+    end
+  end
+
+  run_step()
+end, { nargs = "+", complete = "file" })
 
 return M
 -- vim: set tw=75 ts=2 sw=2 et nu nuw=4 list lcs=eol\:$ fdm=marker:

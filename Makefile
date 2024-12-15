@@ -24,6 +24,8 @@ dist/:
 clean:
 	rm dist/*
 
-dist/sime.lua: sime.lua nvim-sime.lua dist/
+dist/sime.lua: dist-sime
+
+dist-sime: sime.lua nvim-sime.lua dist/
 	cat sime.lua nvim-sime.lua > dist/sime.lua
 	nvim -es -i NONE +"/^return {/ | d 9 | .m 1 | /^local Sime = require/ | d 5 | wq" dist/sime.lua
