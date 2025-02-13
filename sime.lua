@@ -434,6 +434,11 @@ function State:process(context, input, output)
   return f(self, context, func.params or input, output)
 end
 
+local EmptyState = setmetatable({}, State)
+local ChineseState = setmetatable({}, State)
+local MacroState = setmetatable({}, State)
+local NumberState = setmetatable({}, State)
+
 -- For output the original input chars
 function State:normalProcess(context, _, output)
   output.output = nil
@@ -442,10 +447,12 @@ function State:normalProcess(context, _, output)
   return self
 end
 
+function State:clear(context, _, output)
+  output.confirm = true
+  context:reset()
+  return EmptyState
+end
 
-local EmptyState = setmetatable({}, State)
-local ChineseState = setmetatable({}, State)
-local TmpEnState = setmetatable({}, State)
 
 --- Empty State ------------------------------------------------- {{{2
 
@@ -456,7 +463,7 @@ EmptyState.config = {
   h = { 'letter' }, i = { 'letter' }, j = { 'letter' }, k = { 'letter' }, l = { 'letter' }, m = { 'letter' }, n = { 'letter' },
   o = { 'letter' }, p = { 'letter' }, q = { 'letter' }, r = { 'letter' }, s = { 'letter' }, t = { 'letter' },
   u = { 'letter' }, v = { 'letter' }, w = { 'letter' }, x = { 'letter' }, y = { 'letter' }, z = { 'letter' },
-  [','] = { 'punct' }, ['.'] = { 'punct' }, ['/'] = { 'toTmpEn' }, [';'] = { 'punct' }, ['\''] = { 'punct' },
+  [','] = { 'punct' }, ['.'] = { 'punct' }, ['/'] = { 'toMacro' }, [';'] = { 'punct' }, ['\''] = { 'punct' },
   ['<'] = { 'punct' }, ['>'] = { 'punct' }, ['?'] = { 'punct' }, [':'] = { 'punct' }, ['\"'] = { 'punct' },
   ['['] = { 'punct' }, [']'] = { 'punct' }, ['\\'] = { 'punct' }, ['-'] = { 'punct' }, ['='] = { 'punct' },
   ['{'] = { 'punct' }, ['}'] = { 'punct' }, ['|'] = { 'punct' }, ['_'] = { 'punct' }, ['+'] = { 'punct' },
@@ -465,43 +472,17 @@ EmptyState.config = {
 }
 
 function EmptyState:letter(context, input, output)
-  context.number_prefix = false
-  if #context.input >= 4 then
-    self:select(context, input, output)
-  end
-
-  local is_new_input = context.input == ''
-  context.page_offset = 0
-  context.input = context.input .. input
-
-  output.input = context.input
-  if is_new_input then
-    context.db:renewCandidate(context, output)
-  else
-    context.db:refineCandidate(context, output, input:byte(1))
-  end
-  return ChineseState
+  return ChineseState:letter(context, input, output)
 end
 
-function EmptyState:number(context, _, output)
-  context.number_prefix = true
-  output.confirm = true
-  output.output = nil
-  return EmptyState
+function EmptyState:number(context, input, output)
+  return NumberState:number(context, input, output)
 end
 
 function EmptyState:punct(context, input, output)
   local punct = context.punct
   output.confirm = true
 
-  -- TODO: add an origin-output puncs table
-  if context.number_prefix and (input == '.' or input == ':') then
-    context.number_prefix = false
-    output.output = nil
-    return EmptyState
-  end
-
-  context.number_prefix = false
   if type(punct[input]) == 'table' then
     local state = context.punc_state[input] or 1
     context.punc_state[input] = state % #punct[input] + 1
@@ -512,10 +493,9 @@ function EmptyState:punct(context, input, output)
   return EmptyState
 end
 
-function EmptyState:toTmpEn(context, _, output)
+function EmptyState:toMacro(context, _, output)
   output.confirm = true
-  context.number_prefix = false
-  return TmpEnState
+  return MacroState
 end
 
 --- Chinese State ----------------------------------------------- {{{2
@@ -536,7 +516,23 @@ ChineseState.config = vim.tbl_deep_extend("force", EmptyState.config, {
   U = { 'caps' }, V = { 'caps' }, W = { 'caps' }, X = { 'caps' }, Y = { 'caps' }, Z = { 'caps' },
 })
 
-ChineseState.letter = EmptyState.letter
+function ChineseState:letter(context, input, output)
+  if #context.input >= 4 then
+    self:select(context, input, output)
+  end
+
+  local is_new_input = context.input == ''
+  context.page_offset = 0
+  context.input = context.input .. input
+
+  output.input = context.input
+  if is_new_input then
+    context.db:renewCandidate(context, output)
+  else
+    context.db:refineCandidate(context, output, input:byte(1))
+  end
+  return ChineseState
+end
 
 function ChineseState:caps(context, input, output)
   self:select(context, input, output)
@@ -557,12 +553,6 @@ function ChineseState:select(context, input, output)
 
   output.confirm = true
   output.output = selected_char
-  return EmptyState
-end
-
-function ChineseState:clear(context, _, output)
-  output.confirm = true
-  context:reset()
   return EmptyState
 end
 
@@ -599,18 +589,44 @@ function ChineseState:page(context, input, output)
   return ChineseState
 end
 
---- Temp Engligh State (Or Command State?) ---------------------- {{{2
+--- Macro State ------------------------------------------------- {{{2
 
-TmpEnState.config = {
+MacroState.config = {
   ['/'] = { 'punct' }, [' '] = { 'punct' }, ['\n'] = { 'toEmpty' }, [':'] = { 'toCmd' }, ['\027'] = { 'toEmpty' }
 }
 
-TmpEnState.toCmd = State.normalProcess
-TmpEnState.punct = EmptyState.punct
+MacroState.toCmd = State.normalProcess
+MacroState.punct = EmptyState.punct
 
-function TmpEnState:toEmpty(_, _, output)
+function MacroState:toEmpty(_, _, output)
   output.confirm = true
   return EmptyState
+end
+
+--- Number State ------------------------------------------------ {{{2
+
+NumberState.config = {
+  ['0'] = { 'number' }, ['1'] = { 'number' }, ['2'] = { 'number' }, ['3'] = { 'number' }, ['4'] = { 'number' },
+  ['5'] = { 'number' }, ['6'] = { 'number' }, ['7'] = { 'number' }, ['8'] = { 'number' }, ['9'] = { 'number' },
+  ['.'] = { 'number' }, [':'] = { 'number' },
+  ['\n'] = { 'confirm' }, [' '] = { 'confirm' },
+  ['\027'] = { 'clear' },
+}
+
+function NumberState:number(context, input, output)
+  context.input = context.input .. input
+  output.input = context.input
+  return NumberState
+end
+
+function NumberState:confirm(context, input, output)
+  output.output = context.input
+  return self:clear(context, input, output)
+end
+
+function NumberState:normalProcess(context, input, output)
+  self:confirm(context, input, output)
+  return EmptyState:process(context, input, output)
 end
 
 --- Context & Output -------------------------------------------- {{{1
@@ -618,7 +634,6 @@ end
 ---@class Context
 ---@field db Dict
 ---@field punct table<string, string>
----@field number_prefix boolean
 ---@field punc_state table<string, integer>
 ---@field input string
 ---@field page_offset integer: work with display and candidate, which range of candidate items will be displayed
@@ -643,7 +658,6 @@ function Context.new(user_punct, db)
   return setmetatable({
     db = db,
     punct = punct,
-    number_prefix = false,
     punc_state = {},
 
     input = '',
@@ -666,7 +680,7 @@ function Context:loadCandidate(output)
 end
 
 function Context:reset()
-  self.number_prefix, self.input, self.page_offset = false, '', 0
+  self.input, self.page_offset = '', 0
   self.candidate:clear()
   self.display = {}
 end

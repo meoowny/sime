@@ -26,7 +26,7 @@ local function handler(im, input, keycode)
     if output.input then
       buf_config.width = #output.input
       local lines = vim.iter(output.display):enumerate():map(function (i, v)
-        local cand = i .. ' ' .. v
+        local cand = i .. '. ' .. v
         buf_config.width = math.max(buf_config.width, #cand)
         return cand
       end):totable()
@@ -47,7 +47,10 @@ local function handler(im, input, keycode)
           end
         end)
       else
-        print(("%-4s| %s"):format(output.input, table.concat(lines, ' ')))
+        -- print(("%-4s| %s"):format(output.input, table.concat(lines, ' ')))
+        vim.schedule(function()
+          vim.notify_once(("%-4s| %s"):format(output.input, table.concat(lines, ' ')))
+        end)
       end
     else
       vim.schedule(function()
