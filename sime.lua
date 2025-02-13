@@ -53,15 +53,7 @@ function Farray.open(filename, _)
   local file = io.open(filename, "rb")
   local is_empty = file == nil or file:read(8) == nil
   local arr = { file = not is_empty and file or io.tmpfile(), is_empty = is_empty }
-  return setmetatable(arr, {
-    __index = function(self, key)
-      if type(key) ~= "number" then return Farray[key] end
-      self.file:seek("set", key * 4)
-      -- when beyond eof, set to default as 0
-      return Bytes.parseInt(self.file:read(4)) or 0
-    end,
-    __newindex = NoopOperator,
-  })
+  return setmetatable(arr, { __index = Farray })
 end
 
 function Farray:close()
@@ -69,6 +61,7 @@ function Farray:close()
 end
 
 function Farray:get(key)
+  if not key then return nil end
   self.file:seek("set", key * 4)
   -- when beyond eof, set to default as 0
   return Bytes.parseInt(self.file:read(4)) or 0
@@ -93,10 +86,7 @@ function Marray.open(filename, default)
   local trie = Farray.open(filename)
   local arr = { trie = trie.is_empty and default or trie:toArray() }
   local _ = trie.is_empty or trie:close()
-  return setmetatable(arr, {
-    __index = setmetatable(arr.trie, { __index = Marray }),
-    __newindex = arr.trie,
-  })
+  return setmetatable(arr, { __index = Marray })
 end
 
 function Marray:get(key)
@@ -121,17 +111,11 @@ function Warray.open(filename, _)
   local file = io.open(filename, "rb")
   local arr = { buf = file and file:seek("set", 4) and file:read("*a") or "" }
   local _ = file and file:close()
-  return setmetatable(arr, {
-    __index = function(self, key)
-      if type(key) ~= "number" then return Warray[key] end
-      local tail = 4 * key
-      return Bytes.parseInt(self.buf:sub(tail - 3, tail))
-    end,
-    __newindex = NoopOperator,
-  })
+  return setmetatable(arr, { __index = Warray })
 end
 
 function Warray:get(key)
+  if not key then return nil end
   local tail = 4 * key
   return Bytes.parseInt(self.buf:sub(tail - 3, tail))
 end
@@ -279,10 +263,10 @@ function Datrie:migrate(old_state, new_state, parent_state)
 
   old_base = math.abs(old_base)
   for _, byte in ipairs(self:getChildBytes(old_state)) do
-    self.check[old_base + byte] = new_state
+    self.check:set(old_base + byte, new_state)
   end
-  self.base[old_state] = nil
-  self.check[old_state] = nil
+  self.base:set(old_state, nil)
+  self.check:set(old_state, nil)
 end
 
 function Datrie:push(key, value)
@@ -316,9 +300,9 @@ end
 function Datrie:getChildBytes(state)
   local result = {}
   if self:isSpare(state) then return result end
-  local base = math.abs(self.base[state])
+  local base = math.abs(self.base:get(state))
   for child_state = base + 256, base, -1 do
-    if self.check[child_state] == state then
+    if self.check:get(child_state) == state then
       local byte = child_state - base
       table.insert(result, byte)
     end
@@ -328,7 +312,7 @@ end
 
 function Datrie:getByte(state)
   if self:isSpare(state) then return end
-  local base = math.abs(self.base[self.check[state]])
+  local base = math.abs(self.base:get(self.check:get(state)))
   return state - base
 end
 
@@ -339,7 +323,7 @@ function Datrie:getValue(state, delimiter)
     local byte = self:getByte(state)
     if byte == nil or d and byte == d then break end
     table.insert(result, 1, byte)
-    state = self.check[state]
+    state = self.check:get(state)
   end
   return result
 end
