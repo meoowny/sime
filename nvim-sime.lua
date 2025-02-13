@@ -2,7 +2,7 @@
 local Sime = require "sime"
 local Dict = Sime.Dict
 local Datrie = Sime.Datrie
-local imGenerator = Sime.imGenerator
+local Engine = Sime.Engine
 
 local M = { buf_id = 0, win_id = 0 }
 local config = {
@@ -21,12 +21,12 @@ local buf_config = { -- set height and width below
 local function handler(im, input, keycode)
   local ch = keycode or input
   return function()
-    local output = im(ch)
+    local output = im:processKey(ch)
 
     if output.input then
       buf_config.width = #output.input
       local lines = vim.iter(output.display):enumerate():map(function (i, v)
-        local cand = i .. '. ' .. v
+        local cand = output.cursor_pos == i and (i .. '. [' .. v .. ']') or (i .. '. ' .. v)
         -- buf_config.width = math.max(buf_config.width, #cand)
         buf_config.width = math.max(buf_config.width, vim.fn.strdisplaywidth(cand) + 1)
         return cand
@@ -71,8 +71,11 @@ end
 function M.setup(user_config)
   config = vim.tbl_deep_extend('force', config, user_config or {})
   local db = Dict.new(config.db_path, config.db_mode)
-  local im = imGenerator(db, config.punct)
-  local convert = { ['<ESC>'] = '\027', ['<CR>'] = '\n', ['<SPACE>'] = ' ', ['<TAB>'] = '\t', ['<BS>'] = '\b', ['<C-H>'] = '\b' }
+  local im = Engine.new(db, config.punct)
+  local convert = {
+    ['<ESC>'] = '\027', ['<CR>'] = '\n', ['<SPACE>'] = ' ', ['<TAB>'] = '\t', ['<BS>'] = '\b', ['<C-H>'] = '\b',
+    ['<C-b>'] = '\02', ['<C-f>'] = '\06',
+  }
   vim.b.keymap_name = config.im_name
 
   for i = 33, 126 do -- keymap set: all puncs and letters

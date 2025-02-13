@@ -433,19 +433,26 @@ end
 
 --- 2. Simple FSM Implements ------------------------------------ {{{1
 
-local State = { config = {} }
+---@class State
+local State = { get_processor = function(_, _) return nil end }
 State.__index = State
 
 function State:process(context, input, output)
-  local func = self.config[input] or {}
+  local func = self:get_processor(input) or {}
   local f = func[1] and self[func[1]] or self.normalProcess
   return f(self, context, func.params or input, output)
 end
 
+---@class EmptyState: State
 local EmptyState = setmetatable({}, State)
+---@class ChineseState: State
 local ChineseState = setmetatable({}, State)
+---@class MacroState: State
 local MacroState = setmetatable({}, State)
+---@class NumberState: State
 local NumberState = setmetatable({}, State)
+---@class EnglishState: State
+local EnglishState = setmetatable({}, State)
 
 -- For output the original input chars
 function State:normalProcess(context, _, output)
@@ -461,23 +468,16 @@ function State:clear(context, _, output)
   return EmptyState
 end
 
-
 --- Empty State ------------------------------------------------- {{{2
 
-EmptyState.config = {
-  ['0'] = { 'number' }, ['1'] = { 'number' }, ['2'] = { 'number' }, ['3'] = { 'number' }, ['4'] = { 'number' },
-  ['5'] = { 'number' }, ['6'] = { 'number' }, ['7'] = { 'number' }, ['8'] = { 'number' }, ['9'] = { 'number' },
-  a = { 'letter' }, b = { 'letter' }, c = { 'letter' }, d = { 'letter' }, e = { 'letter' }, f = { 'letter' }, g = { 'letter' },
-  h = { 'letter' }, i = { 'letter' }, j = { 'letter' }, k = { 'letter' }, l = { 'letter' }, m = { 'letter' }, n = { 'letter' },
-  o = { 'letter' }, p = { 'letter' }, q = { 'letter' }, r = { 'letter' }, s = { 'letter' }, t = { 'letter' },
-  u = { 'letter' }, v = { 'letter' }, w = { 'letter' }, x = { 'letter' }, y = { 'letter' }, z = { 'letter' },
-  [','] = { 'punct' }, ['.'] = { 'punct' }, ['/'] = { 'toMacro' }, [';'] = { 'punct' }, ['\''] = { 'punct' },
-  ['<'] = { 'punct' }, ['>'] = { 'punct' }, ['?'] = { 'punct' }, [':'] = { 'punct' }, ['\"'] = { 'punct' },
-  ['['] = { 'punct' }, [']'] = { 'punct' }, ['\\'] = { 'punct' }, ['-'] = { 'punct' }, ['='] = { 'punct' },
-  ['{'] = { 'punct' }, ['}'] = { 'punct' }, ['|'] = { 'punct' }, ['_'] = { 'punct' }, ['+'] = { 'punct' },
-  ['!'] = { 'punct' }, ['@'] = { 'punct' }, ['#'] = { 'punct' }, ['$'] = { 'punct' }, ['%'] = { 'punct' }, ['^'] = { 'punct' },
-  ['&'] = { 'punct' }, ['*'] = { 'punct' }, ['('] = { 'punct' }, [')'] = { 'punct' }, ['`'] = { 'punct' }, ['~'] = { 'punct' },
-}
+function EmptyState:get_processor(input)
+  if input >= '0' and input <= '9' then return { 'number' }
+  elseif input >= 'a' and input <= 'z' then return { 'letter' }
+  elseif input >= 'A' and input <= 'Z' then return { 'letter' }
+  elseif input == '/' then return { 'toMacro' }
+  elseif input >= '!' and input <= '~' then return { 'punct' }
+  end
+end
 
 function EmptyState:letter(context, input, output)
   return ChineseState:letter(context, input, output)
@@ -508,21 +508,41 @@ end
 
 --- Chinese State ----------------------------------------------- {{{2
 
-ChineseState.config = vim.tbl_deep_extend("force", EmptyState.config, {
-  ['1'] = { 'select', params = { id = 1 } }, ['2'] = { 'select', params = { id = 2 } }, ['3'] = { 'select', params = { id = 3 } },
-  ['4'] = { 'select', params = { id = 4 } }, ['5'] = { 'select', params = { id = 5 } }, ['6'] = { 'select', params = { id = 6 } },
-  ['7'] = { 'select', params = { id = 7 } }, ['8'] = { 'select', params = { id = 8 } }, ['9'] = { 'select', params = { id = 9 } },
-  [' '] = { 'select', params = { id = 1 } }, [';'] = { 'select', params = { id = 2 } },
-  ['\''] = { 'select', params = { id = 3 } }, ['\t'] = { 'select', params = { id = 4 } },
-  ['['] = { 'page', params = { isUp = false } }, [']'] = { 'page', params = { isUp = true } },
-  -- [','] = {'page', params = {isUp = false}}, ['.'] = {'page', params = {isUp = true}},
-  ['\n'] = { 'enter' }, ['\027'] = { 'clear' }, ['\b'] = { 'backspace' }, ['/'] = { 'punct' },
-  -- ['+'] = {'add'}, ['-'] = {'delete'},
-  A = { 'caps' }, B = { 'caps' }, C = { 'caps' }, D = { 'caps' }, E = { 'caps' }, F = { 'caps' }, G = { 'caps' },
-  H = { 'caps' }, I = { 'caps' }, J = { 'caps' }, K = { 'caps' }, L = { 'caps' }, M = { 'caps' }, N = { 'caps' },
-  O = { 'caps' }, P = { 'caps' }, Q = { 'caps' }, R = { 'caps' }, S = { 'caps' }, T = { 'caps' },
-  U = { 'caps' }, V = { 'caps' }, W = { 'caps' }, X = { 'caps' }, Y = { 'caps' }, Z = { 'caps' },
-})
+function ChineseState:get_processor(input)
+  if input >= '0' and input <= '9' then return { 'select', params = { id = input - '0' } }
+  elseif input == ' ' then return { 'select', params = { id = 1 } }
+  elseif input == ';' then return { 'select', params = { id = 2 } }
+  elseif input == '\'' then return { 'select', params = { id = 3 } }
+  elseif input == '\t' then return { 'select', params = { id = 4 } }
+  elseif input == '[' then return { 'page', params = { isUp = false } }
+  elseif input == ']' then return { 'page', params = { isUp = true } }
+  elseif input == '\n' then return { 'enter' }
+  elseif input == '\027' then return { 'clear' }
+  elseif input == '\b' then return { 'backspace' }
+  elseif input >= 'a' and input <= 'z' then return { 'letter' }
+  elseif input >= 'A' and input <= 'Z' then return { 'caps' }
+  elseif input >= '!' and input <= '~' then return { 'punct' }
+  elseif input == '\02' then return { 'navigate', params = { isForward = false } }
+  elseif input == '\06' then return { 'navigate', params = { isForward = true } }
+  end
+end
+
+function ChineseState:navigate(context, input, output)
+  -- TODO: 可能需要重写
+  output.input = context.input
+  for i = 1, context.page_size do
+    output.display[i] = context.display[i]
+  end
+  local isForward = input.isForward
+  -- TODO: 考虑翻页
+  if isForward and context.cursor_pos < #context.display then
+    context.cursor_pos = context.cursor_pos + 1
+  elseif not isForward and context.cursor_pos > 1 then
+    context.cursor_pos = context.cursor_pos - 1
+  end
+  output.cursor_pos = context.cursor_pos
+  return ChineseState
+end
 
 function ChineseState:letter(context, input, output)
   if #context.input >= 4 then
@@ -531,6 +551,7 @@ function ChineseState:letter(context, input, output)
 
   local is_new_input = context.input == ''
   context.page_offset = 0
+  context.cursor_pos = 1
   context.input = context.input .. input
 
   output.input = context.input
@@ -554,8 +575,9 @@ function ChineseState:punct(context, input, output)
 end
 
 function ChineseState:select(context, input, output)
-  local index = (input and input.id or 1)
-  local selected_char = context.display[index] or ''
+  -- TODO: 可以在无可选项时使键失效
+  local selected_char = input and input.id and (context.display[input.id] or '')
+                        or context.display[context.cursor_pos] or context.display[#context.display] or ''
   context:reset()
   output:reset()
 
@@ -571,6 +593,7 @@ function ChineseState:backspace(context, input, output)
   else
     context.input = context.input:sub(1, -2)
     context.page_offset = 0
+    context.cursor_pos = 1
     context.db:renewCandidate(context, output)
     output.input = context.input
     return ChineseState
@@ -599,9 +622,12 @@ end
 
 --- Macro State ------------------------------------------------- {{{2
 
-MacroState.config = {
-  ['/'] = { 'punct' }, [' '] = { 'punct' }, ['\n'] = { 'toEmpty' }, [':'] = { 'toCmd' }, ['\027'] = { 'toEmpty' }
-}
+function MacroState:get_processor(input)
+  if input == '/' or input == ' ' then return { 'punct' }
+  elseif input == '\n' or input == '\027' then return { 'toEmpty' }
+  elseif input == ':' then return { 'toCmd' }
+  end
+end
 
 MacroState.toCmd = State.normalProcess
 MacroState.punct = EmptyState.punct
@@ -613,13 +639,12 @@ end
 
 --- Number State ------------------------------------------------ {{{2
 
-NumberState.config = {
-  ['0'] = { 'number' }, ['1'] = { 'number' }, ['2'] = { 'number' }, ['3'] = { 'number' }, ['4'] = { 'number' },
-  ['5'] = { 'number' }, ['6'] = { 'number' }, ['7'] = { 'number' }, ['8'] = { 'number' }, ['9'] = { 'number' },
-  ['.'] = { 'number' }, [':'] = { 'number' },
-  ['\n'] = { 'confirm' }, [' '] = { 'confirm' },
-  ['\027'] = { 'clear' },
-}
+function NumberState:get_processor(input)
+  if input >= '0' and input <= '9' or input == '.' or input == ':' then return { 'number' }
+  elseif input == '\n' or input == ' ' then return { 'confirm' }
+  elseif input == '\027' then return { 'clear' }
+  end
+end
 
 function NumberState:number(context, input, output)
   context.input = context.input .. input
@@ -637,6 +662,15 @@ function NumberState:normalProcess(context, input, output)
   return EmptyState:process(context, input, output)
 end
 
+--- English State ----------------------------------------------- {{{2
+
+function EnglishState:get_processor(input)
+  if input >= '0' and input <= '9' or input >= 'a' and input <= 'z' or input >= 'A' and input <= 'Z' then return { 'letter' }
+  elseif input == '\n' or input == ' ' then return { 'select' }
+  elseif input == '\027' then return { 'clear' }
+  end
+end
+
 --- Context & Output -------------------------------------------- {{{1
 
 ---@class Context
@@ -646,6 +680,7 @@ end
 ---@field input string
 ---@field page_offset integer: work with display and candidate, which range of candidate items will be displayed
 ---@field page_size integer
+---@field cursor_pos integer
 ---@field candidate Iterator: all output items
 ---@field display string[]
 local Context = {}
@@ -671,6 +706,7 @@ function Context.new(user_punct, db)
     input = '',
     page_offset = 0,
     page_size = 5,
+    cursor_pos = 1,
     candidate = db:endIter(),
     display = {},
   }, { __index = Context })
@@ -688,7 +724,7 @@ function Context:loadCandidate(output)
 end
 
 function Context:reset()
-  self.input, self.page_offset = '', 0
+  self.input, self.page_offset, self.cursor_pos = '', 0, 1
   self.candidate:clear()
   self.display = {}
 end
@@ -698,6 +734,7 @@ end
 ---@field output string?: nil for origin input and '' for empty output, when confirm is true the output is written on the screen
 ---@field confirm boolean: whether the output should be written.
 ---@field display string[]: items to be displayed, include items to be selected and input chars.
+---@field cursor_pos integer
 ---
 ---confirm = true and output = nil means the origin input will be written
 ---confirm = true and input = nil means that the candidates should be removed
@@ -709,28 +746,38 @@ function Output.new()
     output = '',
     confirm = false,
     display = {},
+    cursor_pos = 1,
   }, { __index = Output })
 end
 
 function Output:reset()
-  self.input, self.output, self.confirm = nil, '', false
+  self.input, self.output, self.confirm, self.cursor_pos = nil, '', false, 1
   for k = 1, #self.display do self.display[k] = nil end
 end
 
 --- Interface --------------------------------------------------- {{{1
 
+---@class Engine
+---@field private context Context
+---@field private state State
+local Engine = {}
+
 ---@param db Dict
 ---@param user_config table?
----@return fun(input: string):Output
-local function imGenerator(db, user_config)
-  local fsm = EmptyState
-  local context = Context.new(user_config, db)
+---@return Engine
+function Engine.new(db, user_config)
+  return setmetatable({
+    state = EmptyState,
+    context = Context.new(user_config, db)
+  }, { __index = Engine })
+end
 
-  return function(input)
-    local output = Output.new()
-    fsm = fsm:process(context, input, output)
-    return output
-  end
+---@param input string
+---@return Output
+function Engine:processKey(input)
+  local output = Output.new()
+  self.state = self.state:process(self.context, input, output)
+  return output
 end
 
 --- }}}
@@ -745,10 +792,10 @@ if arg[1] or not vim.fn then
     trie:dump(arg[3])
   elseif arg[2] and ("translate"):match(arg[1]) then
     local db = Dict.new(arg[3] or "db", "r")
-    local im = imGenerator(db)
+    local im = Engine.new(db)
     local result, output = "", { display = {} }
     for ch in arg[2]:gmatch(".") do
-      output = im(ch)
+      output = im:processKey(ch)
       if output.confirm then
         result = result .. (output.output or ch)
       end
@@ -768,6 +815,6 @@ return {
   Warray = Warray,
   Datrie = Datrie,
   Dict = Dict,
-  imGenerator = imGenerator,
+  Engine = Engine,
 }
 -- vim: set tw=75 ts=2 sw=2 et nu nuw=4 list lcs=eol\:$ fdm=marker:
