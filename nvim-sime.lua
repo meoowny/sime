@@ -27,7 +27,8 @@ local function handler(im, input, keycode)
       buf_config.width = #output.input
       local lines = vim.iter(output.display):enumerate():map(function (i, v)
         local cand = i .. '. ' .. v
-        buf_config.width = math.max(buf_config.width, #cand)
+        -- buf_config.width = math.max(buf_config.width, #cand)
+        buf_config.width = math.max(buf_config.width, vim.fn.strdisplaywidth(cand) + 1)
         return cand
       end):totable()
 

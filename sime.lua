@@ -2,21 +2,19 @@
 local bit = require "bit" -- used for signed 32 bit numbers
 
 --- Arrays ------------------------------------------------------ {{{1
---- Farray ------------------------------------------------------ {{{2
+--- Bytecode Handler -------------------------------------------- {{{2
 
----@class Farray
----@field private file file*
-local Farray = { type = "Farray" }
+local NoopOperator = function() end
 
---- Bytecode Handler -------------------------------------------- {{{3
+local Bytes = {}
 
-function Farray.parseInt(str)
+function Bytes.parseInt(str)
   if not str or #str < 4 then return end
   local b1, b2, b3, b4 = str:byte(1, 4)
   return bit.lshift(b1, 24) + bit.lshift(b2, 16) + bit.lshift(b3, 8) + b4
 end
 
-function Farray.dumpInt(num)
+function Bytes.dumpInt(num)
   local b1 = bit.band(bit.rshift(num, 24), 0xff)
   local b2 = bit.band(bit.rshift(num, 16), 0xff)
   local b3 = bit.band(bit.rshift(num, 8), 0xff)
@@ -24,15 +22,32 @@ function Farray.dumpInt(num)
   return string.char(b1, b2, b3, b4)
 end
 
-function Farray.parseBytes(str)
+function Bytes.parseBytes(str)
   local result = {}
   for byte in str:gmatch("....") do
-    table.insert(result, Farray.parseInt(byte))
+    table.insert(result, Bytes.parseInt(byte))
   end
   return result
 end
 
---- Loader ------------------------------------------------------ {{{3
+---@param filename string
+---@param arr integer[]
+function Bytes.dump(filename, arr)
+  local file = io.open(filename, "wb")
+  if file == nil then return end
+
+  file:seek("set", 4)
+  for i = 1, table.maxn(arr) do
+    file:write(Bytes.dumpInt(arr[i] or 0))
+  end
+  file:close()
+end
+
+--- Farray ------------------------------------------------------ {{{2
+
+---@class Farray
+---@field private file file*
+local Farray = { type = "Farray", set = NoopOperator }
 
 function Farray.open(filename, _)
   local file = io.open(filename, "rb")
@@ -43,9 +58,9 @@ function Farray.open(filename, _)
       if type(key) ~= "number" then return Farray[key] end
       self.file:seek("set", key * 4)
       -- when beyond eof, set to default as 0
-      return Farray.parseInt(self.file:read(4)) or 0
+      return Bytes.parseInt(self.file:read(4)) or 0
     end,
-    __newindex = function() end,
+    __newindex = NoopOperator,
   })
 end
 
@@ -53,33 +68,23 @@ function Farray:close()
   self.file:close()
 end
 
----@param filename string
----@param arr integer[]
----@return Farray?
-function Farray.dump(filename, arr)
-  local file = io.open(filename, "wb")
-  if file == nil then return end
-
-  file:seek("set", 4)
-  for i = 1, table.maxn(arr) do
-    file:write(Farray.dumpInt(arr[i] or 0))
-  end
-  file:close()
-
-  return Farray.open(filename)
+function Farray:get(key)
+  self.file:seek("set", key * 4)
+  -- when beyond eof, set to default as 0
+  return Bytes.parseInt(self.file:read(4)) or 0
 end
 
 ---@return integer[]
 function Farray:toArray()
   self.file:seek("set", 4)
-  return Farray.parseBytes(self.file:read("*a"))
+  return Bytes.parseBytes(self.file:read("*a"))
 end
 
 --- Marray ------------------------------------------------------ {{{2
 
 ---@class Marray
 ---@field private trie integer[]
-local Marray = { type = "Marray", close = function() end }
+local Marray = { type = "Marray", close = NoopOperator }
 
 ---@param filename string
 ---@param default integer[]
@@ -94,6 +99,14 @@ function Marray.open(filename, default)
   })
 end
 
+function Marray:get(key)
+  return self.trie[key]
+end
+
+function Marray:set(key, value)
+  self.trie[key] = value
+end
+
 function Marray:toArray()
   return self.trie
 end
@@ -102,7 +115,7 @@ end
 
 ---@class Warray
 ---@field private buf string
-local Warray = { type = "Warray", close = function() end }
+local Warray = { type = "Warray", close = NoopOperator, set = NoopOperator }
 
 function Warray.open(filename, _)
   local file = io.open(filename, "rb")
@@ -112,14 +125,19 @@ function Warray.open(filename, _)
     __index = function(self, key)
       if type(key) ~= "number" then return Warray[key] end
       local tail = 4 * key
-      return Farray.parseInt(self.buf:sub(tail - 3, tail))
+      return Bytes.parseInt(self.buf:sub(tail - 3, tail))
     end,
-    __newindex = function() end,
+    __newindex = NoopOperator,
   })
 end
 
+function Warray:get(key)
+  local tail = 4 * key
+  return Bytes.parseInt(self.buf:sub(tail - 3, tail))
+end
+
 function Warray:toArray()
-  return Farray.parseBytes(self.buf)
+  return Bytes.parseBytes(self.buf)
 end
 
 --- Datrie ------------------------------------------------------ {{{1
@@ -155,28 +173,28 @@ function Datrie:dump(path)
   -- BUG: unused __len
   print(#self.base, self.base.type)
   print(counter)
-  Farray.dump((path or "") .. "/trie.base", self.base:toArray()):close()
-  Farray.dump((path or "") .. "/trie.check", self.check:toArray()):close()
+  Bytes.dump((path or "") .. "/trie.base", self.base:toArray())
+  Bytes.dump((path or "") .. "/trie.check", self.check:toArray())
 end
 
 --- Utils ------------------------------------------------------- {{{2
 
 function Datrie:isSpare(state)
-  return (self.base[state] == nil or self.base[state] == 0)
-      and (self.check[state] == nil or self.check[state] == 0)
+  return (self.base:get(state) == nil or self.base:get(state) == 0)
+      and (self.check:get(state) == nil or self.check:get(state) == 0)
 end
 
 function Datrie:isLeaf(state)
-  return self.base[state] and self.base[state] < 0
+  return self.base:get(state) and self.base:get(state) < 0
 end
 
 function Datrie:isRoot(state)
-  return self.check[state] == Datrie.ROOT_CHECK
+  return self.check:get(state) == Datrie.ROOT_CHECK
 end
 
 function Datrie:markLeaf(state)
-  if self.base[state] and self.base[state] > 0 then
-    self.base[state] = -self.base[state]
+  if self.base:get(state) and self.base:get(state) > 0 then
+    self.base:set(state, -self.base:get(state))
   end
 end
 
@@ -184,8 +202,8 @@ end
 ---@param byte integer
 ---@return integer?
 function Datrie:step(state, byte)
-  local next_state = math.abs(self.base[state]) + byte
-  return self.check[next_state] == state and next_state or nil
+  local next_state = math.abs(self.base:get(state)) + byte
+  return self.check:get(next_state) == state and next_state or nil
 end
 
 --- Build ------------------------------------------------------- {{{2
@@ -199,16 +217,16 @@ function Datrie:insert(init_state, bytes)
 end
 
 function Datrie:insertByte(state, byte)
-  local next_base = math.abs(self.base[state])
+  local next_base = math.abs(self.base:get(state))
   local next_state = next_base + byte
 
-  if self.check[next_state] == state then
+  if self.check:get(next_state) == state then
     return next_state
   elseif not self:isSpare(next_state) then
-    local conflict_state = self.check[next_state]
+    local conflict_state = self.check:get(next_state)
     local child_bytes, conflict_child_bytes = self:getChildBytes(state), self:getChildBytes(conflict_state)
 
-    if self.check[state] ~= conflict_state and #conflict_child_bytes < #child_bytes then
+    if self.check:get(state) ~= conflict_state and #conflict_child_bytes < #child_bytes then
       local new_base = self:findAvailableBase(conflict_state, conflict_child_bytes)
       self:rebase(conflict_state, new_base, conflict_child_bytes)
     else
@@ -217,14 +235,14 @@ function Datrie:insertByte(state, byte)
       next_state = next_base + byte
     end
   end
-  self.check[next_state] = state
-  self.base[next_state] = next_base
+  self.check:set(next_state, state)
+  self.base:set(next_state, next_base)
 
   return next_state
 end
 
 function Datrie:findAvailableBase(state, child_bytes, byte)
-  local new_base = math.abs(self.base[state]) + 1
+  local new_base = math.abs(self.base:get(state)) + 1
   while byte and not self:isSpare(new_base + byte) or not self:isUsable(child_bytes, new_base) do
     new_base = new_base + 1
   end
@@ -241,13 +259,13 @@ function Datrie:isUsable(child_bytes, new_base)
 end
 
 function Datrie:rebase(state, new_base, child_bytes)
-  local old_base = math.abs(self.base[state])
+  local old_base = math.abs(self.base:get(state))
   for _, byte in ipairs(child_bytes) do
     local old_state, new_state = old_base + byte, new_base + byte
     self:migrate(old_state, new_state, state)
   end
   local is_leaf = self:isLeaf(state)
-  self.base[state] = new_base
+  self.base:set(state, new_base)
   if is_leaf then
     self:markLeaf(state)
   end
@@ -255,9 +273,9 @@ end
 
 function Datrie:migrate(old_state, new_state, parent_state)
   counter = counter + 1
-  local old_base = self.base[old_state]
-  self.base[new_state] = old_base
-  self.check[new_state] = parent_state
+  local old_base = self.base:get(old_state)
+  self.base:set(new_state, old_base)
+  self.check:set(new_state, parent_state)
 
   old_base = math.abs(old_base)
   for _, byte in ipairs(self:getChildBytes(old_state)) do
@@ -706,7 +724,7 @@ end
 
 function Output:reset()
   self.input, self.output, self.confirm = nil, '', false
-  for k in pairs(self.display) do self.display[k] = nil end
+  for k = 1, #self.display do self.display[k] = nil end
 end
 
 --- Interface --------------------------------------------------- {{{1
