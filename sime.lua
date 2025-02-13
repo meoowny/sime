@@ -8,6 +8,8 @@ local NoopOperator = function() end
 
 local Bytes = {}
 
+---@param str string
+---@return integer?
 function Bytes.parseInt(str)
   if not str or #str < 4 then return end
   local b1, b2, b3, b4 = str:byte(1, 4)
@@ -47,6 +49,8 @@ end
 
 ---@class Farray
 ---@field private file file*
+---@field get fun(Farray, integer): integer
+---@field set fun(Farray, integer, integer)
 local Farray = { type = "Farray", set = NoopOperator }
 
 function Farray.open(filename, _)
@@ -61,7 +65,6 @@ function Farray:close()
 end
 
 function Farray:get(key)
-  if not key then return nil end
   self.file:seek("set", key * 4)
   -- when beyond eof, set to default as 0
   return Bytes.parseInt(self.file:read(4)) or 0
@@ -77,6 +80,8 @@ end
 
 ---@class Marray
 ---@field private trie integer[]
+---@field get fun(Farray, integer): integer
+---@field set fun(Farray, integer, integer)
 local Marray = { type = "Marray", close = NoopOperator }
 
 ---@param filename string
@@ -105,6 +110,8 @@ end
 
 ---@class Warray
 ---@field private buf string
+---@field get fun(Farray, integer): integer
+---@field set fun(Farray, integer, integer)
 local Warray = { type = "Warray", close = NoopOperator, set = NoopOperator }
 
 function Warray.open(filename, _)
@@ -115,9 +122,8 @@ function Warray.open(filename, _)
 end
 
 function Warray:get(key)
-  if not key then return nil end
   local tail = 4 * key
-  return Bytes.parseInt(self.buf:sub(tail - 3, tail))
+  return Bytes.parseInt(self.buf:sub(tail - 3, tail)) or 0
 end
 
 function Warray:toArray()
@@ -495,7 +501,7 @@ function EmptyState:punct(context, input, output)
   return EmptyState
 end
 
-function EmptyState:toMacro(context, _, output)
+function EmptyState:toMacro(_, _, output)
   output.confirm = true
   return MacroState
 end
