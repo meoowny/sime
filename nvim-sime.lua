@@ -106,27 +106,5 @@ vim.api.nvim_create_user_command("SimeDump", function(opts)
   run_step()
 end, { nargs = "+", complete = "file" })
 
-vim.api.nvim_create_user_command("SimeSingleDump", function(opts)
-  local trie = Datrie.new(nil, "w")
-  local lines = io.lines(opts.fargs[1])
-
-  local function run_step()
-    local line = lines()
-    if line ~= nil then
-      local pair = vim.split(line, ' ')
-      trie:push(pair[1], pair[2])
-      vim.defer_fn(run_step, 0)
-    else
-      vim.defer_fn(function()
-        trie:dumpSingle(opts.fargs[2] or config.db_path)
-        M.setup()
-        vim.notify("All dumped")
-      end, 0)
-    end
-  end
-
-  run_step()
-end, { nargs = "+", complete = "file" })
-
 return M
 -- vim: set tw=75 ts=2 sw=2 et nu nuw=4 list lcs=eol\:$ fdm=marker:

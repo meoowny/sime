@@ -131,40 +131,6 @@ function Marray:toArray()
   return self.trie
 end
 
---- Warray ------------------------------------------------------ {{{2
-
----@class Warray
----@field private buf string
----@field private length integer?
----@field get fun(Farray, integer): integer
----@field set fun(Farray, integer, integer)
-local Warray = { type = "Warray", close = NoopOperator, set = NoopOperator }
-
-function Warray.open(filename, _, anchor, length)
-  local anc = anchor or 0
-  local file = io.open(filename, "rb")
-  -- 指定 length 时性能堪忧，考虑换成 Sarray
-  local buf = file and file:seek("set", (anc + 1) * 4) and file:read(length and (length * 4) or "*a") or ""
-  local _ = file and file:close()
-  return setmetatable({
-    buf = buf,
-    length = length,
-  }, { __index = Warray })
-end
-
-function Warray:get(key)
-  local tail = 4 * key
-  return Bytes.parseInt(self.buf:sub(tail - 3, tail)) or 0
-end
-
-function Warray:len()
-  return self.length or #self.buf / 4
-end
-
-function Warray:toArray()
-  return Bytes.parseBytes(self.buf)
-end
-
 --- Sarray ------------------------------------------------------ {{{2
 
 ---@class Sarray
@@ -199,8 +165,8 @@ end
 --- Datrie ------------------------------------------------------ {{{1
 
 ---@class Datrie
----@field private base Farray|Marray|Warray
----@field private check Farray|Marray|Warray
+---@field private base Farray|Marray|Sarray
+---@field private check Farray|Marray|Sarray
 local Datrie = { INITIAL_STATE = 1, ROOT_CHECK = -2 }
 
 ---@class Iterator
@@ -212,32 +178,20 @@ local Iterator = {}
 ---@param db_path string?
 ---@param mode? "f"|"r"|"w": default as 'f'
 ---@return Datrie
-function Datrie.new(db_path, mode)
-  local Array = mode == "w" and Marray or mode == "r" and Warray or Farray
-  local base = Array.open((db_path or "") .. "/trie.base", { 1 })
-  local check = Array.open((db_path or "") .. "/trie.check", { Datrie.ROOT_CHECK })
-  return setmetatable({ base = base, check = check }, { __index = Datrie })
-end
-
----@param db_path string?
----@param mode? "f"|"r"|"w": default as 'f'
----@return Datrie
 function Datrie.open(db_path, mode)
   -- TODO: simplify
   local Array, len, buf, default_path, base, check
   local file = io.open(db_path or "db/trie.bin", "rb")
-  if file == nil then return Datrie.new() end
   if mode == "r" then
     Array = Sarray
-    buf = file:read("*a") or ""
+    buf = file and file:read("*a") or ""
     len = Bytes.parseInt(buf:sub(1, 4)) or 0
-    default_path = "db/trie.bin"
   else
     Array = mode == "w" and Marray or Farray
-    len = Bytes.parseInt(file:read(4)) or 0
+    len = file and Bytes.parseInt(file:read(4)) or 0
     default_path = "db"
   end
-  file:close()
+  if file then file:close() end
   base = Array.open(db_path or default_path, { 1 }, 0, len, buf)
   check = Array.open(db_path or default_path, { Datrie.ROOT_CHECK }, len + 1, len, buf)
   return setmetatable({ base = base, check = check }, { __index = Datrie })
@@ -249,22 +203,7 @@ function Datrie:close()
 end
 
 local counter = 0
-function Datrie:dump(path)
-  print(self.base:len(), self.base.type)
-  print(counter)
-
-  local base_file = io.open((path or "") .. "/trie.base", "wb")
-  if base_file == nil then return end
-  Bytes.dump(base_file, self.base:toArray())
-  base_file:close()
-
-  local check_file = io.open((path or "") .. "/trie.check", "wb")
-  if check_file == nil then return end
-  Bytes.dump(check_file, self.check:toArray())
-  check_file:close()
-end
-
-function Datrie:dumpSingle(filename)
+function Datrie:dump(filename)
   print(self.base:len(), self.base.type)
   print(counter)
 
@@ -912,13 +851,12 @@ end
 
 if arg[1] or not vim.fn then
   if #arg >= 3 and ("dump"):match(arg[1]) then
-    local trie = Datrie.new(nil, "w")
+    local trie = Datrie.open(nil, "w")
     for line in io.lines(arg[2]) do
       local pair = vim.split(line, ' ')
       trie:push(pair[1], pair[2])
     end
-    -- trie:dump(arg[3])
-    trie:dumpSingle(arg[3])
+    trie:dump(arg[3])
   elseif arg[2] and ("translate"):match(arg[1]) then
     local im = Engine.new({db_path = arg[3] or "db", db_mode="r"})
     local result = ""
@@ -942,7 +880,7 @@ return {
   KeyCode = KeyCode,
   Farray = Farray,
   Marray = Marray,
-  Warray = Warray,
+  Sarray = Sarray,
   Datrie = Datrie,
   Dict = Dict,
   Engine = Engine,
