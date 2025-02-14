@@ -1,6 +1,6 @@
 --- Example Usage: require"nvim-sime".setup{ db_path = "db", db_mode="r" }
 local Sime = require "sime"
-local Dict = Sime.Dict
+local KeyCode = Sime.KeyCode
 local Datrie = Sime.Datrie
 local Engine = Sime.Engine
 
@@ -22,12 +22,12 @@ local function handler(im, input, keycode)
   local ch = keycode or input
   return function()
     local output = im:processKey(ch)
+    local menu = im:getMenu()
 
-    if output.input then
-      buf_config.width = #output.input
-      local lines = vim.iter(output.display):enumerate():map(function (i, v)
-        local cand = output.cursor_pos == i and (i .. '. [' .. v .. ']') or (i .. '. ' .. v)
-        -- buf_config.width = math.max(buf_config.width, #cand)
+    if menu.is_composing then
+      buf_config.width = #menu.input
+      local lines = vim.iter(menu.display):enumerate():map(function (i, v)
+        local cand = menu.selected_candidate == i and (i .. '. [' .. v .. ']') or (i .. '. ' .. v)
         buf_config.width = math.max(buf_config.width, vim.fn.strdisplaywidth(cand) + 1)
         return cand
       end):totable()
@@ -39,7 +39,7 @@ local function handler(im, input, keycode)
         end
         vim.schedule(function()
           vim.api.nvim_buf_set_lines(M.buf_id, 0, -1, false, lines)
-          buf_config.title = output.input
+          buf_config.title = menu.input
           buf_config.height = math.max(#lines, 1)
           if M.win_id == 0 or not vim.api.nvim_win_is_valid(M.win_id) then
             M.win_id = vim.api.nvim_open_win(M.buf_id, false, buf_config)
@@ -48,9 +48,8 @@ local function handler(im, input, keycode)
           end
         end)
       else
-        -- print(("%-4s| %s"):format(output.input, table.concat(lines, ' ')))
         vim.schedule(function()
-          vim.notify_once(("%-4s| %s"):format(output.input, table.concat(lines, ' ')))
+          vim.notify_once(("%-4s| %s"):format(menu.input, table.concat(lines, ' ')))
         end)
       end
     else
@@ -70,11 +69,10 @@ end
 
 function M.setup(user_config)
   config = vim.tbl_deep_extend('force', config, user_config or {})
-  local db = Dict.new(config.db_path, config.db_mode)
-  local im = Engine.new(db, config.punct)
+  local im = Engine.new(config)
   local convert = {
-    ['<ESC>'] = '\027', ['<CR>'] = '\n', ['<SPACE>'] = ' ', ['<TAB>'] = '\t', ['<BS>'] = '\b', ['<C-H>'] = '\b',
-    ['<C-b>'] = '\02', ['<C-f>'] = '\06',
+    ['<ESC>'] = KeyCode.Esc, ['<CR>'] = KeyCode.Cr, ['<SPACE>'] = ' ', ['<TAB>'] = KeyCode.Tab, ['<BS>'] = KeyCode.Delete, ['<C-H>'] = KeyCode.Delete,
+    ['<C-b>'] = KeyCode.Left, ['<C-f>'] = KeyCode.Right,
   }
   vim.b.keymap_name = config.im_name
 
@@ -99,6 +97,28 @@ vim.api.nvim_create_user_command("SimeDump", function(opts)
     else
       vim.defer_fn(function()
         trie:dump(opts.fargs[2] or config.db_path)
+        M.setup()
+        vim.notify("All dumped")
+      end, 0)
+    end
+  end
+
+  run_step()
+end, { nargs = "+", complete = "file" })
+
+vim.api.nvim_create_user_command("SimeSingleDump", function(opts)
+  local trie = Datrie.new(nil, "w")
+  local lines = io.lines(opts.fargs[1])
+
+  local function run_step()
+    local line = lines()
+    if line ~= nil then
+      local pair = vim.split(line, ' ')
+      trie:push(pair[1], pair[2])
+      vim.defer_fn(run_step, 0)
+    else
+      vim.defer_fn(function()
+        trie:dumpSingle(opts.fargs[2] or config.db_path)
         M.setup()
         vim.notify("All dumped")
       end, 0)

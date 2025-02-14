@@ -1,7 +1,20 @@
 #!/usr/bin/env -S nvim -ll
 local bit = require "bit" -- used for signed 32 bit numbers
 
---- Arrays ------------------------------------------------------ {{{1
+--- Utils ------------------------------------------------------- {{{1
+
+---@enum KeyCode
+local KeyCode = {
+  Left = '\02',
+  Right = '\06',
+  Up = '\016',
+  Down = '\014',
+  Esc = '\027',
+  Delete = '\b',
+  Tab = '\t',
+  Cr = '\n',
+}
+
 --- Bytecode Handler -------------------------------------------- {{{2
 
 local NoopOperator = function() end
@@ -32,32 +45,36 @@ function Bytes.parseBytes(str)
   return result
 end
 
----@param filename string
+---@param file file*
 ---@param arr integer[]
-function Bytes.dump(filename, arr)
-  local file = io.open(filename, "wb")
-  if file == nil then return end
-
-  file:seek("set", 4)
-  for i = 1, table.maxn(arr) do
+function Bytes.dump(file, arr)
+  local len = table.maxn(arr)
+  file:write(Bytes.dumpInt(len))
+  for i = 1, len do
     file:write(Bytes.dumpInt(arr[i] or 0))
   end
-  file:close()
 end
 
+--- Arrays ------------------------------------------------------ {{{1
 --- Farray ------------------------------------------------------ {{{2
 
 ---@class Farray
 ---@field private file file*
+---@field private anchor integer
+---@field private length integer?
 ---@field get fun(Farray, integer): integer
 ---@field set fun(Farray, integer, integer)
 local Farray = { type = "Farray", set = NoopOperator }
 
-function Farray.open(filename, _)
+function Farray.open(filename, _, anchor, length)
   local file = io.open(filename, "rb")
   local is_empty = file == nil or file:read(8) == nil
-  local arr = { file = not is_empty and file or io.tmpfile(), is_empty = is_empty }
-  return setmetatable(arr, { __index = Farray })
+  return setmetatable({
+    file = not is_empty and file or io.tmpfile(),
+    is_empty = is_empty,
+    anchor = anchor or 0,
+    length = length,
+  }, { __index = Farray })
 end
 
 function Farray:close()
@@ -65,15 +82,19 @@ function Farray:close()
 end
 
 function Farray:get(key)
-  self.file:seek("set", key * 4)
+  self.file:seek("set", (self.anchor + key) * 4)
   -- when beyond eof, set to default as 0
   return Bytes.parseInt(self.file:read(4)) or 0
 end
 
+function Farray:len()
+  return self.length or self.file:seek('end') / 4
+end
+
 ---@return integer[]
 function Farray:toArray()
-  self.file:seek("set", 4)
-  return Bytes.parseBytes(self.file:read("*a"))
+  self.file:seek("set", (self.anchor + 1) * 4)
+  return Bytes.parseBytes(self.file:read(self.length and (self.length * 4) or "*a"))
 end
 
 --- Marray ------------------------------------------------------ {{{2
@@ -87,8 +108,8 @@ local Marray = { type = "Marray", close = NoopOperator }
 ---@param filename string
 ---@param default integer[]
 ---@return Marray
-function Marray.open(filename, default)
-  local trie = Farray.open(filename)
+function Marray.open(filename, default, anchor, length)
+  local trie = Farray.open(filename, nil, anchor, length)
   local arr = { trie = trie.is_empty and default or trie:toArray() }
   local _ = trie.is_empty or trie:close()
   return setmetatable(arr, { __index = Marray })
@@ -102,6 +123,10 @@ function Marray:set(key, value)
   self.trie[key] = value
 end
 
+function Marray:len()
+  return table.maxn(self.trie)
+end
+
 function Marray:toArray()
   return self.trie
 end
@@ -110,15 +135,21 @@ end
 
 ---@class Warray
 ---@field private buf string
+---@field private length integer?
 ---@field get fun(Farray, integer): integer
 ---@field set fun(Farray, integer, integer)
 local Warray = { type = "Warray", close = NoopOperator, set = NoopOperator }
 
-function Warray.open(filename, _)
+function Warray.open(filename, _, anchor, length)
+  local anc = anchor or 0
   local file = io.open(filename, "rb")
-  local arr = { buf = file and file:seek("set", 4) and file:read("*a") or "" }
+  -- 指定 length 时性能堪忧，考虑换成 Sarray
+  local buf = file and file:seek("set", (anc + 1) * 4) and file:read(length and (length * 4) or "*a") or ""
   local _ = file and file:close()
-  return setmetatable(arr, { __index = Warray })
+  return setmetatable({
+    buf = buf,
+    length = length,
+  }, { __index = Warray })
 end
 
 function Warray:get(key)
@@ -126,8 +157,43 @@ function Warray:get(key)
   return Bytes.parseInt(self.buf:sub(tail - 3, tail)) or 0
 end
 
+function Warray:len()
+  return self.length or #self.buf / 4
+end
+
 function Warray:toArray()
   return Bytes.parseBytes(self.buf)
+end
+
+--- Sarray ------------------------------------------------------ {{{2
+
+---@class Sarray
+---@field private buf string
+---@field private anchor integer
+---@field private length integer?
+---@field get fun(Farray, integer): integer
+---@field set fun(Farray, integer, integer)
+local Sarray = { type = "Sarray", close = NoopOperator, set = NoopOperator }
+
+function Sarray.open(_, _, anchor, length, buf)
+  return setmetatable({
+    buf = buf,
+    anchor = anchor,
+    length = length,
+  }, { __index = Sarray })
+end
+
+function Sarray:get(key)
+  local tail = 4 * (self.anchor + key + 1)
+  return Bytes.parseInt(self.buf:sub(tail - 3, tail)) or 0
+end
+
+function Sarray:len()
+  return self.length
+end
+
+function Sarray:toArray()
+  return Bytes.parseBytes(self.buf:sub(self.anchor, self.anchor + self.length + 1))
 end
 
 --- Datrie ------------------------------------------------------ {{{1
@@ -153,6 +219,30 @@ function Datrie.new(db_path, mode)
   return setmetatable({ base = base, check = check }, { __index = Datrie })
 end
 
+---@param db_path string?
+---@param mode? "f"|"r"|"w": default as 'f'
+---@return Datrie
+function Datrie.open(db_path, mode)
+  -- TODO: simplify
+  local Array, len, buf, default_path, base, check
+  local file = io.open(db_path or "db/trie.bin", "rb")
+  if file == nil then return Datrie.new() end
+  if mode == "r" then
+    Array = Sarray
+    buf = file:read("*a") or ""
+    len = Bytes.parseInt(buf:sub(1, 4)) or 0
+    default_path = "db/trie.bin"
+  else
+    Array = mode == "w" and Marray or Farray
+    len = Bytes.parseInt(file:read(4)) or 0
+    default_path = "db"
+  end
+  file:close()
+  base = Array.open(db_path or default_path, { 1 }, 0, len, buf)
+  check = Array.open(db_path or default_path, { Datrie.ROOT_CHECK }, len + 1, len, buf)
+  return setmetatable({ base = base, check = check }, { __index = Datrie })
+end
+
 function Datrie:close()
   self.base:close()
   self.check:close()
@@ -160,11 +250,29 @@ end
 
 local counter = 0
 function Datrie:dump(path)
-  -- BUG: unused __len
-  print(#self.base, self.base.type)
+  print(self.base:len(), self.base.type)
   print(counter)
-  Bytes.dump((path or "") .. "/trie.base", self.base:toArray())
-  Bytes.dump((path or "") .. "/trie.check", self.check:toArray())
+
+  local base_file = io.open((path or "") .. "/trie.base", "wb")
+  if base_file == nil then return end
+  Bytes.dump(base_file, self.base:toArray())
+  base_file:close()
+
+  local check_file = io.open((path or "") .. "/trie.check", "wb")
+  if check_file == nil then return end
+  Bytes.dump(check_file, self.check:toArray())
+  check_file:close()
+end
+
+function Datrie:dumpSingle(filename)
+  print(self.base:len(), self.base.type)
+  print(counter)
+
+  local file = io.open(filename or "db/trie.bin", "wb")
+  if file == nil then return end
+  Bytes.dump(file, self.base:toArray())
+  Bytes.dump(file, self.check:toArray())
+  file:close()
 end
 
 --- Utils ------------------------------------------------------- {{{2
@@ -396,22 +504,28 @@ function Iterator:clear()
   return self:reset()
 end
 
+function Iterator:peekValue()
+  local state = self:peek()
+  if state == nil then return nil end
+  return string.char(unpack(self.trie:getValue(state, ' ')))
+end
+
 --- 1. Dict Loader ---------------------------------------------- {{{1
 
 ---@class Dict
 ---@field private db Datrie
 local Dict = {}
 
-function Dict:renewCandidate(context, output)
-  local iter = self.db:rangeQuery(context.input)
+function Dict:renewCandidate(ctx)
+  local iter = self.db:rangeQuery(ctx.menu.input)
   if iter == nil then return end
-  context.candidate = iter
-  context:loadCandidate(output)
+  ctx.candidate = iter
+  ctx:loadCandidate()
 end
 
-function Dict:refineCandidate(context, output, byte)
-  context.candidate:reset():move(byte)
-  context:loadCandidate(output)
+function Dict:refineCandidate(ctx, byte)
+  ctx.candidate:reset():move(byte)
+  ctx:loadCandidate()
 end
 
 function Dict:endIter()
@@ -425,8 +539,8 @@ end
 ---@param dict_path string
 ---@param db_mode "f"|"r"|"w"
 ---@return Dict
-function Dict.new(dict_path, db_mode)
-  local trie = Datrie.new(dict_path, db_mode)
+function Dict.new(db_mode, dict_path)
+  local trie = Datrie.open(dict_path, db_mode)
   assert(trie, "Lookup table open failed.")
   return setmetatable({ db = trie }, { __index = Dict })
 end
@@ -437,34 +551,36 @@ end
 local State = { get_processor = function(_, _) return nil end }
 State.__index = State
 
-function State:process(context, input, output)
+function State:process(ctx, input, output)
   local func = self:get_processor(input) or {}
   local f = func[1] and self[func[1]] or self.normalProcess
-  return f(self, context, func.params or input, output)
+  return f(self, ctx, func.params or input, output)
 end
 
 ---@class EmptyState: State
 local EmptyState = setmetatable({}, State)
 ---@class ChineseState: State
+---@field private db Dict
 local ChineseState = setmetatable({}, State)
 ---@class MacroState: State
 local MacroState = setmetatable({}, State)
 ---@class NumberState: State
 local NumberState = setmetatable({}, State)
 ---@class EnglishState: State
+---@field private db Dict
 local EnglishState = setmetatable({}, State)
 
 -- For output the original input chars
-function State:normalProcess(context, _, output)
+function State:normalProcess(ctx, _, output)
   output.output = nil
   output.confirm = true
-  context:reset()
+  ctx:reset()
   return self
 end
 
-function State:clear(context, _, output)
+function State:clear(ctx, _, output)
   output.confirm = true
-  context:reset()
+  ctx:reset()
   return EmptyState
 end
 
@@ -473,27 +589,27 @@ end
 function EmptyState:get_processor(input)
   if input >= '0' and input <= '9' then return { 'number' }
   elseif input >= 'a' and input <= 'z' then return { 'letter' }
-  elseif input >= 'A' and input <= 'Z' then return { 'letter' }
+  elseif input >= 'A' and input <= 'Z' then return { 'normalProcess' }
   elseif input == '/' then return { 'toMacro' }
   elseif input >= '!' and input <= '~' then return { 'punct' }
   end
 end
 
-function EmptyState:letter(context, input, output)
-  return ChineseState:letter(context, input, output)
+function EmptyState:letter(ctx, input, output)
+  return ChineseState:letter(ctx, input, output)
 end
 
-function EmptyState:number(context, input, output)
-  return NumberState:number(context, input, output)
+function EmptyState:number(ctx, input, output)
+  return NumberState:number(ctx, input, output)
 end
 
-function EmptyState:punct(context, input, output)
-  local punct = context.punct
+function EmptyState:punct(ctx, input, output)
+  local punct = ctx.punct
   output.confirm = true
 
   if type(punct[input]) == 'table' then
-    local state = context.punc_state[input] or 1
-    context.punc_state[input] = state % #punct[input] + 1
+    local state = ctx.punc_state[input] or 1
+    ctx.punc_state[input] = state % #punct[input] + 1
     output.output = output.output .. punct[input][state]
   else
     output.output = output.output .. punct[input]
@@ -508,115 +624,113 @@ end
 
 --- Chinese State ----------------------------------------------- {{{2
 
+function ChineseState:init(db)
+  self.db = db
+end
+
 function ChineseState:get_processor(input)
   if input >= '0' and input <= '9' then return { 'select', params = { id = input - '0' } }
-  elseif input == ' ' then return { 'select', params = { id = 1 } }
+  elseif input == ' ' then return { 'select' }
   elseif input == ';' then return { 'select', params = { id = 2 } }
   elseif input == '\'' then return { 'select', params = { id = 3 } }
-  elseif input == '\t' then return { 'select', params = { id = 4 } }
+  elseif input == KeyCode.Tab then return { 'select', params = { id = 4 } }
   elseif input == '[' then return { 'page', params = { isUp = false } }
   elseif input == ']' then return { 'page', params = { isUp = true } }
-  elseif input == '\n' then return { 'enter' }
-  elseif input == '\027' then return { 'clear' }
-  elseif input == '\b' then return { 'backspace' }
+  elseif input == KeyCode.Cr then return { 'enter' }
+  elseif input == KeyCode.Esc then return { 'clear' }
+  elseif input == KeyCode.Delete then return { 'backspace' }
   elseif input >= 'a' and input <= 'z' then return { 'letter' }
   elseif input >= 'A' and input <= 'Z' then return { 'caps' }
   elseif input >= '!' and input <= '~' then return { 'punct' }
-  elseif input == '\02' then return { 'navigate', params = { isForward = false } }
-  elseif input == '\06' then return { 'navigate', params = { isForward = true } }
+  elseif input == KeyCode.Left then return { 'navigate', params = { isForward = false } }
+  elseif input == KeyCode.Right then return { 'navigate', params = { isForward = true } }
   end
 end
 
-function ChineseState:navigate(context, input, output)
+function ChineseState:navigate(ctx, input, _)
   -- TODO: 可能需要重写
-  output.input = context.input
-  for i = 1, context.page_size do
-    output.display[i] = context.display[i]
-  end
+  local menu = ctx.menu
+  menu.is_composing = true
   local isForward = input.isForward
   -- TODO: 考虑翻页
-  if isForward and context.cursor_pos < #context.display then
-    context.cursor_pos = context.cursor_pos + 1
-  elseif not isForward and context.cursor_pos > 1 then
-    context.cursor_pos = context.cursor_pos - 1
+  if isForward and menu.selected_candidate < #menu.display then
+    menu.selected_candidate = menu.selected_candidate + 1
+  elseif not isForward and menu.selected_candidate > 1 then
+    menu.selected_candidate = menu.selected_candidate - 1
   end
-  output.cursor_pos = context.cursor_pos
   return ChineseState
 end
 
-function ChineseState:letter(context, input, output)
-  if #context.input >= 4 then
-    self:select(context, input, output)
+function ChineseState:letter(ctx, input, output)
+  local menu = ctx.menu
+  if #menu.input >= 4 then
+    self:select(ctx, input, output)
   end
 
-  local is_new_input = context.input == ''
-  context.page_offset = 0
-  context.cursor_pos = 1
-  context.input = context.input .. input
+  local is_new_input = menu.input == ''
+  ctx.page_offset = 0
+  menu.selected_candidate = 1
+  menu.input = menu.input .. input
 
-  output.input = context.input
+  menu.is_composing = true
   if is_new_input then
-    context.db:renewCandidate(context, output)
+    self.db:renewCandidate(ctx)
   else
-    context.db:refineCandidate(context, output, input:byte(1))
+    self.db:refineCandidate(ctx, input:byte(1))
   end
   return ChineseState
 end
 
-function ChineseState:caps(context, input, output)
-  self:select(context, input, output)
-  output.output = output.output .. ' ' .. input
+function ChineseState:caps(ctx, input, output)
+  self:select(ctx, input, output)
+  output.output = output.output .. (ctx.use_space and (' ' .. input) or input)
   return EmptyState
 end
 
-function ChineseState:punct(context, input, output)
-  self:select(context, input, output)
-  return EmptyState:punct(context, input, output)
+function ChineseState:punct(ctx, input, output)
+  self:select(ctx, input, output)
+  return EmptyState:punct(ctx, input, output)
 end
 
-function ChineseState:select(context, input, output)
+function ChineseState:select(ctx, input, output)
   -- TODO: 可以在无可选项时使键失效
-  local selected_char = input and input.id and (context.display[input.id] or '')
-                        or context.display[context.cursor_pos] or context.display[#context.display] or ''
-  context:reset()
-  output:reset()
-
+  local selected_char = input and input.id and (ctx.menu.display[input.id] or '')
+                        or ctx.menu.display[ctx.menu.selected_candidate] or ctx.menu.display[#ctx.menu.display] or ''
+  ctx:reset()
   output.confirm = true
-  output.output = selected_char
+  output.output = output.output .. selected_char
   return EmptyState
 end
 
-function ChineseState:backspace(context, input, output)
-  if #context.input <= 1 then
+function ChineseState:backspace(ctx, input, output)
+  local menu = ctx.menu
+  if #menu.input <= 1 then
     output.output = ''
-    return self:clear(context, input, output)
+    return self:clear(ctx, input, output)
   else
-    context.input = context.input:sub(1, -2)
-    context.page_offset = 0
-    context.cursor_pos = 1
-    context.db:renewCandidate(context, output)
-    output.input = context.input
+    menu.input = menu.input:sub(1, -2)
+    ctx.page_offset = 0
+    menu.selected_candidate = 1
+    self.db:renewCandidate(ctx)
     return ChineseState
   end
 end
 
-function ChineseState:enter(context, input, output)
-  output.output = context.input
-  return self:clear(context, input, output)
+function ChineseState:enter(ctx, input, output)
+  output.output = ctx.menu.input
+  return self:clear(ctx, input, output)
 end
 
-function ChineseState:page(context, input, output)
-  if (not input or input.isUp) and not context.candidate:isConsumed() then
-    context.page_offset = context.page_offset + context.page_size
-  else
-    if input and not input.isUp and context.page_offset > 0 then
-      context.page_offset = context.page_offset - context.page_size
-    end
-    context.candidate:reset():skip(context.page_offset)
+function ChineseState:page(ctx, input, _)
+  if (not input or input.isUp) and not ctx.candidate:isConsumed() then
+    ctx.page_offset = ctx.page_offset + ctx.page_size
+    ctx:loadCandidate()
+  elseif input and not input.isUp and ctx.page_offset > 0 then
+    ctx.page_offset = ctx.page_offset - ctx.page_size
+    -- TODO: use buffer to optimize
+    ctx.candidate:reset():skip(ctx.page_offset)
+    ctx:loadCandidate()
   end
-
-  output.input = context.input
-  context:loadCandidate(output)
   return ChineseState
 end
 
@@ -624,12 +738,10 @@ end
 
 function MacroState:get_processor(input)
   if input == '/' or input == ' ' then return { 'punct' }
-  elseif input == '\n' or input == '\027' then return { 'toEmpty' }
-  elseif input == ':' then return { 'toCmd' }
+  elseif input == KeyCode.Cr or input == KeyCode.Esc then return { 'toEmpty' }
   end
 end
 
-MacroState.toCmd = State.normalProcess
 MacroState.punct = EmptyState.punct
 
 function MacroState:toEmpty(_, _, output)
@@ -641,51 +753,77 @@ end
 
 function NumberState:get_processor(input)
   if input >= '0' and input <= '9' or input == '.' or input == ':' then return { 'number' }
-  elseif input == '\n' or input == ' ' then return { 'confirm' }
-  elseif input == '\027' then return { 'clear' }
+  elseif input == KeyCode.Cr or input == ' ' then return { 'confirm' }
+  elseif input == KeyCode.Esc then return { 'clear' }
   end
 end
 
-function NumberState:number(context, input, output)
-  context.input = context.input .. input
-  output.input = context.input
+function NumberState:number(ctx, input, _)
+  ctx.menu.input = ctx.menu.input .. input
+  ctx.menu.is_composing = true
   return NumberState
 end
 
-function NumberState:confirm(context, input, output)
-  output.output = context.input
-  return self:clear(context, input, output)
+function NumberState:confirm(ctx, input, output)
+  output.output = ctx.menu.input
+  return self:clear(ctx, input, output)
 end
 
-function NumberState:normalProcess(context, input, output)
-  self:confirm(context, input, output)
-  return EmptyState:process(context, input, output)
+function NumberState:normalProcess(ctx, input, output)
+  self:confirm(ctx, input, output)
+  return EmptyState:process(ctx, input, output)
 end
 
 --- English State ----------------------------------------------- {{{2
 
 function EnglishState:get_processor(input)
   if input >= '0' and input <= '9' or input >= 'a' and input <= 'z' or input >= 'A' and input <= 'Z' then return { 'letter' }
-  elseif input == '\n' or input == ' ' then return { 'select' }
-  elseif input == '\027' then return { 'clear' }
+  elseif input == KeyCode.Cr or input == ' ' then return { 'select' }
+  elseif input == KeyCode.Esc then return { 'clear' }
   end
 end
 
 --- Context & Output -------------------------------------------- {{{1
 
+---@class Menu
+---@field input string
+---@field selected_candidate integer
+---@field display string[]: items to be displayed, include items to be selected and input chars.
+---@field is_composing boolean
+local Menu = {}
+
+function Menu.new()
+  return setmetatable({
+    input = '',
+    is_composing = false,
+    selected_candidate = 1,
+    display = {},
+  }, { __index = Menu })
+end
+
+function Menu:reset()
+  self.input, self.is_composing, self.selected_candidate = '', false, 1
+  for k = 1, #self.display do self.display[k] = nil end
+end
+
 ---@class Context
----@field db Dict
 ---@field punct table<string, string>
 ---@field punc_state table<string, integer>
----@field input string
 ---@field page_offset integer: work with display and candidate, which range of candidate items will be displayed
 ---@field page_size integer
----@field cursor_pos integer
 ---@field candidate Iterator: all output items
----@field display string[]
+---@field use_space boolean
+---@field menu Menu
+---
+---@field current_schema string: TODO: 添加 Schema 类或 Dict 类加强，并可以
+---                                    通过方法获取到相关信息
+---@field is_active boolean
 local Context = {}
 
-function Context.new(user_punct, db)
+function Context.new(user_config)
+  local db = Dict.new(user_config.db_mode, user_config.db_path)
+  ChineseState:init(db)
+
   local punct = {  -- punct should include as much as keys
     [' '] = ' ', ['\t'] = '\t', ['`'] = '`', ['~'] = '·',
     ['.'] = '。', [','] = '，', ['/'] = '/', [';'] = '；', ['\''] = { '‘', '’' },
@@ -695,64 +833,51 @@ function Context.new(user_punct, db)
     ['!'] = '！', ['@'] = '@', ['#'] = '#', ['$'] = '￥', ['%'] = '%',
     ['^'] = '……', ['&'] = '&', ['*'] = '*', ['('] = '（', [')'] = '）',
   }
-  for k, v in pairs(punct) do
-    punct[k] = user_punct and user_punct[k] or v
+  if user_config and user_config.punct then
+    local user_punct = user_config.punct
+    for k, v in pairs(punct) do
+      punct[k] = user_punct[k] or v
+    end
   end
+
+  local use_space = true
+  if user_config and user_config.use_space ~= nil then
+    use_space = user_config.use_space
+  end
+
   return setmetatable({
-    db = db,
     punct = punct,
     punc_state = {},
 
-    input = '',
+    menu = Menu.new(),
     page_offset = 0,
     page_size = 5,
-    cursor_pos = 1,
+    use_space = use_space,
     candidate = db:endIter(),
-    display = {},
   }, { __index = Context })
 end
 
-function Context:loadCandidate(output)
-  self.display = {}
+function Context:loadCandidate()
+  self.menu.display = {}
   for i = 1, self.page_size do
-    local state = self.candidate:next()
-    if state == nil then break end
-    local char = string.char(unpack(self.db:getValue(state, ' ')))
-    output.display[i] = char
-    self.display[i] = char
+    self.candidate:next()
+    local char = self.candidate:peekValue()
+    self.menu.display[i] = char
   end
 end
 
 function Context:reset()
-  self.input, self.page_offset, self.cursor_pos = '', 0, 1
+  self.page_offset = 0
   self.candidate:clear()
-  self.display = {}
+  self.menu:reset()
 end
 
 ---@class Output
----@field input string?: what codes user input. See usage below.
 ---@field output string?: nil for origin input and '' for empty output, when confirm is true the output is written on the screen
 ---@field confirm boolean: whether the output should be written.
----@field display string[]: items to be displayed, include items to be selected and input chars.
----@field cursor_pos integer
----
----confirm = true and output = nil means the origin input will be written
----confirm = true and input = nil means that the candidates should be removed
-local Output = {}
 
-function Output.new()
-  return setmetatable({
-    input = nil,
-    output = '',
-    confirm = false,
-    display = {},
-    cursor_pos = 1,
-  }, { __index = Output })
-end
-
-function Output:reset()
-  self.input, self.output, self.confirm, self.cursor_pos = nil, '', false, 1
-  for k = 1, #self.display do self.display[k] = nil end
+function NewOutput()
+  return { output = '', confirm = false }
 end
 
 --- Interface --------------------------------------------------- {{{1
@@ -762,22 +887,25 @@ end
 ---@field private state State
 local Engine = {}
 
----@param db Dict
 ---@param user_config table?
 ---@return Engine
-function Engine.new(db, user_config)
+function Engine.new(user_config)
   return setmetatable({
     state = EmptyState,
-    context = Context.new(user_config, db)
+    context = Context.new(user_config)
   }, { __index = Engine })
 end
 
 ---@param input string
 ---@return Output
 function Engine:processKey(input)
-  local output = Output.new()
+  local output = NewOutput()
   self.state = self.state:process(self.context, input, output)
   return output
+end
+
+function Engine:getMenu()
+  return self.context.menu
 end
 
 --- }}}
@@ -789,20 +917,21 @@ if arg[1] or not vim.fn then
       local pair = vim.split(line, ' ')
       trie:push(pair[1], pair[2])
     end
-    trie:dump(arg[3])
+    -- trie:dump(arg[3])
+    trie:dumpSingle(arg[3])
   elseif arg[2] and ("translate"):match(arg[1]) then
-    local db = Dict.new(arg[3] or "db", "r")
-    local im = Engine.new(db)
-    local result, output = "", { display = {} }
+    local im = Engine.new({db_path = arg[3] or "db", db_mode="r"})
+    local result = ""
     for ch in arg[2]:gmatch(".") do
-      output = im:processKey(ch)
+      local output = im:processKey(ch)
       if output.confirm then
         result = result .. (output.output or ch)
       end
     end
 
-    if #output.display == 0 then print(result) end
-    for _, v in ipairs(output.display) do
+    local display = im:getMenu().display
+    if #display == 0 then print(result) end
+    for _, v in ipairs(display) do
       print(result .. v)
     end
   end
@@ -810,6 +939,7 @@ if arg[1] or not vim.fn then
 end
 
 return {
+  KeyCode = KeyCode,
   Farray = Farray,
   Marray = Marray,
   Warray = Warray,
