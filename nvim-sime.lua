@@ -6,7 +6,7 @@ local Engine = Sime.Engine
 
 local M = { buf_id = 0, win_id = 0 }
 local config = {
-  db_path = vim.fn.stdpath('config') .. '/db',
+  db_path = vim.fn.stdpath('config') .. '/db/trie.bin',
   im_name = "sime", db_mode = 'r', punct = {},
 }
 local buf_config = { -- set height and width below
@@ -27,7 +27,9 @@ local function handler(im, input, keycode)
     if menu.is_composing then
       buf_config.width = #menu.input
       local lines = vim.iter(menu.display):enumerate():map(function (i, v)
-        local cand = menu.selected_candidate == i and (i .. '. [' .. v .. ']') or (i .. '. ' .. v)
+        local text = menu.selected_candidate == i and (i .. '. [' .. v.text .. ']') or (i .. '. ' .. v.text)
+        local comment = v.comment and (" >" .. v.comment) or ""
+        local cand = text .. comment
         buf_config.width = math.max(buf_config.width, vim.fn.strdisplaywidth(cand) + 1)
         return cand
       end):totable()

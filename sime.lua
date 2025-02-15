@@ -386,6 +386,7 @@ end
 function Iterator.new(trie, root_state)
   return setmetatable({ trie = trie, stack = { root_state }, root_state = root_state }, { __index = Iterator })
 end
+local NoopIterator = Iterator.new()
 
 function Iterator:step(byte)
   local state = table.remove(self.stack)
@@ -452,41 +453,73 @@ end
 --- 1. Dict Loader ---------------------------------------------- {{{1
 
 ---@class Dict
----@field private db Datrie
+---@field private db Datrie?
+---@field private dict_path string
+---@field private dict_mode "f"|"r"|"w"
+---@field page_offset integer: work with display and candidate, which range of candidate items will be displayed
+---@field candidate Iterator: all output items
 local Dict = {}
-
-function Dict:renewCandidate(ctx)
-  local iter = self.db:rangeQuery(ctx.menu.input)
-  if iter == nil then return end
-  ctx.candidate = iter
-  ctx:loadCandidate()
-end
-
-function Dict:refineCandidate(ctx, byte)
-  ctx.candidate:reset():move(byte)
-  ctx:loadCandidate()
-end
-
-function Dict:endIter()
-  return self.db:rangeQuery()
-end
-
-function Dict:getValue(state, delimiter)
-  return self.db:getValue(state, delimiter)
-end
 
 ---@param dict_path string
 ---@param db_mode "f"|"r"|"w"
 ---@return Dict
 function Dict.new(db_mode, dict_path)
-  local trie = Datrie.open(dict_path, db_mode)
-  assert(trie, "Lookup table open failed.")
-  return setmetatable({ db = trie }, { __index = Dict })
+  -- lazy loading
+  return setmetatable({
+    dict_path = dict_path,
+    dict_mode = db_mode,
+    page_offset = 0,
+    candidate = NoopIterator,
+  }, { __index = Dict })
+end
+
+---@private
+function Dict:load()
+  self.db = Datrie.open(self.dict_path, self.dict_mode)
+  assert(self.db, "Lookup table open failed.")
+end
+
+function Dict:close()
+  self.db:close()
+end
+
+function Dict:reset()
+  self.page_offset = 0
+  self.candidate:clear()
+end
+
+function Dict:renewCandidate(ctx)
+  -- lazy loading
+  if not self.db then self:load() end
+  local iter = self.db:rangeQuery(ctx.menu.input)
+  if iter == nil then return end
+  self.candidate = iter
+  ctx:loadCandidate(self.candidate)
+end
+
+function Dict:refineCandidate(ctx, byte)
+  self.candidate:reset():move(byte)
+  ctx:loadCandidate(self.candidate)
+end
+
+---@param ctx Context
+---@param is_up boolean
+function Dict:page(ctx, is_up)
+  if is_up and not self.candidate:isConsumed() then
+    self.page_offset = self.page_offset + ctx.page_size
+    ctx:loadCandidate(self.candidate)
+  elseif not is_up and self.page_offset > 0 then
+    self.page_offset = self.page_offset - ctx.page_size
+    -- TODO: use buffer to optimize
+    self.candidate:reset():skip(self.page_offset)
+    ctx:loadCandidate(self.candidate)
+  end
 end
 
 --- 2. Simple FSM Implements ------------------------------------ {{{1
 
 ---@class State
+---@field private db Dict?
 local State = { get_processor = function(_, _) return nil end }
 State.__index = State
 
@@ -500,6 +533,7 @@ end
 local EmptyState = setmetatable({}, State)
 ---@class ChineseState: State
 ---@field private db Dict
+---@field private max_code_len integer
 local ChineseState = setmetatable({}, State)
 ---@class MacroState: State
 local MacroState = setmetatable({}, State)
@@ -513,13 +547,15 @@ local EnglishState = setmetatable({}, State)
 function State:normalProcess(ctx, _, output)
   output.output = nil
   output.confirm = true
-  ctx:reset()
+  ctx.menu:reset()
+  if self.db then self.db:reset() end
   return self
 end
 
 function State:clear(ctx, _, output)
   output.confirm = true
-  ctx:reset()
+  ctx.menu:reset()
+  if self.db then self.db:reset() end
   return EmptyState
 end
 
@@ -528,7 +564,7 @@ end
 function EmptyState:get_processor(input)
   if input >= '0' and input <= '9' then return { 'number' }
   elseif input >= 'a' and input <= 'z' then return { 'letter' }
-  elseif input >= 'A' and input <= 'Z' then return { 'normalProcess' }
+  elseif input >= 'A' and input <= 'Z' then return { 'english' }
   elseif input == '/' then return { 'toMacro' }
   elseif input >= '!' and input <= '~' then return { 'punct' }
   end
@@ -540,6 +576,10 @@ end
 
 function EmptyState:number(ctx, input, output)
   return NumberState:number(ctx, input, output)
+end
+
+function EmptyState:english(ctx, input, output)
+  return EnglishState:letter(ctx, input, output)
 end
 
 function EmptyState:punct(ctx, input, output)
@@ -565,6 +605,7 @@ end
 
 function ChineseState:init(db)
   self.db = db
+  self.max_code_len = 4
 end
 
 function ChineseState:get_processor(input)
@@ -602,12 +643,12 @@ end
 
 function ChineseState:letter(ctx, input, output)
   local menu = ctx.menu
-  if #menu.input >= 4 then
+  if self.max_code_len > 0 and #menu.input >= self.max_code_len then
     self:select(ctx, input, output)
   end
 
   local is_new_input = menu.input == ''
-  ctx.page_offset = 0
+  self.db.page_offset = 0
   menu.selected_candidate = 1
   menu.input = menu.input .. input
 
@@ -622,8 +663,9 @@ end
 
 function ChineseState:caps(ctx, input, output)
   self:select(ctx, input, output)
-  output.output = output.output .. (ctx.use_space and (' ' .. input) or input)
-  return EmptyState
+  -- output.output = output.output .. (ctx.use_space and (' ' .. input) or input)
+  -- return EmptyState
+  return EmptyState:english(ctx, input, output)
 end
 
 function ChineseState:punct(ctx, input, output)
@@ -632,12 +674,13 @@ function ChineseState:punct(ctx, input, output)
 end
 
 function ChineseState:select(ctx, input, output)
-  -- TODO: 可以在无可选项时使键失效
-  local selected_char = input and input.id and (ctx.menu.display[input.id] or '')
-                        or ctx.menu.display[ctx.menu.selected_candidate] or ctx.menu.display[#ctx.menu.display] or ''
-  ctx:reset()
+  local selected_cand = ctx.menu:getCandidate(input and input.id)
+  -- 无可选项时使键失效
+  if selected_cand == nil then return ChineseState end
+  ctx.menu:reset()
+  self.db:reset()
   output.confirm = true
-  output.output = output.output .. selected_char
+  output.output = output.output .. selected_cand.text
   return EmptyState
 end
 
@@ -648,7 +691,7 @@ function ChineseState:backspace(ctx, input, output)
     return self:clear(ctx, input, output)
   else
     menu.input = menu.input:sub(1, -2)
-    ctx.page_offset = 0
+    self.db.page_offset = 0
     menu.selected_candidate = 1
     self.db:renewCandidate(ctx)
     return ChineseState
@@ -661,15 +704,7 @@ function ChineseState:enter(ctx, input, output)
 end
 
 function ChineseState:page(ctx, input, _)
-  if (not input or input.isUp) and not ctx.candidate:isConsumed() then
-    ctx.page_offset = ctx.page_offset + ctx.page_size
-    ctx:loadCandidate()
-  elseif input and not input.isUp and ctx.page_offset > 0 then
-    ctx.page_offset = ctx.page_offset - ctx.page_size
-    -- TODO: use buffer to optimize
-    ctx.candidate:reset():skip(ctx.page_offset)
-    ctx:loadCandidate()
-  end
+  self.db:page(ctx, not input or input.isUp)
   return ChineseState
 end
 
@@ -694,6 +729,7 @@ function NumberState:get_processor(input)
   if input >= '0' and input <= '9' or input == '.' or input == ':' then return { 'number' }
   elseif input == KeyCode.Cr or input == ' ' then return { 'confirm' }
   elseif input == KeyCode.Esc then return { 'clear' }
+  elseif input == KeyCode.Delete then return { 'backspace' }
   end
 end
 
@@ -708,6 +744,17 @@ function NumberState:confirm(ctx, input, output)
   return self:clear(ctx, input, output)
 end
 
+function NumberState:backspace(ctx, input, output)
+  local menu = ctx.menu
+  if #menu.input <= 1 then
+    output.output = ''
+    return self:clear(ctx, input, output)
+  else
+    menu.input = menu.input:sub(1, -2)
+    return NumberState
+  end
+end
+
 function NumberState:normalProcess(ctx, input, output)
   self:confirm(ctx, input, output)
   return EmptyState:process(ctx, input, output)
@@ -716,18 +763,64 @@ end
 --- English State ----------------------------------------------- {{{2
 
 function EnglishState:get_processor(input)
-  if input >= '0' and input <= '9' or input >= 'a' and input <= 'z' or input >= 'A' and input <= 'Z' then return { 'letter' }
+  if input >= '0' and input <= '9'
+    or input >= 'a' and input <= 'z'
+    or input >= 'A' and input <= 'Z'
+    or input == '\''
+    or input == '-'
+    or input == '/'
+    or input == '.'
+    or input == '_' then return { 'letter' }
   elseif input == KeyCode.Cr or input == ' ' then return { 'select' }
   elseif input == KeyCode.Esc then return { 'clear' }
   end
 end
 
+function EnglishState:letter(ctx, input, _)
+  ctx.menu.input = ctx.menu.input .. input
+  ctx.menu.is_composing = true
+  return EnglishState
+end
+
+function EnglishState:select(ctx, input, output)
+  output.output = ctx.menu.input
+  return self:clear(ctx, input, output)
+end
+
+function EnglishState:backspace(ctx, input, output)
+  local menu = ctx.menu
+  if #menu.input <= 1 then
+    output.output = ''
+    return self:clear(ctx, input, output)
+  else
+    menu.input = menu.input:sub(1, -2)
+    return EnglishState
+  end
+end
+
+function EnglishState:normalProcess(ctx, input, output)
+  self:select(ctx, input, output)
+  return EmptyState:process(ctx, input, output)
+end
+
 --- Context & Output -------------------------------------------- {{{1
+
+---@class Candidate
+---@field text string
+---@field comment string
+
+---@param text string?
+---@param comment string?
+---@return Candidate
+local function NewCandidate(text, comment)
+  return {text = text or "", comment = comment}
+end
+local EmptyCandidate = NewCandidate()
 
 ---@class Menu
 ---@field input string
 ---@field selected_candidate integer
----@field display string[]: items to be displayed, include items to be selected and input chars.
+---@field display Candidate[]: items to be displayed, include items to be selected and input chars.
 ---@field is_composing boolean
 local Menu = {}
 
@@ -745,12 +838,20 @@ function Menu:reset()
   for k = 1, #self.display do self.display[k] = nil end
 end
 
+---@param idx integer
+---@return Candidate?
+function Menu:getCandidate(idx)
+  if idx then
+    return self.display[idx]
+  else
+    return self.display[self.selected_candidate] or self.display[#self.display]
+  end
+end
+
 ---@class Context
 ---@field punct table<string, string>
 ---@field punc_state table<string, integer>
----@field page_offset integer: work with display and candidate, which range of candidate items will be displayed
 ---@field page_size integer
----@field candidate Iterator: all output items
 ---@field use_space boolean
 ---@field menu Menu
 ---
@@ -789,26 +890,19 @@ function Context.new(user_config)
     punc_state = {},
 
     menu = Menu.new(),
-    page_offset = 0,
     page_size = 5,
     use_space = use_space,
-    candidate = db:endIter(),
   }, { __index = Context })
 end
 
-function Context:loadCandidate()
+function Context:loadCandidate(candidate)
   self.menu.display = {}
   for i = 1, self.page_size do
-    self.candidate:next()
-    local char = self.candidate:peekValue()
-    self.menu.display[i] = char
+    candidate:next()
+    local char = candidate:peekValue()
+    -- TODO: comment
+    self.menu.display[i] = char and NewCandidate(char)
   end
-end
-
-function Context:reset()
-  self.page_offset = 0
-  self.candidate:clear()
-  self.menu:reset()
 end
 
 ---@class Output
@@ -869,8 +963,8 @@ if arg[1] or not vim.fn then
 
     local display = im:getMenu().display
     if #display == 0 then print(result) end
-    for _, v in ipairs(display) do
-      print(result .. v)
+    for _, cand in ipairs(display) do
+      print(result .. cand.text)
     end
   end
   return
