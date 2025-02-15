@@ -596,8 +596,9 @@ function EmptyState:punct(ctx, input, output)
   return EmptyState
 end
 
-function EmptyState:toMacro(_, _, output)
-  output.confirm = true
+function EmptyState:toMacro(ctx, input, _)
+  ctx.menu.input = ctx.menu.input .. input
+  ctx.menu.is_composing = true
   return MacroState
 end
 
@@ -663,8 +664,7 @@ end
 
 function ChineseState:caps(ctx, input, output)
   self:select(ctx, input, output)
-  -- output.output = output.output .. (ctx.use_space and (' ' .. input) or input)
-  -- return EmptyState
+  output.output = output.output .. (ctx.use_space and ' ' or '')
   return EmptyState:english(ctx, input, output)
 end
 
@@ -711,16 +711,28 @@ end
 --- Macro State ------------------------------------------------- {{{2
 
 function MacroState:get_processor(input)
-  if input == '/' or input == ' ' then return { 'punct' }
-  elseif input == KeyCode.Cr or input == KeyCode.Esc then return { 'toEmpty' }
+  if input == '/' then return { 'punct' }
+  elseif input == KeyCode.Cr or input == ' ' then return { 'toEmpty' }
+  elseif input == KeyCode.Esc then return { 'clear' }
+  elseif input >= '!' and input <= '~' then return { 'letter' }
   end
 end
 
-MacroState.punct = EmptyState.punct
+function MacroState:letter(ctx, input, _)
+  ctx.menu.input = ctx.menu.input .. input
+  ctx.menu.is_composing = true
+  return MacroState
+end
 
-function MacroState:toEmpty(_, _, output)
-  output.confirm = true
-  return EmptyState
+function MacroState:punct(ctx, input, output)
+  output.output = ctx.menu.input:sub(2)
+  self:clear(ctx, input, output)
+  return EmptyState:punct(ctx, input, output)
+end
+
+function MacroState:toEmpty(ctx, input, output)
+  output.output = ctx.menu.input:sub(2)
+  return self:clear(ctx, input, output)
 end
 
 --- Number State ------------------------------------------------ {{{2
@@ -771,8 +783,9 @@ function EnglishState:get_processor(input)
     or input == '/'
     or input == '.'
     or input == '_' then return { 'letter' }
-  elseif input == KeyCode.Cr or input == ' ' then return { 'select' }
+  elseif input == KeyCode.Cr or input == ' ' then return { 'confirm' }
   elseif input == KeyCode.Esc then return { 'clear' }
+  elseif input == KeyCode.Delete then return { 'backspace' }
   end
 end
 
@@ -785,6 +798,12 @@ end
 function EnglishState:select(ctx, input, output)
   output.output = ctx.menu.input
   return self:clear(ctx, input, output)
+end
+
+function EnglishState:confirm(ctx, input, output)
+  self:select(ctx, input, output)
+  output.output = output.output .. (ctx.use_space and ' ' or '')
+  return EmptyState
 end
 
 function EnglishState:backspace(ctx, input, output)
