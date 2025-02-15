@@ -971,7 +971,7 @@ if arg[1] or not vim.fn then
     end
     trie:dump(arg[3])
   elseif arg[2] and ("translate"):match(arg[1]) then
-    local im = Engine.new({db_path = arg[3] or "db", db_mode="r"})
+    local im = Engine.new({db_path = arg[3] or "db/trie.bin", db_mode="r"})
     local result = ""
     for ch in arg[2]:gmatch(".") do
       local output = im:processKey(ch)
