@@ -517,6 +517,29 @@ function Dict:page(ctx, is_up)
 end
 
 --- 2. Simple FSM Implements ------------------------------------ {{{1
+--- Utils ------------------------------------------------------- {{{2
+
+---@class Candidate
+---@field text string
+---@field comment string
+
+---@param text string?
+---@param comment string?
+---@return Candidate
+local function NewCandidate(text, comment)
+  return {text = text or "", comment = comment}
+end
+local EmptyCandidate = NewCandidate()
+
+---@class Output
+---@field output string?: nil for origin input and '' for empty output, when confirm is true the output is written on the screen
+---@field confirm boolean: whether the output should be written.
+
+function NewOutput()
+  return { output = '', confirm = false }
+end
+
+--- Base State -------------------------------------------------- {{{2
 
 ---@class State
 ---@field private db Dict?
@@ -676,7 +699,11 @@ end
 function ChineseState:select(ctx, input, output)
   local selected_cand = ctx.menu:getCandidate(input and input.id)
   -- 无可选项时使键失效
-  if selected_cand == nil then return ChineseState end
+  if selected_cand == nil then
+    if not ctx.ignore_mismatch then return ChineseState
+    else selected_cand = EmptyCandidate
+    end
+  end
   ctx.menu:reset()
   self.db:reset()
   output.confirm = true
@@ -824,18 +851,6 @@ end
 
 --- Context & Output -------------------------------------------- {{{1
 
----@class Candidate
----@field text string
----@field comment string
-
----@param text string?
----@param comment string?
----@return Candidate
-local function NewCandidate(text, comment)
-  return {text = text or "", comment = comment}
-end
-local EmptyCandidate = NewCandidate()
-
 ---@class Menu
 ---@field input string
 ---@field selected_candidate integer
@@ -872,6 +887,7 @@ end
 ---@field punc_state table<string, integer>
 ---@field page_size integer
 ---@field use_space boolean
+---@field ignore_mismatch boolean
 ---@field menu Menu
 ---
 ---@field current_schema string: TODO: 添加 Schema 类或 Dict 类加强，并可以
@@ -904,6 +920,11 @@ function Context.new(user_config)
     use_space = user_config.use_space
   end
 
+  local ignore_mismatch = false
+  if user_config and user_config.ignore_mismatch ~= nil then
+    ignore_mismatch = user_config.ignore_mismatch
+  end
+
   return setmetatable({
     punct = punct,
     punc_state = {},
@@ -911,6 +932,7 @@ function Context.new(user_config)
     menu = Menu.new(),
     page_size = 5,
     use_space = use_space,
+    ignore_mismatch = ignore_mismatch,
   }, { __index = Context })
 end
 
@@ -922,14 +944,6 @@ function Context:loadCandidate(candidate)
     -- TODO: comment
     self.menu.display[i] = char and NewCandidate(char)
   end
-end
-
----@class Output
----@field output string?: nil for origin input and '' for empty output, when confirm is true the output is written on the screen
----@field confirm boolean: whether the output should be written.
-
-function NewOutput()
-  return { output = '', confirm = false }
 end
 
 --- Interface --------------------------------------------------- {{{1
