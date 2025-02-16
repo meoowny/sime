@@ -627,7 +627,8 @@ end
 
 --- Chinese State ----------------------------------------------- {{{2
 
-function ChineseState:init(db)
+function ChineseState:init(schema)
+  local db = Dict.new(schema.db_mode, schema.db_path)
   self.db = db
   self.max_code_len = 4
 end
@@ -896,8 +897,7 @@ end
 local Context = {}
 
 function Context.new(user_config)
-  local db = Dict.new(user_config.db_mode, user_config.db_path)
-  ChineseState:init(db)
+  ChineseState:init(user_config.zh or {})
 
   local punct = {  -- punct should include as much as keys
     [' '] = ' ', ['\t'] = '\t', ['`'] = '`', ['~'] = '·',

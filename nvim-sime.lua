@@ -6,8 +6,11 @@ local Engine = Sime.Engine
 
 local M = { buf_id = 0, win_id = 0 }
 local config = {
-  db_path = vim.fn.stdpath('config') .. '/db/trie.bin',
-  im_name = "sime", db_mode = 'r', punct = {},
+  zh = {
+    db_path = vim.fn.stdpath('config') .. '/db/trie.bin',
+    db_mode = 'r',
+  },
+  im_name = "sime", punct = {},
 }
 local buf_config = { -- set height and width below
   relative = "cursor",
