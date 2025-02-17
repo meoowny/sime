@@ -177,23 +177,21 @@ local Iterator = {}
 
 ---@param db_path string?
 ---@param mode? "f"|"r"|"w": default as 'f'
+---@param anchor integer
+---@param length integer
+---@param buf string?
 ---@return Datrie
-function Datrie.open(db_path, mode)
+function Datrie.open(db_path, mode, anchor, length, buf)
   -- TODO: simplify
-  local Array, len, buf, default_path, base, check
-  local file = io.open(db_path or "db/trie.bin", "rb")
+  local Array, default_path
   if mode == "r" then
     Array = Sarray
-    buf = file and file:read("*a") or ""
-    len = Bytes.parseInt(buf:sub(1, 4)) or 0
   else
     Array = mode == "w" and Marray or Farray
-    len = file and Bytes.parseInt(file:read(4)) or 0
     default_path = "db"
   end
-  if file then file:close() end
-  base = Array.open(db_path or default_path, { 1 }, 0, len, buf)
-  check = Array.open(db_path or default_path, { Datrie.ROOT_CHECK }, len + 1, len, buf)
+  local base = Array.open(db_path or default_path, { 1 }, anchor, length, buf)
+  local check = Array.open(db_path or default_path, { Datrie.ROOT_CHECK }, anchor + length + 1, length, buf)
   return setmetatable({ base = base, check = check }, { __index = Datrie })
 end
 
@@ -203,15 +201,12 @@ function Datrie:close()
 end
 
 local counter = 0
-function Datrie:dump(filename)
+function Datrie:dump(file)
   print(self.base:len(), self.base.type)
   print(counter)
 
-  local file = io.open(filename or "db/trie.bin", "wb")
-  if file == nil then return end
   Bytes.dump(file, self.base:toArray())
   Bytes.dump(file, self.check:toArray())
-  file:close()
 end
 
 --- Utils ------------------------------------------------------- {{{2
@@ -278,6 +273,7 @@ function Datrie:insertByte(state, byte)
   return next_state
 end
 
+---@private
 function Datrie:findAvailableBase(state, child_bytes, byte)
   local new_base = math.abs(self.base:get(state)) + 1
   while byte and not self:isSpare(new_base + byte) or not self:isUsable(child_bytes, new_base) do
@@ -286,6 +282,7 @@ function Datrie:findAvailableBase(state, child_bytes, byte)
   return new_base
 end
 
+---@private
 function Datrie:isUsable(child_bytes, new_base)
   for _, byte in ipairs(child_bytes) do
     if not self:isSpare(new_base + byte) then
@@ -295,6 +292,7 @@ function Datrie:isUsable(child_bytes, new_base)
   return true
 end
 
+---@private
 function Datrie:rebase(state, new_base, child_bytes)
   local old_base = math.abs(self.base:get(state))
   for _, byte in ipairs(child_bytes) do
@@ -308,6 +306,7 @@ function Datrie:rebase(state, new_base, child_bytes)
   end
 end
 
+---@private
 function Datrie:migrate(old_state, new_state, parent_state)
   counter = counter + 1
   local old_base = self.base:get(old_state)
@@ -320,14 +319,6 @@ function Datrie:migrate(old_state, new_state, parent_state)
   end
   self.base:set(old_state, nil)
   self.check:set(old_state, nil)
-end
-
-function Datrie:push(key, value)
-  local state = self:insert(self.INITIAL_STATE, { (key .. ' '):byte(1, -1) })
-  state = self:insertByte(state, #self:getChildBytes(state))
-  state = self:insert(state, { (' ' .. value):byte(1, -1) })
-  self:markLeaf(state)
-  return state
 end
 
 --- Query ------------------------------------------------------- {{{2
@@ -363,6 +354,7 @@ function Datrie:getChildBytes(state)
   return result
 end
 
+---@private
 function Datrie:getByte(state)
   if self:isSpare(state) then return end
   local base = math.abs(self.base:get(self.check:get(state)))
@@ -460,8 +452,8 @@ end
 ---@field candidate Iterator: all output items
 local Dict = {}
 
----@param dict_path string
 ---@param db_mode "f"|"r"|"w"
+---@param dict_path string?
 ---@return Dict
 function Dict.new(db_mode, dict_path)
   -- lazy loading
@@ -475,13 +467,42 @@ end
 
 ---@private
 function Dict:load()
-  self.db = Datrie.open(self.dict_path, self.dict_mode)
+  local file = io.open(self.dict_path or "db/trie.bin", "rb")
+  local buf, len
+  if self.dict_mode == "r" then
+    buf = file and file:read("*a") or ""
+    len = Bytes.parseInt(buf:sub(1, 4)) or 0
+  else
+    len = file and Bytes.parseInt(file:read(4)) or 0
+  end
+  if file then file:close() end
+  self.db = Datrie.open(self.dict_path, self.dict_mode, 0, len, buf)
   assert(self.db, "Lookup table open failed.")
 end
 
 function Dict:close()
+  if not self.db then return end
   self.db:close()
 end
+
+function Dict:push(key, value)
+  if not self.db then self:load() end
+  local state = self.db:insert(Datrie.INITIAL_STATE, { (key .. ' '):byte(1, -1) })
+  state = self.db:insertByte(state, #self.db:getChildBytes(state))
+  state = self.db:insert(state, { (' ' .. value):byte(1, -1) })
+  self.db:markLeaf(state)
+  return state
+end
+
+function Dict:dump(filename)
+  if not self.db then self:load() end
+  local file = io.open(filename or "db/trie.bin", "wb")
+  if file == nil then return end
+  self.db:dump(file)
+  file:close()
+end
+
+--- Application oriented functions ------------------------------ {{{2
 
 function Dict:reset()
   self.page_offset = 0
@@ -978,12 +999,12 @@ end
 
 if arg[1] or not vim.fn then
   if #arg >= 3 and ("dump"):match(arg[1]) then
-    local trie = Datrie.open(nil, "w")
+    local dict = Dict.new("w")
     for line in io.lines(arg[2]) do
       local pair = vim.split(line, ' ')
-      trie:push(pair[1], pair[2])
+      dict:push(pair[1], pair[2])
     end
-    trie:dump(arg[3])
+    dict:dump(arg[3])
   elseif arg[2] and ("translate"):match(arg[1]) then
     local im = Engine.new({db_path = arg[3] or "db/trie.bin", db_mode="r"})
     local result = ""
