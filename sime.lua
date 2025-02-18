@@ -475,15 +475,13 @@ function Dict:load()
     buf = file and file:read("*a") or ""
     keys_len = Bytes.parseInt(buf:sub(1, 4)) or 0
     values_len = Bytes.parseInt(buf:sub((2 * keys_len + 2) * 4 + 1, (2 * keys_len + 2) * 4 + 4)) or 0
+  elseif file then
+    keys_len = Bytes.parseInt(file:read(4))
+    file:seek("set", 2 * keys_len + 2)
+    values_len = Bytes.parseInt(file:read(4))
   else
-    if file then
-      keys_len = Bytes.parseInt(file:read(4))
-      file:seek("set", 2 * keys_len + 2)
-      values_len = Bytes.parseInt(file:read(4))
-    else
-      keys_len = 0
-      values_len = 0
-    end
+    keys_len = 0
+    values_len = 0
   end
   if file then file:close() end
   self.key = Datrie.open(self.dict_path, self.dict_mode, 0, keys_len, buf)
@@ -500,6 +498,7 @@ end
 function Dict:build(filename)
   if not (self.key and self.value) then self:load() end
   local map, keys, values = {}, {}, {}
+  print("building map...")
   for line in io.lines(filename) do
     local pair = vim.split(line, ' ')
     table.insert(keys, pair[1])
@@ -509,26 +508,25 @@ function Dict:build(filename)
     end
     table.insert(map[pair[1]], pair[2])
   end
-  print("Map built.")
+  print("sorting...")
   table.sort(keys)
   table.sort(values)
-  print("Sorted.")
+  print("building values...")
 
   for _, value in ipairs(values) do
     self.value:insert(Datrie.INITIAL_STATE, {value:byte(1, -1)})
   end
-  print("Value built.")
+  print("building keys...")
   for _, key in ipairs(keys) do
     local key_state = self.key:insert(Datrie.INITIAL_STATE, { (key .. ' '):byte(1, -1) })
     for i, value in ipairs(map[key]) do
       local value_state = self.value:walk(value)
-      -- 不能用注释内容，循环疑似被优化重排过了
+      -- 不能用注释内容，循环疑似被优化展开了
       local state = self.key:insertByte(key_state, i)--#self.key:getChildBytes(key_state))
       state = self.key:insert(state, { Bytes.dumpInt(value_state):byte(2, -1) })
       self.key:markLeaf(state)
     end
   end
-  print("Over.")
   return self
 end
 
