@@ -578,12 +578,15 @@ function Dict:page(ctx, is_up)
   if is_up and not self.candidate:isConsumed() then
     self.page_offset = self.page_offset + ctx.page_size
     ctx:loadCandidate(self.candidate, self.value)
+    return true
   elseif not is_up and self.page_offset > 0 then
     self.page_offset = self.page_offset - ctx.page_size
     -- TODO: use buffer to optimize
     self.candidate:reset():skip(self.page_offset)
     ctx:loadCandidate(self.candidate, self.value)
+    return true
   end
+  return false
 end
 
 --- 2. Simple FSM Implements ------------------------------------ {{{1
@@ -717,23 +720,9 @@ function ChineseState:get_processor(input)
   elseif input >= 'a' and input <= 'z' then return { 'letter' }
   elseif input >= 'A' and input <= 'Z' then return { 'caps' }
   elseif input >= '!' and input <= '~' then return { 'punct' }
-  elseif input == KeyCode.Left then return { 'navigate', params = { isForward = false } }
-  elseif input == KeyCode.Right then return { 'navigate', params = { isForward = true } }
+  elseif input == KeyCode.Left then return { 'navigate', params = { is_forward = false } }
+  elseif input == KeyCode.Right then return { 'navigate', params = { is_forward = true } }
   end
-end
-
-function ChineseState:navigate(ctx, input, _)
-  -- TODO: 可能需要重写
-  local menu = ctx.menu
-  menu.is_composing = true
-  local isForward = input.isForward
-  -- TODO: 考虑翻页
-  if isForward and menu.selected_candidate < #menu.display then
-    menu.selected_candidate = menu.selected_candidate + 1
-  elseif not isForward and menu.selected_candidate > 1 then
-    menu.selected_candidate = menu.selected_candidate - 1
-  end
-  return ChineseState
 end
 
 function ChineseState:letter(ctx, input, output)
@@ -798,6 +787,12 @@ end
 
 function ChineseState:page(ctx, input, _)
   self.db:page(ctx, not input or input.isUp)
+  return ChineseState
+end
+
+function ChineseState:navigate(ctx, input, _)
+  ctx.menu.is_composing = true
+  ctx.menu:navigate(self.db, ctx, input and input.is_forward)
   return ChineseState
 end
 
@@ -950,6 +945,30 @@ function Menu:backspace()
     return true
   end
   return false
+end
+
+---@param dict Dict
+---@param ctx Context
+function Menu:navigate(dict, ctx, is_forward)
+  if is_forward then
+    if self.selected_candidate < #self.display then
+      self.selected_candidate = self.selected_candidate + 1
+    elseif dict:page(ctx, true) then
+      self.selected_candidate = 1
+    end
+  else
+    if self.selected_candidate > 1 then
+      if self.selected_candidate <= #self.display then
+        self.selected_candidate = self.selected_candidate - 1
+      elseif #self.display > 1 then
+        self.selected_candidate = #self.display - 1
+      elseif #self.display == 1 then
+        self.selected_candidate = 1
+      end
+    elseif dict:page(ctx, false) then
+      self.selected_candidate = #self.display
+    end
+  end
 end
 
 ---@class Context

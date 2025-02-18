@@ -31,8 +31,9 @@ local function handler(im, input, keycode)
 
     if menu.is_composing then
       buf_config.width = #menu.input
+      local selected_candidate = menu.selected_candidate > #menu.display and #menu.display or menu.selected_candidate
       local lines = vim.iter(menu.display):enumerate():map(function (i, v)
-        local text = menu.selected_candidate == i and (i .. '. [' .. v.text .. ']') or (i .. '. ' .. v.text)
+        local text = selected_candidate == i and (i .. '. [' .. v.text .. ']') or (i .. '. ' .. v.text)
         local comment = v.comment and (" >" .. v.comment) or ""
         local cand = text .. comment
         buf_config.width = math.max(buf_config.width, vim.fn.strdisplaywidth(cand) + 1)
