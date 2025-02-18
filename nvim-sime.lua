@@ -10,6 +10,10 @@ local config = {
     db_path = vim.fn.stdpath('config') .. '/db/trie.bin',
     db_mode = 'r',
   },
+  en = {
+    db_path = vim.fn.stdpath('config') .. '/db/en.bin',
+    db_mode = 'r',
+  },
   ignore_mismatch = true,
   use_space = true,
   im_name = "sime", punct = {},
