@@ -1,7 +1,7 @@
 --- Example Usage: require"nvim-sime".setup{ db_path = "db", db_mode="r" }
 local Sime = require "sime"
 local KeyCode = Sime.KeyCode
-local Datrie = Sime.Datrie
+local Dict = Sime.Dict
 local Engine = Sime.Engine
 
 local M = { buf_id = 0, win_id = 0 }
@@ -10,6 +10,8 @@ local config = {
     db_path = vim.fn.stdpath('config') .. '/db/trie.bin',
     db_mode = 'r',
   },
+  ignore_mismatch = true,
+  use_space = true,
   im_name = "sime", punct = {},
 }
 local buf_config = { -- set height and width below
@@ -90,18 +92,21 @@ function M.setup(user_config)
 end
 
 vim.api.nvim_create_user_command("SimeDump", function(opts)
-  local trie = Datrie.new(nil, "w")
+  local dict = Dict.new("w")
   local lines = io.lines(opts.fargs[1])
+  local counter = 0
 
   local function run_step()
     local line = lines()
     if line ~= nil then
       local pair = vim.split(line, ' ')
-      trie:push(pair[1], pair[2])
+      dict:push(pair[1], pair[2])
+      counter = counter + 1
+      if counter % 1000 == 0 then print(tostring(counter) .. " lines pushed...") end
       vim.defer_fn(run_step, 0)
     else
       vim.defer_fn(function()
-        trie:dump(opts.fargs[2] or config.db_path)
+        dict:dump(opts.fargs[2] or config.db_path)
         M.setup()
         vim.notify("All dumped")
       end, 0)

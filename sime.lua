@@ -29,6 +29,10 @@ function Bytes.parseInt(str)
   return bit.lshift(b1, 24) + bit.lshift(b2, 16) + bit.lshift(b3, 8) + b4
 end
 
+function Bytes.combineInt(b1, b2, b3, b4)
+  return bit.lshift(b1, 24) + bit.lshift(b2, 16) + bit.lshift(b3, 8) + b4
+end
+
 function Bytes.dumpInt(num)
   local b1 = bit.band(bit.rshift(num, 24), 0xff)
   local b2 = bit.band(bit.rshift(num, 16), 0xff)
@@ -361,13 +365,14 @@ function Datrie:getByte(state)
   return state - base
 end
 
-function Datrie:getValue(state, delimiter)
+function Datrie:getValue(state, delimiter, n)
   local d = delimiter and string.byte(delimiter)
-  local result = {}
+  local result, cnt = {}, 0
   while not self:isRoot(state) do
     local byte = self:getByte(state)
-    if byte == nil or d and byte == d then break end
+    if byte == nil or d and byte == d or n and cnt >= n then break end
     table.insert(result, 1, byte)
+    cnt = cnt + 1
     state = self.check:get(state)
   end
   return result
@@ -436,16 +441,11 @@ function Iterator:clear()
   return self:reset()
 end
 
-function Iterator:peekValue()
-  local state = self:peek()
-  if state == nil then return nil end
-  return string.char(unpack(self.trie:getValue(state, ' ')))
-end
-
 --- 1. Dict Loader ---------------------------------------------- {{{1
 
 ---@class Dict
----@field private db Datrie?
+---@field private key Datrie?
+---@field private value Datrie?
 ---@field private dict_path string
 ---@field private dict_mode "f"|"r"|"w"
 ---@field page_offset integer: work with display and candidate, which range of candidate items will be displayed
@@ -465,40 +465,89 @@ function Dict.new(db_mode, dict_path)
   }, { __index = Dict })
 end
 
+--- Load, close and dump ---------------------------------------- {{{2
+
 ---@private
 function Dict:load()
   local file = io.open(self.dict_path or "db/trie.bin", "rb")
-  local buf, len
+  local buf, keys_len, values_len
   if self.dict_mode == "r" then
     buf = file and file:read("*a") or ""
-    len = Bytes.parseInt(buf:sub(1, 4)) or 0
+    keys_len = Bytes.parseInt(buf:sub(1, 4)) or 0
+    values_len = Bytes.parseInt(buf:sub((2 * keys_len + 2) * 4 + 1, (2 * keys_len + 2) * 4 + 4)) or 0
   else
-    len = file and Bytes.parseInt(file:read(4)) or 0
+    if file then
+      keys_len = Bytes.parseInt(file:read(4))
+      file:seek("set", 2 * keys_len + 2)
+      values_len = Bytes.parseInt(file:read(4))
+    else
+      keys_len = 0
+      values_len = 0
+    end
   end
   if file then file:close() end
-  self.db = Datrie.open(self.dict_path, self.dict_mode, 0, len, buf)
-  assert(self.db, "Lookup table open failed.")
+  self.key = Datrie.open(self.dict_path, self.dict_mode, 0, keys_len, buf)
+  self.value = Datrie.open(self.dict_path, self.dict_mode, 2 * keys_len + 2, values_len, buf)
+  assert(self.key and self.value, "Lookup table open failed.")
 end
 
 function Dict:close()
-  if not self.db then return end
-  self.db:close()
+  if not (self.key and self.value) then return end
+  self.key:close()
+  self.value:close()
 end
 
+function Dict:build(filename)
+  if not (self.key and self.value) then self:load() end
+  local map, keys, values = {}, {}, {}
+  for line in io.lines(filename) do
+    local pair = vim.split(line, ' ')
+    table.insert(keys, pair[1])
+    table.insert(values, pair[2])
+    if not map[pair[1]] then
+      map[pair[1]] = {}
+    end
+    table.insert(map[pair[1]], pair[2])
+  end
+  print("Map built.")
+  table.sort(keys)
+  table.sort(values)
+  print("Sorted.")
+
+  for _, value in ipairs(values) do
+    self.value:insert(Datrie.INITIAL_STATE, {value:byte(1, -1)})
+  end
+  print("Value built.")
+  for _, key in ipairs(keys) do
+    local key_state = self.key:insert(Datrie.INITIAL_STATE, { (key .. ' '):byte(1, -1) })
+    for i, value in ipairs(map[key]) do
+      local value_state = self.value:walk(value)
+      -- 不能用注释内容，循环疑似被优化重排过了
+      local state = self.key:insertByte(key_state, i)--#self.key:getChildBytes(key_state))
+      state = self.key:insert(state, { Bytes.dumpInt(value_state):byte(2, -1) })
+      self.key:markLeaf(state)
+    end
+  end
+  print("Over.")
+  return self
+end
+
+-- TODO: 用户造词
 function Dict:push(key, value)
-  if not self.db then self:load() end
-  local state = self.db:insert(Datrie.INITIAL_STATE, { (key .. ' '):byte(1, -1) })
-  state = self.db:insertByte(state, #self.db:getChildBytes(state))
-  state = self.db:insert(state, { (' ' .. value):byte(1, -1) })
-  self.db:markLeaf(state)
-  return state
+  if not (self.key and self.value) then self:load() end
+  local value_state = self.value:insert(Datrie.INITIAL_STATE, {value:byte(1, -1)})
+  local key_state = self.key:insert(Datrie.INITIAL_STATE, { (key .. ' '):byte(1, -1) })
+  key_state = self.key:insertByte(key_state, #self.key:getChildBytes(key_state))
+  key_state = self.key:insert(key_state, { Bytes.dumpInt(value_state):byte(1, -1) })
+  self.key:markLeaf(key_state)
 end
 
 function Dict:dump(filename)
-  if not self.db then self:load() end
+  if not (self.key and self.value) then self:load() end
   local file = io.open(filename or "db/trie.bin", "wb")
   if file == nil then return end
-  self.db:dump(file)
+  self.key:dump(file)
+  self.value:dump(file)
   file:close()
 end
 
@@ -511,16 +560,16 @@ end
 
 function Dict:renewCandidate(ctx)
   -- lazy loading
-  if not self.db then self:load() end
-  local iter = self.db:rangeQuery(ctx.menu.input)
+  if not (self.key and self.value) then self:load() end
+  local iter = self.key:rangeQuery(ctx.menu.input)
   if iter == nil then return end
   self.candidate = iter
-  ctx:loadCandidate(self.candidate)
+  ctx:loadCandidate(self.candidate, self.value)
 end
 
 function Dict:refineCandidate(ctx, byte)
   self.candidate:reset():move(byte)
-  ctx:loadCandidate(self.candidate)
+  ctx:loadCandidate(self.candidate, self.value)
 end
 
 ---@param ctx Context
@@ -528,12 +577,12 @@ end
 function Dict:page(ctx, is_up)
   if is_up and not self.candidate:isConsumed() then
     self.page_offset = self.page_offset + ctx.page_size
-    ctx:loadCandidate(self.candidate)
+    ctx:loadCandidate(self.candidate, self.value)
   elseif not is_up and self.page_offset > 0 then
     self.page_offset = self.page_offset - ctx.page_size
     -- TODO: use buffer to optimize
     self.candidate:reset():skip(self.page_offset)
-    ctx:loadCandidate(self.candidate)
+    ctx:loadCandidate(self.candidate, self.value)
   end
 end
 
@@ -734,16 +783,11 @@ function ChineseState:select(ctx, input, output)
 end
 
 function ChineseState:backspace(ctx, input, output)
-  local menu = ctx.menu
-  if #menu.input <= 1 then
-    output.output = ''
-    return self:clear(ctx, input, output)
-  else
-    menu.input = menu.input:sub(1, -2)
+  if ctx.menu:backspace() then
     self.db.page_offset = 0
-    menu.selected_candidate = 1
     self.db:renewCandidate(ctx)
     return ChineseState
+  else return self:clear(ctx, input, output)
   end
 end
 
@@ -764,6 +808,7 @@ function MacroState:get_processor(input)
   elseif input == KeyCode.Cr or input == ' ' then return { 'toEmpty' }
   elseif input == KeyCode.Esc then return { 'clear' }
   elseif input >= '!' and input <= '~' then return { 'letter' }
+  elseif input == KeyCode.Delete then return { 'backspace' }
   end
 end
 
@@ -782,6 +827,12 @@ end
 function MacroState:toEmpty(ctx, input, output)
   output.output = ctx.menu.input:sub(2)
   return self:clear(ctx, input, output)
+end
+
+function MacroState:backspace(ctx, input, output)
+  if ctx.menu:backspace() then return MacroState
+  else return self:clear(ctx, input, output)
+  end
 end
 
 --- Number State ------------------------------------------------ {{{2
@@ -806,13 +857,8 @@ function NumberState:confirm(ctx, input, output)
 end
 
 function NumberState:backspace(ctx, input, output)
-  local menu = ctx.menu
-  if #menu.input <= 1 then
-    output.output = ''
-    return self:clear(ctx, input, output)
-  else
-    menu.input = menu.input:sub(1, -2)
-    return NumberState
+  if ctx.menu:backspace() then return NumberState
+  else return self:clear(ctx, input, output)
   end
 end
 
@@ -827,10 +873,8 @@ function EnglishState:get_processor(input)
   if input >= '0' and input <= '9'
     or input >= 'a' and input <= 'z'
     or input >= 'A' and input <= 'Z'
-    or input == '\''
-    or input == '-'
-    or input == '/'
-    or input == '.'
+    or input == '\'' or input == '-'
+    or input == '/' or input == '.'
     or input == '_' then return { 'letter' }
   elseif input == KeyCode.Cr or input == ' ' then return { 'confirm' }
   elseif input == KeyCode.Esc then return { 'clear' }
@@ -856,13 +900,8 @@ function EnglishState:confirm(ctx, input, output)
 end
 
 function EnglishState:backspace(ctx, input, output)
-  local menu = ctx.menu
-  if #menu.input <= 1 then
-    output.output = ''
-    return self:clear(ctx, input, output)
-  else
-    menu.input = menu.input:sub(1, -2)
-    return EnglishState
+  if ctx.menu:backspace() then return EnglishState
+  else return self:clear(ctx, input, output)
   end
 end
 
@@ -902,6 +941,15 @@ function Menu:getCandidate(idx)
   else
     return self.display[self.selected_candidate] or self.display[#self.display]
   end
+end
+
+function Menu:backspace()
+  if #self.input > 1 then
+    self.input = self.input:sub(1, -2)
+    self.selected_candidate = 1
+    return true
+  end
+  return false
 end
 
 ---@class Context
@@ -957,13 +1005,14 @@ function Context.new(user_config)
   }, { __index = Context })
 end
 
-function Context:loadCandidate(candidate)
+function Context:loadCandidate(candidate, values)
   self.menu.display = {}
   for i = 1, self.page_size do
-    candidate:next()
-    local char = candidate:peekValue()
-    -- TODO: comment
-    self.menu.display[i] = char and NewCandidate(char)
+    local state = candidate:next()
+    if state == nil then break end
+    local value = candidate.trie:getValue(state, nil, 3)
+    local id = Bytes.combineInt(0, value[1], value[2], value[3])
+    self.menu.display[i] = NewCandidate(string.char(unpack(values:getValue(id))))
   end
 end
 
@@ -999,12 +1048,7 @@ end
 
 if arg[1] or not vim.fn then
   if #arg >= 3 and ("dump"):match(arg[1]) then
-    local dict = Dict.new("w")
-    for line in io.lines(arg[2]) do
-      local pair = vim.split(line, ' ')
-      dict:push(pair[1], pair[2])
-    end
-    dict:dump(arg[3])
+    Dict.new("w"):build(arg[2]):dump(arg[3])
   elseif arg[2] and ("translate"):match(arg[1]) then
     local im = Engine.new({db_path = arg[3] or "db/trie.bin", db_mode="r"})
     local result = ""
@@ -1029,7 +1073,6 @@ return {
   Farray = Farray,
   Marray = Marray,
   Sarray = Sarray,
-  Datrie = Datrie,
   Dict = Dict,
   Engine = Engine,
 }
