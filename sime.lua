@@ -718,8 +718,8 @@ function ChineseState:get_processor(input)
   elseif input >= 'a' and input <= 'z' then return { 'letter' }
   elseif input >= 'A' and input <= 'Z' then return { 'caps' }
   elseif input >= '!' and input <= '~' then return { 'punct' }
-  elseif input == KeyCode.Left then return { 'navigate', params = { is_forward = false } }
-  elseif input == KeyCode.Right then return { 'navigate', params = { is_forward = true } }
+  elseif input == KeyCode.Up then return { 'navigate', params = { is_forward = false } }
+  elseif input == KeyCode.Down then return { 'navigate', params = { is_forward = true } }
   end
 end
 
@@ -858,29 +858,39 @@ end
 
 --- English State ----------------------------------------------- {{{2
 
+function EnglishState:init(schema)
+  local db = Dict.new(schema.db_mode, schema.db_path)
+  self.db = db
+end
+
 function EnglishState:get_processor(input)
-  if input >= '0' and input <= '9'
-    or input >= 'a' and input <= 'z'
-    or input >= 'A' and input <= 'Z'
-    or input == '\'' or input == '-'
-    or input == '/' or input == '.'
-    or input == '_' then return { 'letter' }
-  elseif input == KeyCode.Cr or input == ' ' then return { 'confirm' }
+  if input >= '0' and input <= '9' or input >= 'a' and input <= 'z'
+    or input >= 'A' and input <= 'Z' or input == '\'' or input == '-'
+    or input == '/' or input == '.' or input == '_' then return { 'letter' }
+  elseif input == ' ' then return { 'confirm' }
   elseif input == ';' then return { 'confirm', params = { id = 2 } }
+  elseif input == KeyCode.Cr then return { 'enter' }
   elseif input == KeyCode.Esc then return { 'clear' }
   elseif input == KeyCode.Delete then return { 'backspace' }
-  elseif input == KeyCode.Left then return { 'navigate', params = { is_forward = false } }
-  elseif input == KeyCode.Right then return { 'navigate', params = { is_forward = true } }
+  elseif input == KeyCode.Up then return { 'navigate', params = { is_forward = false } }
+  elseif input == KeyCode.Down then return { 'navigate', params = { is_forward = true } }
+  elseif input == '[' then return { 'page', params = { isUp = false } }
+  elseif input == ']' then return { 'page', params = { isUp = true } }
   end
 end
 
 function EnglishState:letter(ctx, input, _)
   local menu = ctx.menu
+  local is_new_input = menu.input == ''
   menu.input = ctx.menu.input .. input
   menu.is_composing = true
   menu.selected_candidate = 1
-  menu.display[1] = NewCandidate(menu.input:lower())
-  menu.display[2] = NewCandidate(menu.input)
+  self.db.page_offset = 0
+  if is_new_input then
+    self.db:renewCandidate(ctx)
+  else
+    self.db:refineCandidate(ctx, input:byte(1))
+  end
   return EnglishState
 end
 
@@ -901,11 +911,15 @@ function EnglishState:confirm(ctx, input, output)
   return EmptyState
 end
 
+function EnglishState:enter(ctx, input, output)
+  output.output = ctx.menu.input
+  return self:clear(ctx, input, output)
+end
+
 function EnglishState:backspace(ctx, input, output)
   local menu = ctx.menu
   if menu:backspace() then
-    menu.display[1] = NewCandidate(menu.input:lower())
-    menu.display[2] = NewCandidate(menu.input)
+    self.db:renewCandidate(ctx)
     return EnglishState
   else return self:clear(ctx, input, output)
   end
@@ -918,6 +932,11 @@ end
 
 function EnglishState:navigate(ctx, input, _)
   ctx.menu:navigate(self.db, ctx, input and input.is_forward)
+  return EnglishState
+end
+
+function EnglishState:page(ctx, input, _)
+  self.db:page(ctx, not input or input.isUp)
   return EnglishState
 end
 
@@ -1003,6 +1022,7 @@ local Context = {}
 
 function Context.new(user_config)
   ChineseState:init(user_config.zh or {})
+  EnglishState:init(user_config.en or {})
 
   local punct = {  -- punct should include as much as keys
     [' '] = ' ', ['\t'] = '\t', ['`'] = '`', ['~'] = '·',

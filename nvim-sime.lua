@@ -80,7 +80,7 @@ function M.setup(user_config)
   local im = Engine.new(config)
   local convert = {
     ['<ESC>'] = KeyCode.Esc, ['<CR>'] = KeyCode.Cr, ['<SPACE>'] = ' ', ['<TAB>'] = KeyCode.Tab, ['<BS>'] = KeyCode.Delete, ['<C-H>'] = KeyCode.Delete,
-    ['<C-b>'] = KeyCode.Left, ['<C-f>'] = KeyCode.Right,
+    ['<C-n>'] = KeyCode.Down, ['<C-p>'] = KeyCode.Up,
   }
   vim.b.keymap_name = config.im_name
 
