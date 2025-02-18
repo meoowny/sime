@@ -764,11 +764,8 @@ function ChineseState:select(ctx, input, output)
     else selected_cand = EmptyCandidate
     end
   end
-  ctx.menu:reset()
-  self.db:reset()
-  output.confirm = true
   output.output = output.output .. selected_cand.text
-  return EmptyState
+  return self:clear(ctx, input, output)
 end
 
 function ChineseState:backspace(ctx, input, output)
@@ -791,7 +788,6 @@ function ChineseState:page(ctx, input, _)
 end
 
 function ChineseState:navigate(ctx, input, _)
-  ctx.menu.is_composing = true
   ctx.menu:navigate(self.db, ctx, input and input.is_forward)
   return ChineseState
 end
@@ -872,19 +868,32 @@ function EnglishState:get_processor(input)
     or input == '/' or input == '.'
     or input == '_' then return { 'letter' }
   elseif input == KeyCode.Cr or input == ' ' then return { 'confirm' }
+  elseif input == ';' then return { 'confirm', params = { id = 2 } }
   elseif input == KeyCode.Esc then return { 'clear' }
   elseif input == KeyCode.Delete then return { 'backspace' }
+  elseif input == KeyCode.Left then return { 'navigate', params = { is_forward = false } }
+  elseif input == KeyCode.Right then return { 'navigate', params = { is_forward = true } }
   end
 end
 
 function EnglishState:letter(ctx, input, _)
-  ctx.menu.input = ctx.menu.input .. input
-  ctx.menu.is_composing = true
+  local menu = ctx.menu
+  menu.input = ctx.menu.input .. input
+  menu.is_composing = true
+  menu.selected_candidate = 1
+  menu.display[1] = NewCandidate(menu.input:lower())
+  menu.display[2] = NewCandidate(menu.input)
   return EnglishState
 end
 
 function EnglishState:select(ctx, input, output)
-  output.output = ctx.menu.input
+  local selected_cand = ctx.menu:getCandidate(input and input.id)
+  if selected_cand == nil then
+    if not ctx.ignore_mismatch then return ChineseState
+    else selected_cand = EmptyCandidate
+    end
+  end
+  output.output = output.output .. selected_cand.text
   return self:clear(ctx, input, output)
 end
 
@@ -895,7 +904,11 @@ function EnglishState:confirm(ctx, input, output)
 end
 
 function EnglishState:backspace(ctx, input, output)
-  if ctx.menu:backspace() then return EnglishState
+  local menu = ctx.menu
+  if menu:backspace() then
+    menu.display[1] = NewCandidate(menu.input:lower())
+    menu.display[2] = NewCandidate(menu.input)
+    return EnglishState
   else return self:clear(ctx, input, output)
   end
 end
@@ -903,6 +916,11 @@ end
 function EnglishState:normalProcess(ctx, input, output)
   self:select(ctx, input, output)
   return EmptyState:process(ctx, input, output)
+end
+
+function EnglishState:navigate(ctx, input, _)
+  ctx.menu:navigate(self.db, ctx, input and input.is_forward)
+  return EnglishState
 end
 
 --- Context & Output -------------------------------------------- {{{1
@@ -950,19 +968,20 @@ end
 ---@param dict Dict
 ---@param ctx Context
 function Menu:navigate(dict, ctx, is_forward)
+  local display_len = #self.display
   if is_forward then
-    if self.selected_candidate < #self.display then
+    if self.selected_candidate < display_len then
       self.selected_candidate = self.selected_candidate + 1
     elseif dict:page(ctx, true) then
       self.selected_candidate = 1
     end
   else
     if self.selected_candidate > 1 then
-      if self.selected_candidate <= #self.display then
+      if self.selected_candidate <= display_len then
         self.selected_candidate = self.selected_candidate - 1
-      elseif #self.display > 1 then
-        self.selected_candidate = #self.display - 1
-      elseif #self.display == 1 then
+      elseif display_len > 1 then
+        self.selected_candidate = display_len - 1
+      elseif display_len == 1 then
         self.selected_candidate = 1
       end
     elseif dict:page(ctx, false) then
