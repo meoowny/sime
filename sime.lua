@@ -500,7 +500,7 @@ function Dict:build(filename)
   local map, keys, values = {}, {}, {}
   print("building map...")
   for line in io.lines(filename) do
-    local pair = vim.split(line, ' ')
+    local pair = vim.split(line, '\t')
     table.insert(keys, pair[1])
     table.insert(values, pair[2])
     if not map[pair[1]] then
@@ -556,10 +556,10 @@ function Dict:reset()
   self.candidate:clear()
 end
 
-function Dict:renewCandidate(ctx)
+function Dict:renewCandidate(ctx, input)
   -- lazy loading
   if not (self.key and self.value) then self:load() end
-  local iter = self.key:rangeQuery(ctx.menu.input)
+  local iter = self.key:rangeQuery(input or ctx.menu.input)
   if iter == nil then return end
   self.candidate = iter
   ctx:loadCandidate(self.candidate, self.value)
@@ -882,14 +882,14 @@ end
 function EnglishState:letter(ctx, input, _)
   local menu = ctx.menu
   local is_new_input = menu.input == ''
-  menu.input = ctx.menu.input .. input
+  menu.input = menu.input .. input
   menu.is_composing = true
   menu.selected_candidate = 1
   self.db.page_offset = 0
   if is_new_input then
-    self.db:renewCandidate(ctx)
+    self.db:renewCandidate(ctx, menu.input:lower())
   else
-    self.db:refineCandidate(ctx, input:byte(1))
+    self.db:refineCandidate(ctx, input:lower():byte(1))
   end
   return EnglishState
 end
@@ -917,9 +917,8 @@ function EnglishState:enter(ctx, input, output)
 end
 
 function EnglishState:backspace(ctx, input, output)
-  local menu = ctx.menu
-  if menu:backspace() then
-    self.db:renewCandidate(ctx)
+  if ctx.menu:backspace() then
+    self.db:renewCandidate(ctx, ctx.menu.input:lower())
     return EnglishState
   else return self:clear(ctx, input, output)
   end
