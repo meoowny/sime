@@ -24,55 +24,56 @@ local buf_config = { -- set height and width below
   border = "rounded",
   row = 1,
   col = 0,
-  zindex = 800,
+  zindex = 1100,
 }
+
+local function set_candidates_win(menu)
+  if menu.is_composing then
+    buf_config.width = #menu.input
+    local selected_candidate = menu.selected_candidate > #menu.display and #menu.display or menu.selected_candidate
+    local lines = vim.iter(menu.display):enumerate():map(function (i, v)
+      local text = selected_candidate == i and (i .. '. [' .. v.text .. ']') or (i .. '. ' .. v.text)
+      local comment = v.comment and (" >" .. v.comment) or ""
+      local cand = text .. comment
+      buf_config.width = math.max(buf_config.width, vim.fn.strdisplaywidth(cand) + 1)
+      return cand
+    end):totable()
+
+    local mode = vim.fn.mode()
+    if mode ~= "c" and mode ~= "n" then
+      if M.buf_id == 0 or not vim.api.nvim_buf_is_valid(M.buf_id) then
+        M.buf_id = vim.api.nvim_create_buf(false, true)
+      end
+      vim.api.nvim_buf_set_lines(M.buf_id, 0, -1, false, lines)
+      buf_config.title = menu.input
+      buf_config.height = math.max(#lines, 1)
+      if selected_candidate > 0 then
+        vim.api.nvim_buf_add_highlight(M.buf_id, -1, "SimeSelected", selected_candidate - 1, 3, -1)
+      end
+      -- vim.highlight.range(M.buf_id, 1, "SimeSelected", {selected_candidate - 1, 3}, {selected_candidate - 1, buf_config.width + 3}, {}) -- 1 的 ns_id 不合适
+      if M.win_id == 0 or not vim.api.nvim_win_is_valid(M.win_id) then
+        M.win_id = vim.api.nvim_open_win(M.buf_id, false, buf_config)
+      else
+        vim.api.nvim_win_set_config(M.win_id, buf_config)
+      end
+    else
+      vim.notify_once(("%-4s| %s"):format(menu.input, table.concat(lines, ' ')))
+    end
+  else
+    if M.win_id ~= 0 and vim.api.nvim_win_is_valid(M.win_id) then
+      vim.api.nvim_win_close(M.win_id, false)
+    end
+    M.win_id = 0
+  end
+end
 
 local function handler(im, input, keycode)
   local ch = keycode or input
   return function()
     local output = im:processKey(ch)
-    local menu = im:getMenu()
-
-    if menu.is_composing then
-      buf_config.width = #menu.input
-      local selected_candidate = menu.selected_candidate > #menu.display and #menu.display or menu.selected_candidate
-      local lines = vim.iter(menu.display):enumerate():map(function (i, v)
-        local text = selected_candidate == i and (i .. '. [' .. v.text .. ']') or (i .. '. ' .. v.text)
-        local comment = v.comment and (" >" .. v.comment) or ""
-        local cand = text .. comment
-        buf_config.width = math.max(buf_config.width, vim.fn.strdisplaywidth(cand) + 1)
-        return cand
-      end):totable()
-
-      local mode = vim.fn.mode()
-      if mode ~= "c" and mode ~= "n" then
-        if M.buf_id == 0 or not vim.api.nvim_buf_is_valid(M.buf_id) then
-          M.buf_id = vim.api.nvim_create_buf(false, true)
-        end
-        vim.schedule(function()
-          vim.api.nvim_buf_set_lines(M.buf_id, 0, -1, false, lines)
-          buf_config.title = menu.input
-          buf_config.height = math.max(#lines, 1)
-          if M.win_id == 0 or not vim.api.nvim_win_is_valid(M.win_id) then
-            M.win_id = vim.api.nvim_open_win(M.buf_id, false, buf_config)
-          else
-            vim.api.nvim_win_set_config(M.win_id, buf_config)
-          end
-        end)
-      else
-        vim.schedule(function()
-          vim.notify_once(("%-4s| %s"):format(menu.input, table.concat(lines, ' ')))
-        end)
-      end
-    else
-      vim.schedule(function()
-        if M.win_id ~= 0 and vim.api.nvim_win_is_valid(M.win_id) then
-          vim.api.nvim_win_close(M.win_id, false)
-        end
-        M.win_id = 0
-      end)
-    end
-
+    vim.schedule(function()
+      set_candidates_win(im:getMenu())
+    end)
     if output.confirm then
       return output.output or input
     end
@@ -88,6 +89,7 @@ function M.setup(user_config)
   }
   vim.b.keymap_name = config.im_name
 
+  vim.api.nvim_set_hl(0, "SimeSelected", {fg = "#66ccff"})
   for i = 33, 126 do -- keymap set: all puncs and letters
     vim.keymap.set('l', string.char(i), handler(im, string.char(i)), { expr = true })
   end
