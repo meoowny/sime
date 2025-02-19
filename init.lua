@@ -6,5 +6,5 @@ map({"n"}, "<C-s>", "a<C-^><ESC>")
 require"nvim-sime".setup{
   zh = {db_path = "db/trie.bin", db_mode="r"},
   en = {db_path = "db/en.bin", db_mode="r"},
-  ignore_mismatch = true,
+  switches = {ignore_mismatch = true}
 }

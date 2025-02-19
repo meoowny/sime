@@ -745,7 +745,7 @@ end
 
 function ChineseState:caps(ctx, input, output)
   self:select(ctx, input, output)
-  output.output = output.output .. (ctx.use_space and ' ' or '')
+  output.output = output.output .. (ctx.switches.use_space and ' ' or '')
   return EmptyState:english(ctx, input, output)
 end
 
@@ -758,7 +758,7 @@ function ChineseState:select(ctx, input, output)
   local selected_cand = ctx.menu:getCandidate(input and input.id)
   -- 无可选项时使键失效
   if selected_cand == nil then
-    if not ctx.ignore_mismatch then return ChineseState
+    if not ctx.switches.ignore_mismatch then return ChineseState
     else selected_cand = EmptyCandidate
     end
   end
@@ -897,7 +897,7 @@ end
 function EnglishState:select(ctx, input, output)
   local selected_cand = ctx.menu:getCandidate(input and input.id)
   if selected_cand == nil then
-    if not ctx.ignore_mismatch then return ChineseState
+    if not ctx.switches.ignore_mismatch then return ChineseState
     else selected_cand = EmptyCandidate
     end
   end
@@ -907,7 +907,7 @@ end
 
 function EnglishState:confirm(ctx, input, output)
   self:select(ctx, input, output)
-  output.output = output.output .. (ctx.use_space and ' ' or '')
+  output.output = output.output .. (ctx.switches.use_space and ' ' or '')
   return EmptyState
 end
 
@@ -1010,8 +1010,7 @@ end
 ---@field punct table<string, string>
 ---@field punc_state table<string, integer>
 ---@field page_size integer
----@field use_space boolean
----@field ignore_mismatch boolean
+---@field switches table<string, boolean|string>
 ---@field menu Menu
 ---
 ---@field current_schema string: TODO: 添加 Schema 类或 Dict 类加强，并可以
@@ -1039,14 +1038,17 @@ function Context.new(user_config)
     end
   end
 
-  local use_space = true
-  if user_config and user_config.use_space ~= nil then
-    use_space = user_config.use_space
-  end
-
-  local ignore_mismatch = false
-  if user_config and user_config.ignore_mismatch ~= nil then
-    ignore_mismatch = user_config.ignore_mismatch
+  local switches = {
+    use_space = true,
+    ignore_mismatch = false,
+  }
+  if user_config and user_config.switches then
+    local user_switches = user_config.switches
+    for k, _ in pairs(switches) do
+      if user_switches[k] ~= nil then
+        switches[k] = user_switches[k]
+      end
+    end
   end
 
   return setmetatable({
@@ -1055,8 +1057,7 @@ function Context.new(user_config)
 
     menu = Menu.new(),
     page_size = 5,
-    use_space = use_space,
-    ignore_mismatch = ignore_mismatch,
+    switches = switches,
   }, { __index = Context })
 end
 

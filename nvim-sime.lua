@@ -14,8 +14,10 @@ local config = {
     db_path = vim.fn.stdpath('config') .. '/db/en.bin',
     db_mode = 'r',
   },
-  ignore_mismatch = true,
-  use_space = true,
+  switches = {
+    ignore_mismatch = true,
+    use_space = true,
+  },
   im_name = "sime", punct = {},
 }
 local buf_config = { -- set height and width below
