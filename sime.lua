@@ -29,10 +29,6 @@ function Bytes.parseInt(str)
   return bit.lshift(b1, 24) + bit.lshift(b2, 16) + bit.lshift(b3, 8) + b4
 end
 
-function Bytes.combineInt(b1, b2, b3, b4)
-  return bit.lshift(b1, 24) + bit.lshift(b2, 16) + bit.lshift(b3, 8) + b4
-end
-
 function Bytes.dumpInt(num)
   local b1 = bit.band(bit.rshift(num, 24), 0xff)
   local b2 = bit.band(bit.rshift(num, 16), 0xff)
@@ -232,6 +228,22 @@ function Datrie:markLeaf(state)
   if self.base:get(state) and self.base:get(state) > 0 then
     self.base:set(state, -self.base:get(state))
   end
+end
+
+function Datrie:getBase(state)
+  if self:isSpare(state) then return end
+  return math.abs(self.base:get(state))
+end
+
+function Datrie:setLeafBase(state, value)
+  if self:isSpare(state) or value >= 0 then return end
+  local base = math.abs(self.base:get(state))
+  for child_state = base + 256, base, -1 do
+    if self.check:get(child_state) == state then
+      return
+    end
+  end
+  self.base:set(state, value)
 end
 
 ---@param state integer
@@ -548,8 +560,7 @@ function Dict:build(key_value)
       local value_state = self.value:walk(value)
       -- 不能用注释内容，循环疑似被优化展开了
       local state = self.key:insertByte(key_state, i)--#self.key:getChildBytes(key_state))
-      state = self.key:insert(state, { Bytes.dumpInt(value_state):byte(2, -1) })
-      self.key:markLeaf(state)
+      state = self.key:setLeafBase(state, -value_state)
     end
   end
   return self
@@ -1096,8 +1107,7 @@ function Context:loadCandidate(candidate, values)
   for i = 1, self.page_size do
     local state = candidate:next()
     if state == nil then break end
-    local value = candidate.trie:getValue(state, nil, 3)
-    local id = Bytes.combineInt(0, value[1], value[2], value[3])
+    local id = candidate.trie:getBase(state)
     self.menu.display[i] = NewCandidate(string.char(unpack(values:getValue(id))))
   end
 end
