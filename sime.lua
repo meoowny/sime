@@ -465,6 +465,46 @@ function Dict.new(db_mode, dict_path)
   }, { __index = Dict })
 end
 
+--- Key Value Set ----------------------------------------------- {{{2
+
+---@class KeyValueSet
+---@field keys string[]
+---@field values string[]
+---@field map table<string, string[]>
+local KeyValueSet = {}
+
+function KeyValueSet.new()
+  return setmetatable({
+    keys = {},
+    values = {},
+    map = {},
+  }, { __index = KeyValueSet })
+end
+
+function KeyValueSet:load(filename)
+  for line in io.lines(filename) do
+    local pair = vim.split(line, '\t')
+    self:push(pair[1], pair[2])
+  end
+  return self:build()
+end
+
+function KeyValueSet:push(key, value)
+  table.insert(self.keys, key)
+  table.insert(self.values, value)
+  if not self.map[key] then
+    self.map[key] = {}
+  end
+  table.insert(self.map[key], value)
+  return self
+end
+
+function KeyValueSet:build()
+  table.sort(self.keys)
+  table.sort(self.values)
+  return self
+end
+
 --- Load, close and dump ---------------------------------------- {{{2
 
 ---@private
@@ -495,31 +535,16 @@ function Dict:close()
   self.value:close()
 end
 
-function Dict:build(filename)
+function Dict:build(key_value)
   if not (self.key and self.value) then self:load() end
-  local map, keys, values = {}, {}, {}
-  print("building map...")
-  for line in io.lines(filename) do
-    local pair = vim.split(line, '\t')
-    table.insert(keys, pair[1])
-    table.insert(values, pair[2])
-    if not map[pair[1]] then
-      map[pair[1]] = {}
-    end
-    table.insert(map[pair[1]], pair[2])
-  end
-  print("sorting...")
-  table.sort(keys)
-  table.sort(values)
   print("building values...")
-
-  for _, value in ipairs(values) do
+  for _, value in ipairs(key_value.values) do
     self.value:insert(Datrie.INITIAL_STATE, {value:byte(1, -1)})
   end
   print("building keys...")
-  for _, key in ipairs(keys) do
+  for _, key in ipairs(key_value.keys) do
     local key_state = self.key:insert(Datrie.INITIAL_STATE, { (key .. ' '):byte(1, -1) })
-    for i, value in ipairs(map[key]) do
+    for i, value in ipairs(key_value.map[key]) do
       local value_state = self.value:walk(value)
       -- 不能用注释内容，循环疑似被优化展开了
       local state = self.key:insertByte(key_state, i)--#self.key:getChildBytes(key_state))
@@ -793,11 +818,17 @@ end
 --- Macro State ------------------------------------------------- {{{2
 
 function MacroState:get_processor(input)
-  if input == '/' then return { 'punct' }
+  if input == '/' then return { 'slash' }
   elseif input == KeyCode.Cr or input == ' ' then return { 'toEmpty' }
   elseif input == KeyCode.Esc then return { 'clear' }
   elseif input >= '!' and input <= '~' then return { 'letter' }
   elseif input == KeyCode.Delete then return { 'backspace' }
+  end
+end
+
+function MacroState:slash(ctx, input, output)
+  if ctx.menu.input == '/' then return self:punct(ctx, input, output)
+  else return self:letter(ctx, input, output)
   end
 end
 
@@ -808,13 +839,12 @@ function MacroState:letter(ctx, input, _)
 end
 
 function MacroState:punct(ctx, input, output)
-  output.output = ctx.menu.input:sub(2)
-  self:clear(ctx, input, output)
+  self:toEmpty(ctx, input, output)
   return EmptyState:punct(ctx, input, output)
 end
 
 function MacroState:toEmpty(ctx, input, output)
-  output.output = ctx.menu.input:sub(2)
+  output.output = ctx.menu.input:sub(2):gsub('/', ' ')
   return self:clear(ctx, input, output)
 end
 
@@ -1104,7 +1134,8 @@ end
 
 if arg[1] or not vim.fn then
   if #arg >= 3 and ("dump"):match(arg[1]) then
-    Dict.new("w"):build(arg[2]):dump(arg[3])
+    print("building key-value set...")
+    Dict.new("w"):build(KeyValueSet.new():load(arg[2])):dump(arg[3])
   elseif arg[2] and ("translate"):match(arg[1]) then
     local im = Engine.new({db_path = arg[3] or "db/trie.bin", db_mode="r"})
     local result = ""
