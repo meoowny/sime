@@ -1,7 +1,7 @@
---- Example Usage: require"nvim-sime".setup{ db_path = "db", db_mode="r" }
 local Sime = require "sime"
 local KeyCode = Sime.KeyCode
 local Dict = Sime.Dict
+local KeyValueSet = Sime.KeyValueSet
 local Engine = Sime.Engine
 
 local M = { buf_id = 0, win_id = 0 }
@@ -101,28 +101,7 @@ function M.setup(user_config)
 end
 
 vim.api.nvim_create_user_command("SimeDump", function(opts)
-  local dict = Dict.new("w")
-  local lines = io.lines(opts.fargs[1])
-  local counter = 0
-
-  local function run_step()
-    local line = lines()
-    if line ~= nil then
-      local pair = vim.split(line, ' ')
-      dict:push(pair[1], pair[2])
-      counter = counter + 1
-      if counter % 1000 == 0 then print(tostring(counter) .. " lines pushed...") end
-      vim.defer_fn(run_step, 0)
-    else
-      vim.defer_fn(function()
-        dict:dump(opts.fargs[2] or config.db_path)
-        M.setup()
-        vim.notify("All dumped")
-      end, 0)
-    end
-  end
-
-  run_step()
+  Dict.new("w"):build(KeyValueSet.new():load(opts.fargs[1])):dump(opts.fargs[2])
 end, { nargs = "+", complete = "file" })
 
 return M

@@ -1160,6 +1160,7 @@ return {
   Farray = Farray,
   Marray = Marray,
   Sarray = Sarray,
+  KeyValueSet = KeyValueSet,
   Dict = Dict,
   Engine = Engine,
 }
