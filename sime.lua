@@ -202,7 +202,11 @@ end
 
 local counter = 0
 function Datrie:dump(file)
-  print(self.base:len(), self.base.type)
+  local len, spare = self.base:len(), 0
+  for state = 1, len do
+    if self:isSpare(state) then spare = spare + 1 end
+  end
+  print(("(%s): %d/%d -> %f%%"):format(self.base.type, spare, len, spare / len * 100))
   print(counter)
 
   Bytes.dump(file, self.base:toArray())
