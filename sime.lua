@@ -529,7 +529,7 @@ function Dict:load()
     values_len = Bytes.parseInt(buf:sub((2 * keys_len + 2) * 4 + 1, (2 * keys_len + 2) * 4 + 4)) or 0
   elseif file then
     keys_len = Bytes.parseInt(file:read(4))
-    file:seek("set", 2 * keys_len + 2)
+    file:seek("set", (2 * keys_len + 2) * 4)
     values_len = Bytes.parseInt(file:read(4))
   else
     keys_len = 0
