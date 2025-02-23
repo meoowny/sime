@@ -239,12 +239,14 @@ function Datrie:getBase(state)
   return math.abs(self.base:get(state))
 end
 
-function Datrie:setLeafBase(state, value)
+function Datrie:setLeafBase(state, value, makesure_leaf)
   if self:isSpare(state) or value >= 0 then return end
-  local base = math.abs(self.base:get(state))
-  for child_state = base + 256, base, -1 do
-    if self.check:get(child_state) == state then
-      return
+  if not makesure_leaf then
+    local base = math.abs(self.base:get(state))
+    for child_state = base + 256, base, -1 do
+      if self.check:get(child_state) == state then
+        return
+      end
     end
   end
   self.base:set(state, value)
@@ -564,7 +566,7 @@ function Dict:build(key_value)
       local value_state = self.value:walk(value)
       -- 不能用注释内容，循环疑似被优化展开了
       local state = self.key:insertByte(key_state, i)--#self.key:getChildBytes(key_state))
-      state = self.key:setLeafBase(state, -value_state)
+      state = self.key:setLeafBase(state, -value_state, true)
     end
   end
   return self
