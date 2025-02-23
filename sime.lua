@@ -1147,7 +1147,10 @@ if arg[1] or not vim.fn then
     print("building key-value set...")
     Dict.new("w"):build(KeyValueSet.new():load(arg[2])):dump(arg[3])
   elseif arg[2] and ("translate"):match(arg[1]) then
-    local im = Engine.new({db_path = arg[3] or "db/trie.bin", db_mode="r"})
+    local im = Engine.new({
+      zh = {db_path = arg[3] or "db/trie.bin", db_mode="f"},
+      en = {db_path = arg[4] or "db/en.bin", db_mode="f"},
+    })
     local result = ""
     for ch in arg[2]:gmatch(".") do
       local output = im:processKey(ch)
