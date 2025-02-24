@@ -19846,61 +19846,61 @@ joey	Joey
 ross	Ross
 chandler	Chandler
 phoebe	Phoebe
-2	hell	hell
-1	he'll	hell
-2	shell	shell
-1	she'll	shell
-2	well	well
-1	we'll	well
-2	ill	ill
-1	I'll	ill
-2	ID	id
-1	I'd	id
-2	shed	shed
-1	she'd	shed
-2	net	net
+hell	hell
+he'll	hell
+shell	shell
+she'll	shell
+well	well
+we'll	well
+ill	ill
+I'll	ill
+ID	id
+I'd	id
+shed	shed
+she'd	shed
+net	net
 1	.NET	net
 dotnet	.NET
-999	iPhone	iPhone
-4	iPhone 15	iPhone
-3	iPhone 15 Plus	iPhone
-2	iPhone 15 Pro	iPhone
-1	iPhone 15 Pro Max	iPhone
-999	Mac OS X	MacOSX
-1	Mac OS X Cheetah	MacOSX
-2	Mac OS X Puma	MacOSX
-3	Mac OS X Jaguar	MacOSX
-4	Mac OS X Panther	MacOSX
-5	Mac OS X Tiger	MacOSX
-6	Mac OS X Leopard	MacOSX
-7	Mac OS X Snow Leopard	MacOSX
-999	OS X	OSX
-1	OS X Lion	OSX
-2	OS X Mountain Lion	OSX
-3	OS X Mavericks	OSX
-4	OS X Yosemite	OSX
-5	OS X El Capitan	OSX
-999	macOS	macOS
-1	macOS Sierra	macOS
-2	macOS High Sierra	macOS
-3	macOS Mojave	macOS
-4	macOS Catalina	macOS
-5	macOS Big Sur	macOS
-6	macOS Monterey	macOS
-7	macOS Ventura	macOS
-8	macOS Sonoma	macOS
-999	Windows	Windows
-1	Windows 95	Windows
-2	Windows 98	Windows
-3	Windows Me	Windows
-4	Windows 2000	Windows
-5	Windows XP	Windows
+iPhone	iPhone
+iPhone 15	iPhone
+iPhone 15 Plus	iPhone
+iPhone 15 Pro	iPhone
+iPhone 15 Pro Max	iPhone
+Mac OS X	MacOSX
+Mac OS X Cheetah	MacOSX
+Mac OS X Puma	MacOSX
+Mac OS X Jaguar	MacOSX
+Mac OS X Panther	MacOSX
+Mac OS X Tiger	MacOSX
+Mac OS X Leopard	MacOSX
+Mac OS X Snow Leopard	MacOSX
+OS X	OSX
+OS X Lion	OSX
+OS X Mountain Lion	OSX
+OS X Mavericks	OSX
+OS X Yosemite	OSX
+OS X El Capitan	OSX
+macOS	macOS
+macOS Sierra	macOS
+macOS High Sierra	macOS
+macOS Mojave	macOS
+macOS Catalina	macOS
+macOS Big Sur	macOS
+macOS Monterey	macOS
+macOS Ventura	macOS
+macOS Sonoma	macOS
+Windows	Windows
+Windows 95	Windows
+Windows 98	Windows
+Windows Me	Windows
+Windows 2000	Windows
+Windows XP	Windows
 windowsxp	Windows XP
-6	Windows Vista	Windows
-7	Windows 7	Windows
-8	Windows 8	Windows
-10	Windows 10	Windows
-11	Windows 11	Windows
+Windows Vista	Windows
+Windows 7	Windows
+Windows 8	Windows
+Windows 10	Windows
+Windows 11	Windows
 iphone3g	iPhone 3G
 iphone3gs	iPhone 3GS
 iphone4	iPhone 4
