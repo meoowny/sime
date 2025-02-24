@@ -944,7 +944,7 @@ end
 function EnglishState:select(ctx, input, output)
   local selected_cand = ctx.menu:getCandidate(input and input.id)
   if selected_cand == nil then
-    if not ctx.switches.ignore_mismatch then return ChineseState
+    if not ctx.switches.ignore_mismatch then selected_cand = NewCandidate(ctx.menu.input)
     else selected_cand = EmptyCandidate
     end
   end
