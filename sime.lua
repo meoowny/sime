@@ -169,7 +169,7 @@ end
 ---@field private check Farray|Marray|Sarray
 local Datrie = { INITIAL_STATE = 1, ROOT_CHECK = -2 }
 
----@class Iterator
+---@class DatrieIterator
 ---@field private trie Datrie
 ---@field private stack integer[]
 ---@field private root_state integer
@@ -467,7 +467,7 @@ end
 ---@field private dict_path string
 ---@field private dict_mode "f"|"r"|"w"
 ---@field page_offset integer: work with display and candidate, which range of candidate items will be displayed
----@field candidate Iterator: all output items
+---@field candidate DatrieIterator: all output items
 local Dict = {}
 
 ---@param db_mode "f"|"r"|"w"
@@ -534,9 +534,9 @@ function Dict:load()
     keys_len = Bytes.parseInt(buf:sub(1, 4)) or 0
     values_len = Bytes.parseInt(buf:sub((2 * keys_len + 2) * 4 + 1, (2 * keys_len + 2) * 4 + 4)) or 0
   elseif file then
-    keys_len = Bytes.parseInt(file:read(4))
+    keys_len = Bytes.parseInt(file:read(4)) or 0
     file:seek("set", (2 * keys_len + 2) * 4)
-    values_len = Bytes.parseInt(file:read(4))
+    values_len = Bytes.parseInt(file:read(4)) or 0
   else
     keys_len = 0
     values_len = 0
