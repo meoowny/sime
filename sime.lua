@@ -525,25 +525,28 @@ end
 
 --- Load, close and dump ---------------------------------------- {{{2
 
+local HEADER_SIZE = 4
+
 ---@private
 function Dict:load()
   local file = io.open(self.dict_path or "db/trie.bin", "rb")
   local buf, keys_len, values_len
   if self.dict_mode == "r" then
     buf = file and file:read("*a") or ""
-    keys_len = Bytes.parseInt(buf:sub(1, 4)) or 0
-    values_len = Bytes.parseInt(buf:sub((2 * keys_len + 2) * 4 + 1, (2 * keys_len + 2) * 4 + 4)) or 0
+    keys_len = Bytes.parseInt(buf:sub(HEADER_SIZE * 4 + 1, HEADER_SIZE * 4 + 4)) or 0
+    values_len = Bytes.parseInt(buf:sub((HEADER_SIZE + 2 * keys_len + 2) * 4 + 1, (HEADER_SIZE + 2 * keys_len + 2) * 4 + 4)) or 0
   elseif file then
+    file:seek("set", HEADER_SIZE * 4)
     keys_len = Bytes.parseInt(file:read(4)) or 0
-    file:seek("set", (2 * keys_len + 2) * 4)
+    file:seek("set", (HEADER_SIZE + 2 * keys_len + 2) * 4)
     values_len = Bytes.parseInt(file:read(4)) or 0
   else
     keys_len = 0
     values_len = 0
   end
   if file then file:close() end
-  self.key = Datrie.open(self.dict_path, self.dict_mode, 0, keys_len, buf)
-  self.value = Datrie.open(self.dict_path, self.dict_mode, 2 * keys_len + 2, values_len, buf)
+  self.key = Datrie.open(self.dict_path, self.dict_mode, HEADER_SIZE, keys_len, buf)
+  self.value = Datrie.open(self.dict_path, self.dict_mode, HEADER_SIZE + 2 * keys_len + 2, values_len, buf)
   assert(self.key and self.value, "Lookup table open failed.")
 end
 
@@ -586,6 +589,9 @@ function Dict:dump(filename)
   if not (self.key and self.value) then self:load() end
   local file = io.open(filename or "db/trie.bin", "wb")
   if file == nil then return end
+  local header = "DA\x00\x01U8\x42\x00ssssssss"
+  assert(#header == HEADER_SIZE * 4, "Invalid header!")
+  file:write(header)
   self.key:dump(file)
   self.value:dump(file)
   file:close()
