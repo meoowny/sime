@@ -501,8 +501,13 @@ end
 
 function KeyValueSet:load(filename)
   for line in io.lines(filename) do
-    local pair = vim.split(line, '\t')
-    self:push(pair[1], pair[2])
+    if line:match("^#") then goto continue end
+    local iter = line:gmatch("[^\t]+")
+    local key = iter()
+    local value = iter()
+    if key == nil or value == nil then goto continue end
+    self:push(key, value)
+    ::continue::
   end
   return self:build()
 end
@@ -594,6 +599,7 @@ function Dict:dump(filename)
   file:write(header)
   self.key:dump(file)
   self.value:dump(file)
+  file:write("END") -- replace with checksum or CRC code
   file:close()
 end
 
