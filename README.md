@@ -11,7 +11,11 @@ A simple input method with datrie based on file IO, instead of loading into memo
     - [x] 可基于码表进行转换
 - [ ] 斜杠宏
 - [ ] 词组自动编码
-    - [ ] 扩展词表（将 KeyValueSet 的构建进一步细化，添加 value 成员）
+    - [ ] 扩展词表
+        - [x] 基本加载框架
+        - [ ] 重新设计加载选项
+    - [ ] UTF-8 码长计算与字符拆分
+    - [ ] 临时反查（仅为部分字设计）
 - [x] 数字输入
 
 提供 status 方法，提供 is_active 属性
