@@ -582,12 +582,15 @@ function Dict:build(key_value)
   print("building keys...")
   for _, key in ipairs(key_value.keys) do
     local key_state = self.key:insert(Datrie.INITIAL_STATE, { (key .. ' '):byte(1, -1) })
+    local value_set = {}
     for i, value in ipairs(key_value.map[key]) do
-      -- BUG: 可能重复插入相同键值对，如 English
       local value_state = self.value:walk(value)
-      -- 不能用注释内容，循环疑似被优化展开了
-      local state = self.key:insertByte(key_state, i)--#self.key:getChildBytes(key_state))
-      state = self.key:setLeafBase(state, -value_state, true)
+      if value_state and not value_set[value_state] then
+        value_set[value_state] = true
+        -- 不能用注释内容，循环疑似被优化展开了
+        local state = self.key:insertByte(key_state, i)--#self.key:getChildBytes(key_state))
+        state = self.key:setLeafBase(state, -value_state, true)
+      end
     end
   end
   return self
