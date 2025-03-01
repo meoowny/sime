@@ -499,14 +499,26 @@ function KeyValueSet.new()
   }, { __index = KeyValueSet })
 end
 
-function KeyValueSet:load(filename)
+function KeyValueSet:load(filename, opts)
   for line in io.lines(filename) do
     if line:match("^#") then goto continue end
     local iter = line:gmatch("[^\t]+")
-    local key = iter()
-    local value = iter()
-    if key == nil or value == nil then goto continue end
-    self:push(key, value)
+    local item1 = iter()
+    local item2 = iter()
+    if item1 == nil or item2 == nil then goto continue end
+    if opts and not opts.key_first then
+      -- TODO: handle_key 为临时选项，待重新设计调整
+      if opts.handle_key then
+        item2 = item2:gsub("%L+", function(s) return s:lower() end)
+        local alpha_item = item2:gsub("[^a-zA-Z0-9]", "")
+        if alpha_item ~= item2 then
+          self:push(alpha_item, item1)
+        end
+      end
+      self:push(item2, item1)
+    else
+      self:push(item1, item2)
+    end
     ::continue::
   end
   return self
@@ -571,6 +583,7 @@ function Dict:build(key_value)
   for _, key in ipairs(key_value.keys) do
     local key_state = self.key:insert(Datrie.INITIAL_STATE, { (key .. ' '):byte(1, -1) })
     for i, value in ipairs(key_value.map[key]) do
+      -- BUG: 可能重复插入相同键值对，如 English
       local value_state = self.value:walk(value)
       -- 不能用注释内容，循环疑似被优化展开了
       local state = self.key:insertByte(key_state, i)--#self.key:getChildBytes(key_state))

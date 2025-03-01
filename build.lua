@@ -5,6 +5,7 @@ local KeyValueSet = sime.KeyValueSet
 
 print("Building Chinese dict...")
 -- TODO: 自编码
+-- TODO: xform for KeyValueSet
 Dict.new("w"):build(
   KeyValueSet.new()
     :load("new-yulight.txt")
@@ -17,3 +18,13 @@ Dict.new("w"):build(
     :load("total.txt")
     :build()
 ):dump("db/en.bin")
+
+print("Building Test English dict...")
+Dict.new("w"):build(
+  KeyValueSet.new()
+    :load("dicts/rime_ice.en_private.dict.yaml", { key_first = false, handle_key = true })
+    :load("dicts/rime_ice.en_ext.dict.yaml", { key_first = false, handle_key = true })
+    :load("dicts/rime_ice.en.dict.yaml", { key_first = false, handle_key = true })
+    :build()
+):dump("db/test.bin")
+
