@@ -1138,11 +1138,16 @@ end
 
 function Context:loadCandidate(candidate, values)
   self.menu.display = {}
+  -- TODO: 优化去重逻辑，当前不考虑填满页
+  local id_set = {}
   for i = 1, self.page_size do
     local state = candidate:next()
     if state == nil then break end
     local id = candidate.trie:getBase(state)
-    self.menu.display[i] = NewCandidate(string.char(unpack(values:getValue(id))))
+    if id and not id_set[id] then
+      id_set[id] = true
+      self.menu.display[i] = NewCandidate(string.char(unpack(values:getValue(id))))
+    end
   end
 end
 
