@@ -8,14 +8,14 @@ print("Building Chinese dict...")
 -- TODO: xform for KeyValueSet
 Dict.new("w"):build(
   KeyValueSet.new()
-    :load("new-yulight.txt")
+    :load("dicts/new-yulight.txt")
     :build()
 ):dump("db/trie.bin")
 
 print("Building English dict...")
 Dict.new("w"):build(
   KeyValueSet.new()
-    :load("total.txt")
+    :load("dicts/total.txt")
     :build()
 ):dump("db/en.bin")
 
