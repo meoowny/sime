@@ -509,7 +509,7 @@ function KeyValueSet:load(filename)
     self:push(key, value)
     ::continue::
   end
-  return self:build()
+  return self
 end
 
 function KeyValueSet:push(key, value)
@@ -1163,7 +1163,7 @@ end
 if arg[1] or not vim.fn then
   if #arg >= 3 and ("dump"):match(arg[1]) then
     print("building key-value set...")
-    Dict.new("w"):build(KeyValueSet.new():load(arg[2])):dump(arg[3])
+    Dict.new("w"):build(KeyValueSet.new():load(arg[2]):build()):dump(arg[3])
   elseif arg[2] and ("translate"):match(arg[1]) then
     local im = Engine.new({
       zh = {db_path = arg[3] or "db/trie.bin", db_mode="f"},
@@ -1183,7 +1183,6 @@ if arg[1] or not vim.fn then
       print(result .. cand.text)
     end
   end
-  return
 end
 
 return {

@@ -101,7 +101,7 @@ function M.setup(user_config)
 end
 
 vim.api.nvim_create_user_command("SimeDump", function(opts)
-  Dict.new("w"):build(KeyValueSet.new():load(opts.fargs[1])):dump(opts.fargs[2])
+  Dict.new("w"):build(KeyValueSet.new():load(opts.fargs[1]):build()):dump(opts.fargs[2])
 end, { nargs = "+", complete = "file" })
 
 return M
