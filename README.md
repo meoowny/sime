@@ -1,1 +1,98 @@
 A simple input method with datrie based on file IO, instead of loading into memory on time.
+
+期待的功能：
+- [ ] 码表反查
+- [ ] 可选符号
+- [ ] 用户造词（添加一个 UserDB 的支持，rime 使用 LevelDB，但为了无依赖可以暂时考虑使用当前的 Trie 树）
+- [x] 临时英文(case ignore)（需预先处理词典，将索引转小写，去除符号）
+    - [x] 临时英文(无词典式)
+- [ ] 历史记录
+- [ ] 表情转换
+    - [x] 可基于码表进行转换
+- [ ] 斜杠宏
+- [ ] 词组自动编码
+    - [ ] 扩展词表（将 KeyValueSet 的构建进一步细化，添加 value 成员）
+- [x] 数字输入
+
+提供 status 方法，提供 is_active 属性
+session 管理(one usage: for close method)
+添加光标移动功能（将现有 navigate 更名，光标移动为 navigate）
+
+在前端部分添加寄存器操作逻辑？
+添加去重过滤器
+
+nvim_buf_set_extmark
+
+（宏模式下可将摸鱼内容放在候选处，将 jk 等键映射为翻页键）
+
+## 一些输入法的碎碎念
+
+- 大力扩展宏的功能，将输入法抽象为一个单文本流输入、多文本项输出的 IO 模型，通过 RPC 调用更多应用（管理好生命周期）（或概括为 CLI API 自然语言 等文本指令调用），进而扩展出如下功能：
+  - TodoList
+  - 查询功能（1 系统、天气等，需要使用特定 API 或配合特定 workflow）
+  - 模拟 less 摸鱼用
+  - 模拟 shell
+    - 调用播放器
+  - 背单词（
+  - 炒股（
+- 利用好候选注解功能，可以提供一个翻译功能
+- 干支转换
+- 课表
+
+## 词库文件头
+
+词库文件头设计：
+- DATR 魔数：4 字节
+- 主版本号+副版本号：4 字节
+- 编码类型：2 字节
+- 数据类型大小：1 字节
+- 标志位：1 字节
+    - 大端序还是小端序
+    - 是否加载/存在反查码表
+- Trie 数量：4 字节（不用这么多？一字节也够用的其实）
+- 校验和：8 字节
+- 保留字段：8 字节
+
+新文件头设计（十六字节）：
+- DA 魔数：2 字节
+- 主版本号+副版本号：2 字节
+- 编码类型：2 字节
+- 数据类型大小|Trie 数量：1 字节
+- 标志位：1 字节
+    - 大端序还是小端序
+    - 是否加载/存在反查码表
+    - 是否检查校验和
+    - 是否做 DATrie 的合法性检查
+    - 是否压缩（不打算做压缩）
+- 校验和：8 字节（是否需要）
+    - 使用 CRC-32 还是 Adler-32
+    - 使用 CRC 算法的话可以为每个数组添加一个校验和，文件头中不出现或仅作为文件头的校验和：https://www.cnblogs.com/shwzh1990/p/14287027.html
+    - Adler-32 就是字节和与求字节和中的过程和之和：https://blog.csdn.net/wdkirchhoff/article/details/40514867
+
+## 待探索点
+
+:h msgpack.vim-content
+vim.rpcrequest()
+vim.rpcnotify()
+job.start(['prog', 'arg1', 'arg2'], {'rpc': v:true})
+vim.mpack vim.json
+
+输入法技术点：
+- 数据库（可选）与内存数据库（DATrie）
+- 配置解析
+- 远程调用（gRPC，或 Nvim 内置的 MsgPack）
+
+## 一些链接
+
+https://github.com/ziglana/gRPC-zig
+https://grpc.org.cn/docs/languages/
+https://github.com/zigcc/zig-msgpack
+https://github.com/jinzhongjia/znvim （WIP）
+https://github.com/zigcc/zig-msgpack
+https://github.com/rockorager/msgpack-zig
+
+https://github.com/rxi/json.lua
+http://dkolf.de/dkjson-lua/
+
+nvim 的 RPC Demo：[nvr](https://github.com/mhinz/neovim-remote)
+
