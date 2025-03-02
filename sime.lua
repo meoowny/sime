@@ -19,15 +19,14 @@ local KeyCode = {
 local function sortAndUniquifyTable(tbl)
   if type(tbl) ~= "table" then return end
   table.sort(tbl)
-  local slow, fast = 1, 2
-  while fast <= #tbl do
+  local slow, len = 1, #tbl
+  for fast = 2, len do
     if tbl[slow] ~= tbl[fast] then
       tbl[slow + 1] = tbl[fast]
       slow = slow + 1
     end
-    fast = fast + 1
   end
-  for i = slow + 1, fast - 1 do
+  for i = slow + 1, len do
     tbl[i] = nil
   end
 end
