@@ -629,7 +629,7 @@ local HEADER_SIZE = 4
 
 ---@private
 function Dict:load()
-  local file = io.open(self.dict_path or "db/trie.bin", "rb")
+  local file = io.open(self.dict_path or "trie.bin", "rb")
   local buf, keys_len, values_len
   if self.dict_mode == "r" then
     buf = file and file:read("*a") or ""
@@ -691,7 +691,7 @@ end
 
 function Dict:dump(filename)
   if not (self.key and self.value) then self:load() end
-  local file = io.open(filename or "db/trie.bin", "wb")
+  local file = io.open(filename or "trie.bin", "wb")
   if file == nil then return end
   local header = "DA\x00\x01U8\x42\x00ssssssss"
   assert(#header == HEADER_SIZE * 4, "Invalid header!")
@@ -1272,7 +1272,7 @@ if arg[1] or not vim.fn then
     Dict.new("w"):build(KeyValueSet.new():load(arg[2]):build()):dump(arg[3])
   elseif arg[2] and ("translate"):match(arg[1]) then
     local im = Engine.new({
-      zh = {db_path = arg[3] or "db/trie.bin", db_mode="f"},
+      zh = {db_path = arg[3] or "db/zh.bin", db_mode="f"},
       en = {db_path = arg[4] or "db/en.bin", db_mode="f"},
     })
     local result = ""

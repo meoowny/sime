@@ -7,7 +7,7 @@ local Engine = Sime.Engine
 local M = { buf_id = 0, win_id = 0 }
 local config = {
   zh = {
-    db_path = vim.fn.stdpath('config') .. '/db/trie.bin',
+    db_path = vim.fn.stdpath('config') .. '/db/zh.bin',
     db_mode = 'r',
   },
   en = {

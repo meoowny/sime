@@ -8,7 +8,7 @@ Dict.new("w"):build(
   KeyValueSet.new()
     :load("dicts/new-yulight.txt")
     :build()
-):dump("db/trie.bin")
+):dump("db/zh.bin")
 
 print("Building English dict...")
 Dict.new("w"):build(
@@ -25,7 +25,7 @@ Dict.new("w"):build(
     :load("dicts/rime_ice.en_ext.dict.yaml", { key_first = false, handle_key = true })
     :load("dicts/rime_ice.en.dict.yaml", { key_first = false, handle_key = true })
     :build()
-):dump("db/test.bin")
+):dump("db/br.bin")
 
 print("Building Test Chinese dict...")
 Dict.new("w"):build(
