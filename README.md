@@ -14,8 +14,8 @@ A simple input method with datrie based on file IO, instead of loading into memo
     - [ ] 扩展词表
         - [x] 基本加载框架
         - [ ] 重新设计加载选项
-    - [ ] UTF-8 码长计算与字符拆分
-    - [ ] 临时反查（仅为部分字设计）
+    - [x] UTF-8 码长计算与字符拆分
+    - [x] 临时反查（仅为部分字设计）
 - [x] 数字输入
 
 提供 status 方法，提供 is_active 属性

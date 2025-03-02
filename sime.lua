@@ -55,6 +55,52 @@ function Bytes.dump(file, arr)
   end
 end
 
+--- UTF-8 Utils ------------------------------------------------- {{{2
+
+local Utf8 = {}
+
+function Utf8.charLen(str, start)
+  local byte = str:byte(start)
+  if byte == nil then return nil
+  elseif byte >= 0xf8 then return nil
+  elseif byte >= 0xf0 then return 4
+  elseif byte >= 0xe0 then return 3
+  elseif byte >= 0xc0 then return 2
+  elseif byte >= 0x80 then return nil
+  else return 1
+  end
+end
+
+function Utf8.strLen(str, start, tail)
+  start = start or 1
+  tail = tail or #str
+  local i = start
+  local cnt = 0
+  while i <= tail do
+    local len = Utf8.charLen(str, i)
+    if len == nil then break end
+    cnt = cnt + 1
+    i = i + len
+  end
+  return cnt
+end
+
+function Utf8.readStr(str, start, tail)
+  start = start or 1
+  tail = tail or #str
+  local cur, i = start, 0
+
+  return function()
+    if cur > tail then return end
+    local len = Utf8.charLen(str, cur)
+    if len == nil or cur + len - 1 > tail then return end
+    local s = str:sub(cur, cur + len - 1)
+    cur = cur + len
+    i = i + 1
+    return i, s
+  end
+end
+
 --- Arrays ------------------------------------------------------ {{{1
 --- Farray ------------------------------------------------------ {{{2
 
@@ -489,6 +535,7 @@ end
 ---@field keys string[]
 ---@field values string[]
 ---@field map table<string, string[]>
+---@field reverse_map table<string, string>
 local KeyValueSet = {}
 
 function KeyValueSet.new()
@@ -496,17 +543,51 @@ function KeyValueSet.new()
     keys = {},
     values = {},
     map = {},
+    reverse_map = {},
   }, { __index = KeyValueSet })
 end
 
+function KeyValueSet:updateReverse(key, value)
+  local key_len = #key
+  if Utf8.strLen(value) == 1 and key_len >= 3
+    and (not self.reverse_map[value] or #self.reverse_map[value] < key_len) then
+      self.reverse_map[value] = key
+  end
+end
+
+function KeyValueSet:encode(word)
+  local codes = {}
+  for _, ch in Utf8.readStr(word) do
+    local code = self.reverse_map[ch]
+    if code == nil then return nil end
+    table.insert(codes, code)
+  end
+  local len = #codes
+  -- TODO: 自定义编码规则
+  if len == 1 then return codes[1]
+  elseif len == 2 then return codes[1]:sub(1, 2) .. codes[2]:sub(1, 2)
+  elseif len == 3 then return codes[1]:sub(1, 1) .. codes[2]:sub(1, 1) .. codes[3]:sub(1, 2)
+  elseif len > 3 then return codes[1]:sub(1, 1) .. codes[2]:sub(1, 1) .. codes[3]:sub(1, 1) .. codes[len]:sub(1, 1)
+  else return nil
+  end
+end
+
 function KeyValueSet:load(filename, opts)
+  local skiped_head = (not (opts and opts.head_tail)) and true or false
   for line in io.lines(filename) do
-    if line:match("^#") then goto continue end
+    if line:match("^#") then goto continue
+    elseif not skiped_head then
+      skiped_head = line == opts.head_tail
+      goto continue
+    end
     local iter = line:gmatch("[^\t]+")
     local item1 = iter()
     local item2 = iter()
-    if item1 == nil or item2 == nil then goto continue end
-    if opts and not opts.key_first then
+    if item1 == nil or item2 == nil then
+      if item1 ~= nil and opts and opts.auto_encode then
+        self:push(self:encode(item1), item1)
+      end
+    elseif opts and not opts.key_first then
       -- TODO: handle_key 为临时选项，待重新设计调整
       if opts.handle_key then
         item2 = item2:gsub("%L+", function(s) return s:lower() end)
@@ -515,8 +596,10 @@ function KeyValueSet:load(filename, opts)
           self:push(alpha_item, item1)
         end
       end
+      self:updateReverse(item2, item1)
       self:push(item2, item1)
     else
+      self:updateReverse(item1, item2)
       self:push(item1, item2)
     end
     ::continue::
@@ -525,12 +608,12 @@ function KeyValueSet:load(filename, opts)
 end
 
 function KeyValueSet:push(key, value)
-  table.insert(self.keys, key)
-  table.insert(self.values, value)
   if not self.map[key] then
     self.map[key] = {}
   end
   table.insert(self.map[key], value)
+  table.insert(self.keys, key)
+  table.insert(self.values, value)
   return self
 end
 
