@@ -34,8 +34,9 @@ local function set_candidates_win(menu)
     buf_config.width = #menu.input
     local selected_candidate = menu.selected_candidate > #menu.display and #menu.display or menu.selected_candidate
     local lines = vim.iter(menu.display):enumerate():map(function (i, v)
+      print(vim.inspect(menu.display))
       local text = selected_candidate == i and (i .. '. [' .. v.text .. ']') or (i .. '. ' .. v.text)
-      local comment = v.comment and (" >" .. v.comment) or ""
+      local comment = v.comment and (" <" .. v.comment .. ">") or ""
       local cand = text .. comment
       buf_config.width = math.max(buf_config.width, vim.fn.strdisplaywidth(cand) + 1)
       return cand

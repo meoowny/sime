@@ -1145,8 +1145,10 @@ function Context:loadCandidate(candidate, values)
     if state == nil then break end
     local id = candidate.trie:getBase(state)
     if id and not id_set[id] then
-      id_set[id] = true
-      self.menu.display[i] = NewCandidate(string.char(unpack(values:getValue(id))))
+      id_set[id] = string.char(unpack(values:getValue(id)))
+      self.menu.display[i] = NewCandidate(id_set[id])
+    else
+      self.menu.display[i] = NewCandidate(id_set[id], "DUP")
     end
   end
 end
