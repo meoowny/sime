@@ -9,6 +9,7 @@ A simple input method with datrie based on file IO, instead of loading into memo
 - [ ] 历史记录
 - [ ] 表情转换
     - [x] 可基于码表进行转换
+    - [ ] OpenCC
 - [ ] 斜杠宏
 - [ ] 词组自动编码
     - [ ] 扩展词表

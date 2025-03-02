@@ -2,6 +2,7 @@
 local bit = require "bit" -- used for signed 32 bit numbers
 
 --- Utils ------------------------------------------------------- {{{1
+--- Miscellaneous ----------------------------------------------- {{{2
 
 ---@enum KeyCode
 local KeyCode = {
@@ -14,6 +15,22 @@ local KeyCode = {
   Tab = '\t',
   Cr = '\n',
 }
+
+local function sortAndUniquifyTable(tbl)
+  if type(tbl) ~= "table" then return end
+  table.sort(tbl)
+  local slow, fast = 1, 2
+  while fast <= #tbl do
+    if tbl[slow] ~= tbl[fast] then
+      tbl[slow + 1] = tbl[fast]
+      slow = slow + 1
+    end
+    fast = fast + 1
+  end
+  for i = slow + 1, fast - 1 do
+    tbl[i] = nil
+  end
+end
 
 --- Bytecode Handler -------------------------------------------- {{{2
 
@@ -74,8 +91,7 @@ end
 function Utf8.strLen(str, start, tail)
   start = start or 1
   tail = tail or #str
-  local i = start
-  local cnt = 0
+  local i, cnt = start, 0
   while i <= tail do
     local len = Utf8.charLen(str, i)
     if len == nil then break end
@@ -618,8 +634,8 @@ function KeyValueSet:push(key, value)
 end
 
 function KeyValueSet:build()
-  table.sort(self.keys)
-  table.sort(self.values)
+  sortAndUniquifyTable(self.keys)
+  sortAndUniquifyTable(self.values)
   return self
 end
 
