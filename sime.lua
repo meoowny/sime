@@ -572,9 +572,8 @@ function Iterator:next()
   while true do
     local state = table.remove(self.stack)
     if state == nil then return end
-    local base = self.trie.base:get(state)
-    for byte = 255, 0, -1 do
-      ---@type integer?
+    local base = self.trie:getBase(state)
+    for _, byte in ipairs(self.trie:getChildBytes(state)) do
       local next_state = self.trie:step(state, byte, base)
       table.insert(self.stack, next_state)
     end
