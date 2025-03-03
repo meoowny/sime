@@ -119,8 +119,8 @@ end
 --- LRU Cache --------------------------------------------------- {{{2
 
 ---@class LRUNode
----@field key integer
----@field value string
+---@field key any
+---@field value any
 ---@field prev LRUNode?
 ---@field next LRUNode?
 local LRUNode = {}
