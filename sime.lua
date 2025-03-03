@@ -118,7 +118,7 @@ end
 
 --- LRU Cache --------------------------------------------------- {{{2
 
----@class LRUCache
+---@class LRUNode
 ---@field page_id integer
 ---@field block string
 ---@field prev LRUNode?
@@ -250,7 +250,7 @@ end
 ---@field set fun(Farray, integer, integer)
 local Marray = { type = "Marray", close = NoopOperator }
 
----@param filename string
+---@param file file*
 ---@param default integer[]
 ---@return Marray
 function Marray.open(file, keep_open, default, anchor, length)
@@ -404,10 +404,10 @@ end
 
 ---@param state integer
 ---@param byte integer
----@param base integer: for optimization
+---@param base integer?: for optimization
 ---@return integer?
 function Datrie:step(state, byte, base)
-  local next_state = math.abs(base or self.base:get(state)) + byte
+  local next_state = (base or math.abs(self.base:get(state))) + byte
   return self.check:get(next_state) == state and next_state or nil
 end
 
@@ -516,8 +516,8 @@ end
 
 function Datrie:getChildBytes(state)
   local result = {}
-  if self:isSpare(state) then return result end
-  local base = math.abs(self.base:get(state))
+  local base = self:getBase(state)
+  if base == nil then return result end
   for child_state = base + 255, base, -1 do
     if self.check:get(child_state) == state then
       local byte = child_state - base
