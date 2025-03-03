@@ -116,6 +116,93 @@ function Utf8.readStr(str, start, tail)
   end
 end
 
+--- LRU Cache --------------------------------------------------- {{{2
+
+---@class LRUCache
+---@field page_id integer
+---@field block string
+---@field prev LRUNode?
+---@field next LRUNode?
+local LRUNode = {}
+LRUNode.__index = LRUNode
+
+function LRUNode.new(page_id, block)
+  return setmetatable({ page_id = page_id, block = block }, LRUNode)
+end
+
+---@class LRUCache
+---@field private file file*
+---@field private capacity integer
+---@field private size integer
+---@field private hashmap table<integer, LRUNode>
+---@field private head LRUNode
+---@field private tail LRUNode
+---@field public page_fault_counter integer
+local LRUCache = { page_size = 4096 }
+LRUCache.__index = LRUCache
+
+function LRUCache.new(file, capacity)
+  assert(file, "Invalid file")
+  assert(capacity > 0, "Capacity must be positive")
+  local self = setmetatable({
+    file = file,
+    capacity = capacity,
+    size = 0,
+    hashmap = {},
+    head = LRUNode.new(nil, nil),
+    tail = LRUNode.new(nil, nil),
+    page_fault_counter = 0, ins_counter = 0,
+  }, LRUCache)
+
+  self.head.next = self.tail
+  self.tail.prev = self.head
+  return self
+end
+
+function LRUCache:_insert_to_head(node)
+  node.prev = self.head
+  node.next = self.head.next
+  self.head.next.prev = node
+  self.head.next = node
+end
+
+function LRUCache:_move_to_head(node)
+  if node.prev == self.head then return end
+  self:_remove_node(node)
+  self:_insert_to_head(node)
+end
+
+function LRUCache:_remove_node(node)
+  node.prev.next = node.next
+  node.next.prev = node.prev
+  node.prev = nil
+  node.next = nil
+  return node
+end
+
+function LRUCache:check(pos)
+  local page_id = require("bit").rshift(pos, 10)
+  local anc = pos * 4 % self.page_size + 1
+  local node = self.hashmap[page_id]
+
+  self.ins_counter = self.ins_counter + 1
+  if node then self:_move_to_head(node)
+  else
+    self.page_fault_counter = self.page_fault_counter + 1
+    self.file:seek("set", page_id * self.page_size)
+    local block = self.file:read(self.page_size)
+    node = LRUNode.new(page_id, block)
+    self.hashmap[page_id] = node
+    self:_insert_to_head(node)
+    if self.size >= self.capacity then
+      local removed = self:_remove_node(self.tail.prev)
+      self.hashmap[removed.page_id] = nil
+    else self.size = self.size + 1
+    end
+  end
+  return node.block:sub(anc, anc + 3)
+end
+
 --- Arrays ------------------------------------------------------ {{{1
 --- Farray ------------------------------------------------------ {{{2
 
@@ -123,6 +210,7 @@ end
 ---@field private file file*
 ---@field private anchor integer
 ---@field private length integer?
+---@field private cache LRUCache
 ---@field get fun(Farray, integer): integer
 ---@field set fun(Farray, integer, integer)
 local Farray = { type = "Farray", set = NoopOperator }
@@ -130,6 +218,7 @@ local Farray = { type = "Farray", set = NoopOperator }
 function Farray.open(file, _, _, anchor, length, _, cache)
   return setmetatable({
     file = file,
+    cache = cache,
     anchor = anchor or 0,
     length = length,
   }, { __index = Farray })
@@ -140,9 +229,7 @@ function Farray:close()
 end
 
 function Farray:get(key)
-  self.file:seek("set", (self.anchor + key) * 4)
-  -- when beyond eof, set to default as 0
-  return Bytes.parseInt(self.file:read(4)) or 0
+  return Bytes.parseInt(self.cache:check(self.anchor + key)) or 0
 end
 
 function Farray:len()
@@ -649,7 +736,7 @@ local HEADER_SIZE = 4
 ---@private
 function Dict:load()
   local file = io.open(self.dict_path or "trie.bin", "rb")
-  local buf, keys_len, values_len
+  local buf, cache, keys_len, values_len
   if self.dict_mode == "r" then
     buf = file and file:read("*a") or ""
     keys_len = Bytes.parseInt(buf:sub(HEADER_SIZE * 4 + 1, HEADER_SIZE * 4 + 4)) or 0
@@ -664,6 +751,9 @@ function Dict:load()
     keys_len = 0
     values_len = 0
   end
+  if self.dict_mode == "f" then cache = LRUCache.new(file, 128) end
+  self.key = Datrie.open(file, true, self.dict_mode, HEADER_SIZE, keys_len, buf, cache)
+  self.value = Datrie.open(file, false, self.dict_mode, HEADER_SIZE + 2 * keys_len + 2, values_len, buf, cache)
   assert(self.key and self.value, "Lookup table open failed.")
 end
 
