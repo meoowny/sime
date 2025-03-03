@@ -53,24 +53,6 @@ function Bytes.dumpInt(num)
   return string.char(b1, b2, b3, b4)
 end
 
-function Bytes.parseBytes(str)
-  local result = {}
-  for byte in str:gmatch("....") do
-    table.insert(result, Bytes.parseInt(byte))
-  end
-  return result
-end
-
----@param file file*
----@param arr integer[]
-function Bytes.dump(file, arr)
-  local len = table.maxn(arr)
-  file:write(Bytes.dumpInt(len))
-  for i = 1, len do
-    file:write(Bytes.dumpInt(arr[i] or 0))
-  end
-end
-
 --- UTF-8 Utils ------------------------------------------------- {{{2
 
 local Utf8 = {}
@@ -263,10 +245,9 @@ function Farray:len()
   return self.length or self.file:seek('end') / 4
 end
 
----@return integer[]
-function Farray:toArray()
+function Farray:dump(file)
   self.file:seek("set", (self.anchor + 1) * 4)
-  return Bytes.parseBytes(self.file:read(self.length and (self.length * 4) or "*a"))
+  file:write(self.file:read(self.length and (self.length * 4) or "*a"))
 end
 
 --- Marray ------------------------------------------------------ {{{2
@@ -310,16 +291,22 @@ function Marray:len()
   return maxn
 end
 
-function Marray:toArray()
+function Marray:dump(file)
+  local len, start = self:len(), 1
+  file:write(Bytes.dumpInt(len))
   if self.buf then
     for i = 1, self.buf_len do
       if not self.trie[i] then
         local tail = 4 * (self.anchor + i + 1)
-        self.trie[i] = Bytes.parseInt(self.buf:sub(tail - 3, tail))
+        file:write(self.buf:sub(tail - 3, tail))
+      else file:write(Bytes.dumpInt(self.trie[i]))
       end
     end
+    start = self.buf_len + 1
   end
-  return self.trie
+  for i = start, len do
+    file:write(Bytes.dumpInt(self.trie[i] or 0))
+  end
 end
 
 --- Sarray ------------------------------------------------------ {{{2
@@ -352,8 +339,8 @@ function Sarray:len()
   return self.length
 end
 
-function Sarray:toArray()
-  return Bytes.parseBytes(self.buf:sub(self.anchor, self.anchor + self.length + 1))
+function Sarray:dump(file)
+  file:write(self.buf:sub(self.anchor, self.anchor + self.length + 1))
 end
 
 --- Datrie ------------------------------------------------------ {{{1
@@ -405,8 +392,8 @@ function Datrie:dump(file)
   print(("(%s): %d/%d -> %f%%"):format(self.base.type, spare, len, spare / len * 100))
   print(counter)
 
-  Bytes.dump(file, self.base:toArray())
-  Bytes.dump(file, self.check:toArray())
+  self.base:dump(file)
+  self.check:dump(file)
 end
 
 --- Utils ------------------------------------------------------- {{{2
