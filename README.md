@@ -19,6 +19,11 @@ A simple input method with datrie based on file IO, instead of loading into memo
     - [x] 临时反查（仅为部分字设计）
 - [x] 数字输入
 
+存储历史数据，以在加载词库时提前加载部分缓存区
+为子节点的存储提供缓存（这个比较有用，要节省空间可以使用位图）
+为什么不用读时加载的方法，节省 parse 的时间
+- [ ] Sarray 与 Farray 相比效率如何，留哪个
+
 提供 status 方法，提供 is_active 属性
 session 管理(one usage: for close method)
 添加光标移动功能（将现有 navigate 更名，光标移动为 navigate）
