@@ -280,11 +280,10 @@ local Marray = { type = "Marray", close = NoopOperator }
 ---@param file file*
 ---@param default integer[]
 ---@return Marray
-function Marray.open(file, keep_open, default, anchor, length)
+function Marray.open(file, keep_open, default, anchor, length, buf)
   local arr
   if length == nil or length ~= 0 then
-    file:seek("set", (anchor + 1) * 4)
-    arr = { trie = Bytes.parseBytes(file:read(length and (length * 4) or "*a")) }
+    arr = { trie = {}, buf = buf, anchor = anchor, buf_len = length }
   else arr = { trie = default }
   end
   if not keep_open then file:close() end
@@ -292,6 +291,12 @@ function Marray.open(file, keep_open, default, anchor, length)
 end
 
 function Marray:get(key)
+  if self.buf and not self.trie[key] then
+    local tail = self.anchor + key + 1
+    if tail <= self.buf_len then
+      self.trie[key] = Bytes.parseInt(self.buf:sub(tail * 4 - 3, tail * 4))
+    end
+  end
   return self.trie[key]
 end
 
@@ -300,10 +305,22 @@ function Marray:set(key, value)
 end
 
 function Marray:len()
-  return table.maxn(self.trie)
+  local maxn = table.maxn(self.trie)
+  if self.buf_len and self.buf_len > maxn then
+    maxn = self.buf_len
+  end
+  return maxn
 end
 
 function Marray:toArray()
+  if self.buf then
+    for i = 1, self.buf_len do
+      if not self.trie[i] then
+        local tail = 4 * (self.anchor + i + 1)
+        self.trie[i] = Bytes.parseInt(self.buf:sub(tail - 3, tail))
+      end
+    end
+  end
   return self.trie
 end
 
@@ -777,7 +794,12 @@ function Dict:load()
     value_anchor = HEADER_SIZE + 2 * keys_len + 2
     file:seek("set", value_anchor * 4)
     values_len = Bytes.parseInt(file:read(4)) or 0
-    if self.dict_mode == "f" then cache = FileCache.new(file, 128) end
+    if self.dict_mode == "f" then
+      cache = FileCache.new(file, 128)
+    else
+      file:seek("set")
+      buf = file:read("*a") or ""
+    end
   end
   self.key = Datrie.open(file, true, self.dict_mode, HEADER_SIZE, keys_len, buf, cache)
   self.value = Datrie.open(file, false, self.dict_mode, value_anchor, values_len, buf, cache)
