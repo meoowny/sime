@@ -127,12 +127,9 @@ end
 ---@field set fun(Farray, integer, integer)
 local Farray = { type = "Farray", set = NoopOperator }
 
-function Farray.open(filename, _, anchor, length)
-  local file = io.open(filename, "rb")
-  local is_empty = file == nil or file:read(8) == nil
+function Farray.open(file, _, _, anchor, length, _, cache)
   return setmetatable({
-    file = not is_empty and file or io.tmpfile(),
-    is_empty = is_empty,
+    file = file,
     anchor = anchor or 0,
     length = length,
   }, { __index = Farray })
@@ -169,10 +166,14 @@ local Marray = { type = "Marray", close = NoopOperator }
 ---@param filename string
 ---@param default integer[]
 ---@return Marray
-function Marray.open(filename, default, anchor, length)
-  local trie = Farray.open(filename, nil, anchor, length)
-  local arr = { trie = trie.is_empty and default or trie:toArray() }
-  local _ = trie.is_empty or trie:close()
+function Marray.open(file, keep_open, default, anchor, length)
+  local arr
+  if length == nil or length ~= 0 then
+    file:seek("set", (anchor + 1) * 4)
+    arr = { trie = Bytes.parseBytes(file:read(length and (length * 4) or "*a")) }
+  else arr = { trie = default }
+  end
+  if not keep_open then file:close() end
   return setmetatable(arr, { __index = Marray })
 end
 
@@ -202,7 +203,8 @@ end
 ---@field set fun(Farray, integer, integer)
 local Sarray = { type = "Sarray", close = NoopOperator, set = NoopOperator }
 
-function Sarray.open(_, _, anchor, length, buf)
+function Sarray.open(file, keep_open, _, anchor, length, buf)
+  if not keep_open then file:close() end
   return setmetatable({
     buf = buf,
     anchor = anchor,
@@ -236,13 +238,13 @@ local Datrie = { INITIAL_STATE = 1, ROOT_CHECK = -2 }
 ---@field private root_state integer
 local Iterator = {}
 
----@param db_path string?
+---@param file file*?
 ---@param mode? "f"|"r"|"w": default as 'f'
 ---@param anchor integer
 ---@param length integer
 ---@param buf string?
 ---@return Datrie
-function Datrie.open(db_path, mode, anchor, length, buf)
+function Datrie.open(file, keep_open, mode, anchor, length, buf, cache)
   -- TODO: simplify
   local Array, default_path
   if mode == "r" then
@@ -251,8 +253,8 @@ function Datrie.open(db_path, mode, anchor, length, buf)
     Array = mode == "w" and Marray or Farray
     default_path = "db"
   end
-  local base = Array.open(db_path or default_path, { 1 }, anchor, length, buf)
-  local check = Array.open(db_path or default_path, { Datrie.ROOT_CHECK }, anchor + length + 1, length, buf)
+  local base = Array.open(file or default_path, true, { 1 }, anchor, length, buf, cache)
+  local check = Array.open(file or default_path, keep_open, { Datrie.ROOT_CHECK }, anchor + length + 1, length, buf, cache)
   return setmetatable({ base = base, check = check }, { __index = Datrie })
 end
 
@@ -304,7 +306,7 @@ function Datrie:setLeafBase(state, value, makesure_leaf)
   if self:isSpare(state) or value >= 0 then return end
   if not makesure_leaf then
     local base = math.abs(self.base:get(state))
-    for child_state = base + 256, base, -1 do
+    for child_state = base + 255, base, -1 do
       if self.check:get(child_state) == state then
         return
       end
@@ -315,9 +317,10 @@ end
 
 ---@param state integer
 ---@param byte integer
+---@param base integer: for optimization
 ---@return integer?
-function Datrie:step(state, byte)
-  local next_state = math.abs(self.base:get(state)) + byte
+function Datrie:step(state, byte, base)
+  local next_state = math.abs(base or self.base:get(state)) + byte
   return self.check:get(next_state) == state and next_state or nil
 end
 
@@ -428,7 +431,7 @@ function Datrie:getChildBytes(state)
   local result = {}
   if self:isSpare(state) then return result end
   local base = math.abs(self.base:get(state))
-  for child_state = base + 256, base, -1 do
+  for child_state = base + 255, base, -1 do
     if self.check:get(child_state) == state then
       local byte = child_state - base
       table.insert(result, byte)
@@ -482,9 +485,10 @@ function Iterator:next()
   while true do
     local state = table.remove(self.stack)
     if state == nil then return end
-    for byte = 256, 0, -1 do
+    local base = self.trie.base:get(state)
+    for byte = 255, 0, -1 do
       ---@type integer?
-      local next_state = self.trie:step(state, byte)
+      local next_state = self.trie:step(state, byte, base)
       table.insert(self.stack, next_state)
     end
 
@@ -656,12 +660,10 @@ function Dict:load()
     file:seek("set", (HEADER_SIZE + 2 * keys_len + 2) * 4)
     values_len = Bytes.parseInt(file:read(4)) or 0
   else
+    file = io.tmpfile()
     keys_len = 0
     values_len = 0
   end
-  if file then file:close() end
-  self.key = Datrie.open(self.dict_path, self.dict_mode, HEADER_SIZE, keys_len, buf)
-  self.value = Datrie.open(self.dict_path, self.dict_mode, HEADER_SIZE + 2 * keys_len + 2, values_len, buf)
   assert(self.key and self.value, "Lookup table open failed.")
 end
 
