@@ -291,11 +291,9 @@ function Marray.open(file, keep_open, default, anchor, length, buf)
 end
 
 function Marray:get(key)
-  if self.buf and not self.trie[key] then
-    local tail = self.anchor + key + 1
-    if tail <= self.buf_len then
-      self.trie[key] = Bytes.parseInt(self.buf:sub(tail * 4 - 3, tail * 4))
-    end
+  if self.buf and not self.trie[key] and key <= self.buf_len then
+    local tail = 4 * (self.anchor + key + 1)
+    self.trie[key] = Bytes.parseInt(self.buf:sub(tail - 3, tail))
   end
   return self.trie[key]
 end
@@ -345,6 +343,8 @@ end
 
 function Sarray:get(key)
   local tail = 4 * (self.anchor + key + 1)
+  -- 去除检查提高性能
+  -- if key > self.length then return 0 end
   return Bytes.parseInt(self.buf:sub(tail - 3, tail)) or 0
 end
 
