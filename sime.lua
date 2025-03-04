@@ -31,6 +31,15 @@ local function sortAndUniquifyTable(tbl)
   end
 end
 
+local function simeDebug(...)
+  local message = table.concat({...}, '\t')
+  local f = io.open("ime.log", "a")
+  if f then
+    f:write(message, '\n')
+    f:close()
+  end
+end
+
 --- Bytecode Handler -------------------------------------------- {{{2
 
 local NoopOperator = function() end
@@ -238,11 +247,7 @@ end
 
 function Farray:get(key)
   -- print(key, self.cache.page_fault_counter, self.cache.ins_counter, self.cache.page_fault_counter / self.cache.ins_counter, self.cache.cache.size)
-  -- local f = io.open("ime.log", "a")
-  -- if f then
-  --   f:write(key, '\t', self.cache.page_fault_counter, '\t', self.cache.ins_counter, '\t', self.cache.page_fault_counter / self.cache.ins_counter, '\t', self.cache.cache.size, '\n')
-  --   f:close()
-  -- end
+  simeDebug(self.anchor + key, self.cache.page_fault_counter, self.cache.ins_counter, self.cache.page_fault_counter / self.cache.ins_counter, self.cache.cache.size)
   return Bytes.parseInt(self.cache:check(self.anchor + key)) or 0
 end
 
