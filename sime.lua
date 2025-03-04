@@ -619,7 +619,7 @@ end
 function Iterator:getNextChild(state, anchor_byte)
   local base = self.trie:getBase(state)
   -- NOTE: 过度特化
-  if self.trie:isLeaf(self.current_state) then return nil end
+  if self.trie:isLeaf(state) then return nil end
   for byte = anchor_byte or 0, 255 do
     local child_state = self.trie:step(state, byte, base)
     if child_state then
