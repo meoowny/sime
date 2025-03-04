@@ -399,12 +399,13 @@ end
 --- Utils ------------------------------------------------------- {{{2
 
 function Datrie:isSpare(state)
-  return (self.base:get(state) == nil or self.base:get(state) == 0)
-      and (self.check:get(state) == nil or self.check:get(state) == 0)
+  local base, check = self.base:get(state), self.check:get(state)
+  return (base == nil or base == 0) and (check == nil or check == 0)
 end
 
 function Datrie:isLeaf(state)
-  return self.base:get(state) and self.base:get(state) < 0
+  local base = self.base:get(state)
+  return base and base < 0
 end
 
 function Datrie:isRoot(state)
@@ -412,8 +413,9 @@ function Datrie:isRoot(state)
 end
 
 function Datrie:markLeaf(state)
-  if self.base:get(state) and self.base:get(state) > 0 then
-    self.base:set(state, -self.base:get(state))
+  local base = self.base:get(state)
+  if base and base > 0 then
+    self.base:set(state, -base)
   end
 end
 
@@ -711,12 +713,12 @@ function KeyValueSet:encode(word)
 end
 
 function KeyValueSet:load(filename, opts)
-  local skiped_head = (not (opts and opts.head_tail)) and true or false
+  local skiped_head = not (opts and opts.read_from)
   for line in io.lines(filename) do
-    if line:match("^#") then goto continue
-    elseif not skiped_head then
-      skiped_head = line == opts.head_tail
+    if not skiped_head then
+      skiped_head = line == opts.read_from
       goto continue
+    elseif line:match("^#") then goto continue
     end
     local iter = line:gmatch("[^\t]+")
     local item1 = iter()
