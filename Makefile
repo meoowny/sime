@@ -1,13 +1,7 @@
 all: package
 
-light: sime.lua nvim-sime.lua yuhao.txt dist/
-	tar czvf dist/light-sime.tar.gz sime.lua nvim-sime.lua yuhao.txt
-
-lite: sime.lua dist/sime.lua lite.txt
-	if [ -e db ]; then rm -r db/; fi
-	mkdir db
-	nvim -ll sime.lua d lite.txt db/
-	tar cJvf dist/lite-sime.tar.xz dist/sime.lua lite.txt db/
+lite: dist/sime.lua db/zh.bin db/en.bin db/br.bin db/cn.bin
+	tar cJvf dist/lite-sime.tar.xz dist/sime.lua db/zh.bin db/en.bin
 	rm dist/sime.lua
 
 package: lite
@@ -15,17 +9,24 @@ package: lite
 db/:
 	mkdir db
 
-db/trie.base db/trie.check: db/ yuhao.txt
-	nvim -ll sime.lua d yuhao.txt db
+db/zh.bin db/en.bin db/br.bin db/cn.bin: db/ dicts/ build.lua
+	nvim -ll build.lua
 
 dist/:
 	mkdir dist
 
 clean:
-	rm dist/*
+	rm dist/* db/*
 
 dist/sime.lua: dist-sime
 
 dist-sime: sime.lua nvim-sime.lua dist/
 	cat sime.lua nvim-sime.lua > dist/sime.lua
-	nvim -es -i NONE +"/^return {/ | d 16 | wq" dist/sime.lua
+	nvim -V1 -es -i NONE +"/^return {/ | d 16 | wq" dist/sime.lua
+	#
+	nvim -V1 -es -i NONE +"execute 'g/^\s*--/d' | execute 'g/^$$/d' | wq" dist/sime.lua
+	#
+	nvim -V1 -es -i NONE +"/^local function simeDebug(\.\.\.)/ | d 8 | wq" dist/sime.lua
+	#
+	nvim -V1 -es -i NONE +"execute 'g/simeDebug/d' | wq" dist/sime.lua
+	#
