@@ -596,6 +596,7 @@ end
 local NoopIterator = Iterator.new()
 
 function Iterator:move(byte)
+  if self.current_state == nil then return self end
   self.current_state = self.trie:step(self.current_state, byte)
   self.root_state = self.current_state
   self.bytes = {}
@@ -633,11 +634,8 @@ function Iterator:next()
           self.current_state = sibling_state
           break
         else
-          self.current_state = parent_state
+          self.current_state = parent_state ~= self.root_state and parent_state or nil
         end
-      end
-      if not self.bytes[1] then
-        self.current_state = nil
       end
     end
 
@@ -649,7 +647,7 @@ end
 
 function Iterator:skip(n)
   for _ = 1, n do
-    self:next()
+    if self:next() == nil then break end
   end
   return self
 end
