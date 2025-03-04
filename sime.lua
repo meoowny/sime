@@ -579,10 +579,9 @@ function Datrie:getChildBytes(state)
   return result
 end
 
-function Datrie:getNextChild(state, anchor_byte)
+function Datrie:getNextChild(state, ignore_leaf, anchor_byte)
   local is_leaf, base = self:isLeaf(state)
-  -- NOTE: 过度特化
-  if is_leaf then return nil end
+  if ignore_leaf and is_leaf then return nil end
   base = math.abs(base or 0)
   for byte = anchor_byte or 0, 255 do
     local child_state = self:step(state, byte, base)
@@ -632,7 +631,7 @@ end
 function Iterator:next()
   while true do
     if self.current_state == nil then return end
-    local next_state, new_byte = self.trie:getNextChild(self.current_state)
+    local next_state, new_byte = self.trie:getNextChild(self.current_state, true)
 
     if next_state and new_byte then
       table.insert(self.bytes, new_byte)
@@ -642,7 +641,7 @@ function Iterator:next()
         local current_byte = table.remove(self.bytes)
         local parent_state = self.trie:getCheck(self.current_state)
         assert(parent_state, "Invalid state")
-        local sibling_state, sibling_byte = self.trie:getNextChild(parent_state, current_byte + 1)
+        local sibling_state, sibling_byte = self.trie:getNextChild(parent_state, true, current_byte + 1)
         if sibling_state then
           table.insert(self.bytes, sibling_byte)
           self.current_state = sibling_state
