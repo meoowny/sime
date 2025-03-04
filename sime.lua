@@ -247,7 +247,7 @@ end
 
 function Farray:get(key)
   -- print(key, self.cache.page_fault_counter, self.cache.ins_counter, self.cache.page_fault_counter / self.cache.ins_counter, self.cache.cache.size)
-  simeDebug(self.anchor + key, self.cache.page_fault_counter, self.cache.ins_counter, self.cache.page_fault_counter / self.cache.ins_counter, self.cache.cache.size)
+  -- simeDebug(self.anchor + key, self.cache.page_fault_counter, self.cache.ins_counter, self.cache.page_fault_counter / self.cache.ins_counter, self.cache.cache.size)
   return Bytes.parseInt(self.cache:check(self.anchor + key)) or 0
 end
 
@@ -416,7 +416,7 @@ end
 
 function Datrie:isLeaf(state)
   local base = self.base:get(state)
-  return base and base < 0
+  return (base and base < 0), base
 end
 
 function Datrie:isRoot(state, check)
@@ -579,6 +579,20 @@ function Datrie:getChildBytes(state)
   return result
 end
 
+function Datrie:getNextChild(state, anchor_byte)
+  local is_leaf, base = self:isLeaf(state)
+  -- NOTE: 过度特化
+  if is_leaf then return nil end
+  base = math.abs(base or 0)
+  for byte = anchor_byte or 0, 255 do
+    local child_state = self:step(state, byte, base)
+    if child_state then
+      return child_state, byte
+    end
+  end
+  return nil
+end
+
 ---@private
 function Datrie:getByte(state, check)
   if self:isSpare(state, nil, check) then return end
@@ -615,24 +629,10 @@ function Iterator:move(byte)
   return self
 end
 
----@private
-function Iterator:getNextChild(state, anchor_byte)
-  local base = self.trie:getBase(state)
-  -- NOTE: 过度特化
-  if self.trie:isLeaf(state) then return nil end
-  for byte = anchor_byte or 0, 255 do
-    local child_state = self.trie:step(state, byte, base)
-    if child_state then
-      return child_state, byte
-    end
-  end
-  return nil
-end
-
 function Iterator:next()
   while true do
     if self.current_state == nil then return end
-    local next_state, new_byte = self:getNextChild(self.current_state)
+    local next_state, new_byte = self.trie:getNextChild(self.current_state)
 
     if next_state and new_byte then
       table.insert(self.bytes, new_byte)
@@ -642,7 +642,7 @@ function Iterator:next()
         local current_byte = table.remove(self.bytes)
         local parent_state = self.trie:getCheck(self.current_state)
         assert(parent_state, "Invalid state")
-        local sibling_state, sibling_byte = self:getNextChild(parent_state, current_byte + 1)
+        local sibling_state, sibling_byte = self.trie:getNextChild(parent_state, current_byte + 1)
         if sibling_state then
           table.insert(self.bytes, sibling_byte)
           self.current_state = sibling_state
