@@ -22,7 +22,7 @@ A simple input method with datrie based on file IO, instead of loading into memo
 
 存储历史数据，以在加载词库时提前加载部分缓存区
 为子节点的存储提供缓存（这个比较有用，要节省空间可以使用位图）
-为什么不用读时加载的方法，节省 parse 的时间
+- [x] 为什么不用读时加载的方法，节省 parse 的时间
 - [ ] Sarray 与 Farray 相比效率如何，留哪个
 
 提供 status 方法，提供 is_active 属性
