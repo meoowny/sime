@@ -409,8 +409,8 @@ end
 
 --- Utils ------------------------------------------------------- {{{2
 
-function Datrie:isSpare(state, check)
-  local base, check = self.base:get(state), check or self.check:get(state)
+function Datrie:isSpare(state, b, c)
+  local base, check = (b or self.base:get(state)), (c or self.check:get(state))
   return (base == nil or base == 0) and (check == nil or check == 0)
 end
 
@@ -431,8 +431,9 @@ function Datrie:markLeaf(state)
 end
 
 function Datrie:getBase(state)
-  if self:isSpare(state) then return end
-  return math.abs(self.base:get(state))
+  local base = self.base:get(state) or 0
+  if self:isSpare(state, base) then return end
+  return math.abs(base)
 end
 
 function Datrie:getCheck(state)
@@ -580,7 +581,7 @@ end
 
 ---@private
 function Datrie:getByte(state, check)
-  if self:isSpare(state, check) then return end
+  if self:isSpare(state, nil, check) then return end
   local base = math.abs(self.base:get(check or self.check:get(state)))
   return state - base
 end
