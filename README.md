@@ -2,6 +2,7 @@ A simple input method with datrie based on file IO, instead of loading into memo
 
 期待的功能：
 - [ ] 码表反查
+    - [x] 编码提示
 - [ ] 可选符号
 - [ ] 用户造词（添加一个 UserDB 的支持，rime 使用 LevelDB，但为了无依赖可以暂时考虑使用当前的 Trie 树）
 - [x] 临时英文(case ignore)（需预先处理词典，将索引转小写，去除符号）

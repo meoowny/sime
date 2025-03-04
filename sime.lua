@@ -1396,12 +1396,13 @@ function Context:loadCandidate(candidate, values)
     local state = candidate:next()
     if state == nil then break end
     local id = candidate.trie:getBase(state)
+    local comment = "--" ---@type string?
     if id and not id_set[id] then
       id_set[id] = string.char(unpack(values:getValue(id)))
-      self.menu.display[i] = NewCandidate(id_set[id])
-    else
-      self.menu.display[i] = NewCandidate(id_set[id], "DUP")
+      -- TODO: 一个不成熟的编码提示
+      comment = #candidate.bytes > 2 and string.char(unpack(candidate.bytes)):sub(1, -3) or nil
     end
+    self.menu.display[i] = NewCandidate(id_set[id], comment)
   end
 end
 
