@@ -101,7 +101,21 @@ function M.setup(user_config)
 end
 
 vim.api.nvim_create_user_command("SimeDump", function(opts)
-  Dict.new("w"):build(KeyValueSet.new():load(opts.fargs[1]):build()):dump(opts.fargs[2])
+  -- Dict.new("w"):build(KeyValueSet.new():load(opts.fargs[1]):build()):dump(opts.fargs[2])
+  local set = KeyValueSet.new()
+  local timer = vim.uv.new_timer()
+  assert(timer)
+  print("Building dict...")
+  set:asyncLoadStep("dicts/new-yulight.txt", nil, timer, function()
+    set:build()
+    print("Dict has been built.")
+    local dict = Dict.new("w")
+    print("building values...")
+    dict:asyncBuildStep(set, timer, function()
+      print("Dumping dict...")
+      dict:dump("db/cn-zh.bin")
+    end)()
+  end)()
 end, { nargs = "+", complete = "file" })
 
 return M

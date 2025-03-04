@@ -31,6 +31,21 @@ local function sortAndUniquifyTable(tbl)
   end
 end
 
+local function asyncIpairsStep(tbl, timer, block, callback)
+  local getVar, t, i = ipairs(tbl)
+  local function run_step()
+    local idx, var = getVar(t, i)
+    i = idx
+    if i then
+      block(i, var)
+      timer:start(0, 0, run_step)
+    else
+      callback()
+    end
+  end
+  return run_step
+end
+
 local function simeDebug(...)
   local message = table.concat({...}, '\t')
   local f = io.open("ime.log", "a")
@@ -747,39 +762,57 @@ function KeyValueSet:encode(word)
   end
 end
 
+function KeyValueSet:pushLine(line, skipped_head, opts)
+  if not skipped_head then
+    return line == opts.read_from
+  elseif line:match("^#") then return true
+  end
+  local iter = line:gmatch("[^\t]+")
+  local item1 = iter()
+  local item2 = iter()
+  if item1 == nil or item2 == nil then
+    if item1 ~= nil and opts and opts.auto_encode then
+      self:push(self:encode(item1), item1)
+    end
+  elseif opts and not opts.key_first then
+    -- TODO: handle_key 为临时选项，待重新设计调整
+    if opts.handle_key then
+      item2 = item2:gsub("%L+", function(s) return s:lower() end)
+      local alpha_item = item2:gsub("[^a-zA-Z0-9]", "")
+      if alpha_item ~= item2 then
+        self:push(alpha_item, item1)
+      end
+    end
+    self:updateReverse(item2, item1)
+    self:push(item2, item1)
+  else
+    self:updateReverse(item1, item2)
+    self:push(item1, item2)
+  end
+  return true
+end
+
 function KeyValueSet:load(filename, opts)
   local skiped_head = not (opts and opts.read_from)
   for line in io.lines(filename) do
-    if not skiped_head then
-      skiped_head = line == opts.read_from
-      goto continue
-    elseif line:match("^#") then goto continue
-    end
-    local iter = line:gmatch("[^\t]+")
-    local item1 = iter()
-    local item2 = iter()
-    if item1 == nil or item2 == nil then
-      if item1 ~= nil and opts and opts.auto_encode then
-        self:push(self:encode(item1), item1)
-      end
-    elseif opts and not opts.key_first then
-      -- TODO: handle_key 为临时选项，待重新设计调整
-      if opts.handle_key then
-        item2 = item2:gsub("%L+", function(s) return s:lower() end)
-        local alpha_item = item2:gsub("[^a-zA-Z0-9]", "")
-        if alpha_item ~= item2 then
-          self:push(alpha_item, item1)
-        end
-      end
-      self:updateReverse(item2, item1)
-      self:push(item2, item1)
-    else
-      self:updateReverse(item1, item2)
-      self:push(item1, item2)
-    end
-    ::continue::
+    skiped_head = self:pushLine(line, skiped_head, opts)
   end
   return self
+end
+
+function KeyValueSet:asyncLoadStep(filename, opts, timer, callback)
+  local skipped_head = not (opts and opts.read_from)
+  local getNextLine = io.lines(filename)
+  local function run_step()
+    local line = getNextLine()
+    if line then
+      skipped_head = self:pushLine(line, skipped_head, opts)
+      timer:start(0, 0, run_step)
+    else
+      callback()
+    end
+  end
+  return run_step
 end
 
 function KeyValueSet:push(key, value)
@@ -844,19 +877,35 @@ function Dict:build(key_value)
   end
   print("building keys...")
   for _, key in ipairs(key_value.keys) do
-    local key_state = self.key:insert(Datrie.INITIAL_STATE, { (key .. ' '):byte(1, -1) })
-    local value_set = {}
-    for i, value in ipairs(key_value.map[key]) do
-      local value_state = self.value:walk(value)
-      if value_state and not value_set[value_state] then
-        value_set[value_state] = true
-        -- 不能用注释内容，循环疑似被优化展开了
-        local state = self.key:insertByte(key_state, i)--#self.key:getChildBytes(key_state))
-        state = self.key:setLeafBase(state, -value_state, true)
-      end
-    end
+    self:buildMap(key_value.map, key)
   end
   return self
+end
+
+function Dict:asyncBuildStep(key_value, timer, callback)
+  if not (self.key and self.value) then self:load() end
+  return asyncIpairsStep(key_value.values, timer, function (_, value)
+    self.value:insert(Datrie.INITIAL_STATE, {value:byte(1, -1)})
+  end, function()
+    print("building keys...")
+    timer:start(0, 0, asyncIpairsStep(key_value.keys, timer, function(_, key)
+      self:buildMap(key_value.map, key)
+    end, callback))
+  end)
+end
+
+function Dict:buildMap(map, key)
+  local key_state = self.key:insert(Datrie.INITIAL_STATE, { (key .. ' '):byte(1, -1) })
+  local value_set = {}
+  for i, value in ipairs(map[key]) do
+    local value_state = self.value:walk(value)
+    if value_state and not value_set[value_state] then
+      value_set[value_state] = true
+      -- 不能用注释内容，循环疑似被优化展开了
+      local state = self.key:insertByte(key_state, i)--#self.key:getChildBytes(key_state))
+      state = self.key:setLeafBase(state, -value_state, true)
+    end
+  end
 end
 
 -- TODO: 用户造词
