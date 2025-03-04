@@ -237,7 +237,7 @@ function Farray:close()
 end
 
 function Farray:get(key)
-  -- print(key, self.cache.page_fault_counter, self.cache.ins_counter, self.cache.page_fault_counter / self.cache.ins_counter, self.cache.size)
+  -- print(key, self.cache.page_fault_counter, self.cache.ins_counter, self.cache.page_fault_counter / self.cache.ins_counter, self.cache.cache.size)
   return Bytes.parseInt(self.cache:check(self.anchor + key)) or 0
 end
 
