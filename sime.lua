@@ -238,6 +238,11 @@ end
 
 function Farray:get(key)
   -- print(key, self.cache.page_fault_counter, self.cache.ins_counter, self.cache.page_fault_counter / self.cache.ins_counter, self.cache.cache.size)
+  -- local f = io.open("ime.log", "a")
+  -- if f then
+  --   f:write(key, '\t', self.cache.page_fault_counter, '\t', self.cache.ins_counter, '\t', self.cache.page_fault_counter / self.cache.ins_counter, '\t', self.cache.cache.size, '\n')
+  --   f:close()
+  -- end
   return Bytes.parseInt(self.cache:check(self.anchor + key)) or 0
 end
 
@@ -399,8 +404,8 @@ end
 
 --- Utils ------------------------------------------------------- {{{2
 
-function Datrie:isSpare(state)
-  local base, check = self.base:get(state), self.check:get(state)
+function Datrie:isSpare(state, check)
+  local base, check = self.base:get(state), check or self.check:get(state)
   return (base == nil or base == 0) and (check == nil or check == 0)
 end
 
@@ -409,8 +414,8 @@ function Datrie:isLeaf(state)
   return base and base < 0
 end
 
-function Datrie:isRoot(state)
-  return self.check:get(state) == Datrie.ROOT_CHECK
+function Datrie:isRoot(state, check)
+  return (check or self.check:get(state)) == Datrie.ROOT_CHECK
 end
 
 function Datrie:markLeaf(state)
@@ -569,21 +574,22 @@ function Datrie:getChildBytes(state)
 end
 
 ---@private
-function Datrie:getByte(state)
-  if self:isSpare(state) then return end
-  local base = math.abs(self.base:get(self.check:get(state)))
+function Datrie:getByte(state, check)
+  if self:isSpare(state, check) then return end
+  local base = math.abs(self.base:get(check or self.check:get(state)))
   return state - base
 end
 
 function Datrie:getValue(state, delimiter, n)
   local d = delimiter and string.byte(delimiter)
-  local result, cnt = {}, 0
-  while not self:isRoot(state) do
-    local byte = self:getByte(state)
+  local result, cnt, check = {}, 0, self.check:get(state)
+  while not self:isRoot(state, check) do
+    local byte = self:getByte(state, check)
     if byte == nil or d and byte == d or n and cnt >= n then break end
     table.insert(result, 1, byte)
     cnt = cnt + 1
-    state = self.check:get(state)
+    state = check
+    check = self.check:get(state)
   end
   return result
 end
@@ -606,6 +612,8 @@ end
 ---@private
 function Iterator:getNextChild(state, anchor_byte)
   local base = self.trie:getBase(state)
+  -- NOTE: 过度特化
+  if self.trie:isLeaf(self.current_state) then return nil end
   for byte = anchor_byte or 0, 255 do
     local child_state = self.trie:step(state, byte, base)
     if child_state then
