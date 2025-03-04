@@ -352,8 +352,9 @@ local Datrie = { INITIAL_STATE = 1, ROOT_CHECK = -2 }
 
 ---@class DatrieIterator
 ---@field private trie Datrie
----@field private stack integer[]
----@field private root_state integer
+---@field private root_state integer?
+---@field private current_state integer?
+---@field private bytes integer[]
 local Iterator = {}
 
 ---@param file file*?
@@ -422,6 +423,11 @@ end
 function Datrie:getBase(state)
   if self:isSpare(state) then return end
   return math.abs(self.base:get(state))
+end
+
+function Datrie:getCheck(state)
+  if self:isSpare(state) then return end
+  return self.check:get(state)
 end
 
 function Datrie:setLeafBase(state, value, makesure_leaf)
@@ -585,37 +591,58 @@ end
 --- Iterator ---------------------------------------------------- {{{1
 
 function Iterator.new(trie, root_state)
-  return setmetatable({ trie = trie, stack = { root_state }, root_state = root_state }, { __index = Iterator })
+  return setmetatable({ trie = trie, root_state = root_state, current_state = root_state, bytes = {} }, { __index = Iterator })
 end
 local NoopIterator = Iterator.new()
 
-function Iterator:step(byte)
-  local state = table.remove(self.stack)
-  if state == nil then return self end
-  local next_state = self.trie:step(state, byte)
-  table.insert(self.stack, next_state)
+function Iterator:move(byte)
+  self.current_state = self.trie:step(self.current_state, byte)
+  self.root_state = self.current_state
+  self.bytes = {}
   return self
 end
 
-function Iterator:move(byte)
-  self:step(byte)
-  self.root_state = self.stack[#self.stack]
-  return self
+---@private
+function Iterator:getNextChild(state, anchor_byte)
+  local base = self.trie:getBase(state)
+  for byte = anchor_byte or 0, 255 do
+    local child_state = self.trie:step(state, byte, base)
+    if child_state then
+      return child_state, byte
+    end
+  end
+  return nil
 end
 
 function Iterator:next()
   while true do
-    local state = table.remove(self.stack)
-    if state == nil then return end
-    local base = self.trie:getBase(state)
-    for _, byte in ipairs(self.trie:getChildBytes(state)) do
-      local next_state = self.trie:step(state, byte, base)
-      table.insert(self.stack, next_state)
+    if self.current_state == nil then return end
+    local next_state, new_byte = self:getNextChild(self.current_state)
+
+    if next_state and new_byte then
+      table.insert(self.bytes, new_byte)
+      self.current_state = next_state
+    else
+      while self.bytes[1] do
+        local current_byte = table.remove(self.bytes)
+        local parent_state = self.trie:getCheck(self.current_state)
+        assert(parent_state, "Invalid state")
+        local sibling_state, sibling_byte = self:getNextChild(parent_state, current_byte + 1)
+        if sibling_state then
+          table.insert(self.bytes, sibling_byte)
+          self.current_state = sibling_state
+          break
+        else
+          self.current_state = parent_state
+        end
+      end
+      if not self.bytes[1] then
+        self.current_state = nil
+      end
     end
 
-    local current_state = self:peek()
-    if current_state == nil or self.trie:isLeaf(current_state) then
-      return current_state
+    if self.current_state == nil or self.trie:isLeaf(self.current_state) then
+      return self.current_state
     end
   end
 end
@@ -627,16 +654,13 @@ function Iterator:skip(n)
   return self
 end
 
-function Iterator:peek()
-  return self.stack[#self.stack]
-end
-
 function Iterator:isConsumed()
-  return #self.stack == 0
+  return self.current_state == nil
 end
 
 function Iterator:reset()
-  self.stack = { self.root_state }
+  self.current_state = self.root_state
+  self.bytes = {}
   return self
 end
 
