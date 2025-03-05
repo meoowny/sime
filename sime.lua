@@ -220,11 +220,11 @@ end
 ---@field set fun(Farray, integer, integer)
 local Farray = { type = "Farray", set = NoopOperator }
 
-function Farray.open(file, _, _, anchor, length, cache)
+function Farray.open(file, _, anchor, length, cache)
   return setmetatable({
     file = file,
     cache = cache,
-    anchor = anchor or 0,
+    anchor = anchor,
     length = length,
   }, { __index = Farray })
 end
@@ -258,16 +258,12 @@ end
 ---@field set fun(Farray, integer, integer)
 local Marray = { type = "Marray", close = NoopOperator }
 
----@param file file*
----@param default integer[]
----@return Marray
-function Marray.open(file, keep_open, default, anchor, length, buf)
+function Marray.open(_, default, anchor, length, buf)
   local arr
   if length == nil or length ~= 0 then
     arr = { trie = {}, buf = buf, anchor = anchor, buf_len = length }
   else arr = { trie = default }
   end
-  if not keep_open then file:close() end
   return setmetatable(arr, { __index = Marray })
 end
 
@@ -319,8 +315,7 @@ end
 ---@field set fun(Farray, integer, integer)
 local Sarray = { type = "Sarray", close = NoopOperator, set = NoopOperator }
 
-function Sarray.open(file, keep_open, _, anchor, length, buf)
-  if not keep_open then file:close() end
+function Sarray.open(_, _, anchor, length, buf)
   return setmetatable({
     buf = buf,
     anchor = anchor,
@@ -358,16 +353,15 @@ local Datrie = { INITIAL_STATE = 1, ROOT_CHECK = -2 }
 local Iterator = {}
 
 ---@param file file*
----@param keep_open boolean
 ---@param mode? "f"|"r"|"w": default as 'f'
 ---@param anchor integer
 ---@param length integer
 ---@param buffer_or_cache string|LRUCache
 ---@return Datrie
-function Datrie.open(file, keep_open, mode, anchor, length, buffer_or_cache)
+function Datrie.open(file, mode, anchor, length, buffer_or_cache)
   local Array = mode == "r" and Sarray or mode == "w" and Marray or Farray
-  local base = Array.open(file, true, { 1 }, anchor, length, buffer_or_cache)
-  local check = Array.open(file, keep_open, { Datrie.ROOT_CHECK }, anchor + length + 1, length, buffer_or_cache)
+  local base = Array.open(file, { 1 }, anchor, length, buffer_or_cache)
+  local check = Array.open(file, { Datrie.ROOT_CHECK }, anchor + length + 1, length, buffer_or_cache)
   return setmetatable({ base = base, check = check }, { __index = Datrie })
 end
 
@@ -542,6 +536,7 @@ function Datrie:walk(prefix)
 end
 
 function Datrie:rangeQuery(prefix)
+  simeDebug("walk to:", prefix)
   local state = self:walk(prefix)
   return Iterator.new(self, state)
 end
@@ -600,9 +595,9 @@ end
 function Iterator.new(trie, root_state)
   return setmetatable({ trie = trie, root_state = root_state, current_state = root_state, bytes = {} }, { __index = Iterator })
 end
-local NoopIterator = Iterator.new()
 
 function Iterator:move(byte)
+  simeDebug("move to:", string.char(byte), byte, string.char(unpack(self.bytes)))
   if self.current_state == nil then return self end
   self.current_state = self.trie:step(self.current_state, byte)
   self.root_state = self.current_state
@@ -635,6 +630,7 @@ function Iterator:next()
     end
 
     if self.current_state == nil or self.trie:isLeaf(self.current_state) then
+      simeDebug("next state:", self.current_state)
       return self.current_state
     end
   end
@@ -682,7 +678,7 @@ function Dict.new(db_mode, dict_path)
     dict_path = dict_path,
     dict_mode = db_mode,
     page_offset = 0,
-    candidate = NoopIterator,
+    candidate = Iterator.new(),
   }, { __index = Dict })
 end
 
@@ -811,7 +807,8 @@ function Dict:load()
     buffer_or_cache = file:read("*a") or ""
     keys_len = Bytes.parseInt(buffer_or_cache:sub(HEADER_SIZE * 4 + 1, HEADER_SIZE * 4 + 4)) or 0
     value_anchor = HEADER_SIZE + 2 * keys_len + 2
-    values_len = Bytes.parseInt(buffer_or_cache:sub(value_anchor * 4 + 1, (HEADER_SIZE + 2 * keys_len + 2) * 4 + 4)) or 0
+    values_len = Bytes.parseInt(buffer_or_cache:sub(value_anchor * 4 + 1, value_anchor * 4 + 4)) or 0
+    file:close()
   else
     buffer_or_cache = LRUCache.new(file, 128)
     file:seek("set", HEADER_SIZE * 4)
@@ -820,8 +817,8 @@ function Dict:load()
     file:seek("set", value_anchor * 4)
     values_len = Bytes.parseInt(file:read(4)) or 0
   end
-  self.key = Datrie.open(file, true, self.dict_mode, HEADER_SIZE, keys_len, buffer_or_cache)
-  self.value = Datrie.open(file, false, self.dict_mode, value_anchor, values_len, buffer_or_cache)
+  self.key = Datrie.open(file, self.dict_mode, HEADER_SIZE, keys_len, buffer_or_cache)
+  self.value = Datrie.open(file, self.dict_mode, value_anchor, values_len, buffer_or_cache)
   assert(self.key and self.value, "Lookup table open failed.")
 end
 
@@ -1421,6 +1418,7 @@ function Context:loadCandidate(candidate, values)
     local comment = "--" ---@type string?
     if id and not id_set[id] then
       id_set[id] = string.char(unpack(values:getValue(id)))
+      simeDebug("load value:", id_set[id])
       -- TODO: 一个不成熟的编码提示
       comment = #candidate.bytes > 2 and string.char(unpack(candidate.bytes)):sub(1, -3) or nil
     end
