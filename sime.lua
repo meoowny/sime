@@ -890,6 +890,22 @@ function Dict:dump(filename)
   file:close()
 end
 
+function Dict.buildWith(filename, dicts)
+  local set = KeyValueSet.new()
+  if type(dicts) == "string" then
+    set:load(dicts)
+  elseif type(dicts) == "table" then
+    for _, dict in ipairs(dicts) do
+      if type(dict) == "string" then
+        set:load(dict)
+      elseif type(dict) == "table" then
+        set:load(dict[1], dict[2])
+      end
+    end
+  end
+  Dict.new("w"):build(set:build()):dump(filename)
+end
+
 --- Application oriented functions ------------------------------ {{{2
 
 function Dict:reset()
