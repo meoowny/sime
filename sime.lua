@@ -187,7 +187,7 @@ function LRUCache:_remove_node(node)
 end
 
 function LRUCache:check(pos)
-  local page_id = require("bit").rshift(pos, 10)
+  local page_id = bit.rshift(pos, 10)
   local anc = pos * 4 % self.page_size + 1
   local node = self.hashmap[page_id]
   self.ins_counter = self.ins_counter + 1
