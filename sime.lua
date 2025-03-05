@@ -137,22 +137,27 @@ function LRUNode.new(key, value)
 end
 
 ---@class LRUCache
+---@field private file file*
 ---@field private capacity integer
 ---@field private size integer
 ---@field private hashmap table<integer, LRUNode>
 ---@field private head LRUNode
 ---@field private tail LRUNode
+---@field public ins_counter integer
+---@field public page_fault_counter integer
 local LRUCache = { page_size = 4096 }
 LRUCache.__index = LRUCache
 
-function LRUCache.new(capacity)
+function LRUCache.new(file, capacity)
   assert(capacity > 0, "Capacity must be positive")
   local self = setmetatable({
+    file = file,
     capacity = capacity,
     size = 0,
     hashmap = {},
     head = LRUNode.new(nil, nil),
     tail = LRUNode.new(nil, nil),
+    ins_counter = 0, page_fault_counter = 0,
   }, LRUCache)
 
   self.head.next = self.tail
@@ -181,21 +186,18 @@ function LRUCache:_remove_node(node)
   return node
 end
 
-function LRUCache:get(key)
-  local node = self.hashmap[key]
-  if node == nil then return nil end
-  self:_move_to_head(node)
-  return node.value
-end
-
-function LRUCache:set(key, value)
-  local node = self.hashmap[key]
-  if node then
-    node.value = value
-    self:_move_to_head(node)
+function LRUCache:check(pos)
+  local page_id = require("bit").rshift(pos, 10)
+  local anc = pos * 4 % self.page_size + 1
+  local node = self.hashmap[page_id]
+  self.ins_counter = self.ins_counter + 1
+  if node then self:_move_to_head(node)
   else
-    node = LRUNode.new(key, value)
-    self.hashmap[key] = node
+    self.page_fault_counter = self.page_fault_counter + 1
+    self.file:seek("set", page_id * self.page_size)
+    local block = self.file:read(self.page_size)
+    node = LRUNode.new(page_id, block)
+    self.hashmap[page_id] = node
     self:_insert_to_head(node)
     if self.size >= self.capacity then
       local removed = self:_remove_node(self.tail.prev)
@@ -203,46 +205,17 @@ function LRUCache:set(key, value)
     else self.size = self.size + 1
     end
   end
-  return node.value
+  return node.value:sub(anc, anc + 3)
 end
 
 --- Arrays ------------------------------------------------------ {{{1
 --- Farray ------------------------------------------------------ {{{2
 
----@class FileCache
----@field private file file*
----@field private cache LRUCache
----@field public ins_counter integer
----@field public page_fault_counter integer
-local FileCache = { page_size = 4096 }
-FileCache.__index = FileCache
-
-function FileCache.new(file, capacity)
-  return setmetatable({
-    file = file,
-    cache = LRUCache.new(capacity),
-    ins_counter = 0, page_fault_counter = 0,
-  }, FileCache)
-end
-
-function FileCache:check(pos)
-  local page_id = require("bit").rshift(pos, 10)
-  local anc = pos * 4 % self.page_size + 1
-  local block = self.cache:get(page_id)
-  self.ins_counter = self.ins_counter + 1
-  if block == nil then
-    self.page_fault_counter = self.page_fault_counter + 1
-    self.file:seek("set", page_id * self.page_size)
-    block = self.cache:set(page_id, self.file:read(self.page_size))
-  end
-  return block:sub(anc, anc + 3)
-end
-
 ---@class Farray
 ---@field private file file*
 ---@field private anchor integer
 ---@field private length integer?
----@field private cache FileCache
+---@field private cache LRUCache
 ---@field get fun(Farray, integer): integer
 ---@field set fun(Farray, integer, integer)
 local Farray = { type = "Farray", set = NoopOperator }
@@ -262,7 +235,7 @@ end
 
 function Farray:get(key)
   -- print(key, self.cache.page_fault_counter, self.cache.ins_counter, self.cache.page_fault_counter / self.cache.ins_counter, self.cache.cache.size)
-  -- simeDebug(self.anchor + key, self.cache.page_fault_counter, self.cache.ins_counter, self.cache.page_fault_counter / self.cache.ins_counter, self.cache.cache.size)
+  -- simeDebug(self.anchor + key, self.cache.page_fault_counter, self.cache.ins_counter, self.cache.page_fault_counter / self.cache.ins_counter, self.cache.size)
   return Bytes.parseInt(self.cache:check(self.anchor + key)) or 0
 end
 
@@ -388,7 +361,6 @@ local Iterator = {}
 ---@param anchor integer
 ---@param length integer
 ---@param buf string?
----@param cache FileCache
 ---@return Datrie
 function Datrie.open(file, keep_open, mode, anchor, length, buf, cache)
   -- TODO: simplify
@@ -852,7 +824,7 @@ function Dict:load()
     file:seek("set", value_anchor * 4)
     values_len = Bytes.parseInt(file:read(4)) or 0
     if self.dict_mode == "f" then
-      cache = FileCache.new(file, 128)
+      cache = LRUCache.new(file, 128)
     else
       file:seek("set")
       buf = file:read("*a") or ""
