@@ -2,6 +2,10 @@
 local bit = require "bit" -- used for signed 32 bit numbers
 
 --- Utils ------------------------------------------------------- {{{1
+
+local Bytes = {}
+local Utf8 = {}
+
 --- Miscellaneous ----------------------------------------------- {{{2
 
 ---@enum KeyCode
@@ -28,6 +32,32 @@ local function sortAndUniquifyTable(tbl)
   end
   for i = slow + 1, len do
     tbl[i] = nil
+  end
+end
+
+local function hasUncommonChar(word, charset)
+  for _, ch in Utf8.readStr(word) do
+    if not charset[ch] then return true end
+  end
+  return false
+end
+
+local function postponeUncommonWord(tbl, charset)
+  local is_uncommon_word, start = {}, nil
+  for i, word in ipairs(tbl) do
+    is_uncommon_word[i] = hasUncommonChar(word, charset)
+    start = start or is_uncommon_word[i] and i or nil
+  end
+  if not start then return end
+  local len, slow = #tbl, start
+  for fast = start + 1, len do
+    if not is_uncommon_word[fast] then
+      for i = fast - 1, slow, -1 do
+        tbl[i], tbl[i+1] = tbl[i+1], tbl[i]
+        is_uncommon_word[i], is_uncommon_word[i+1] = is_uncommon_word[i+1], is_uncommon_word[i]
+      end
+      slow = slow + 1
+    end
   end
 end
 
@@ -59,8 +89,6 @@ end
 
 local NoopOperator = function() end
 
-local Bytes = {}
-
 ---@param str string
 ---@return integer?
 function Bytes.parseInt(str)
@@ -78,8 +106,6 @@ function Bytes.dumpInt(num)
 end
 
 --- UTF-8 Utils ------------------------------------------------- {{{2
-
-local Utf8 = {}
 
 function Utf8.charLen(str, start)
   local byte = str:byte(start)
@@ -797,7 +823,15 @@ end
 function KeyValueSet:build()
   sortAndUniquifyTable(self.keys)
   sortAndUniquifyTable(self.values)
-  -- TODO: 非常用字词后置
+  if self.opts.common_charset then
+    local set = {}
+    for line in io.lines(self.opts.common_charset) do
+      set[line] = true
+    end
+    for _, tbl in pairs(self.map) do
+      postponeUncommonWord(tbl, set)
+    end
+  end
   return self
 end
 

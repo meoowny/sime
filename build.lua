@@ -27,4 +27,4 @@ buildDict("db/cn.bin", {
   -- "dicts/yulight_tc.words_literature.dict.yaml",
   "dicts/yuhao.symbols.dict.yaml",
   { "dicts/yuhao.extended.dict.yaml", { auto_encode = true } },
-}, { value_first = true, read_from = "..." })
+}, { value_first = true, read_from = "...", common_charset = "dicts/charsets.txt" })
