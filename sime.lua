@@ -867,14 +867,23 @@ function Dict:buildMap(map, key)
   end
 end
 
--- TODO: 用户造词
+-- TODO: 一个不完善的用户造词，在 Engine.newWord 处调用
 function Dict:push(key, value)
   if not (self.key and self.value) then self:load() end
   local value_state = self.value:insert(Datrie.INITIAL_STATE, {value:byte(1, -1)})
   local key_state = self.key:insert(Datrie.INITIAL_STATE, { (key .. ' '):byte(1, -1) })
-  key_state = self.key:insertByte(key_state, #self.key:getChildBytes(key_state))
-  key_state = self.key:insert(key_state, { Bytes.dumpInt(value_state):byte(1, -1) })
-  self.key:markLeaf(key_state)
+  local leaf_byte = 0
+  while true do
+    local leaf_state, byte = self.key:getNextChild(key_state, true, leaf_byte)
+    if leaf_state and self.key:getBase(leaf_state) == value_state then
+      break
+    elseif byte then leaf_byte = byte + 1
+    else
+      key_state = self.key:insertByte(key_state, leaf_byte + 1)
+      key_state = self.key:setLeafBase(key_state, -value_state, true)
+      break
+    end
+  end
 end
 
 function Dict:dump(filename)
@@ -1466,6 +1475,11 @@ end
 
 function Engine:getMenu()
   return self.context.menu
+end
+
+function Engine.newWord(key, value)
+  ChineseState.db:push(key, value)
+  ChineseState.db:dump("test.bin")
 end
 
 --- }}}

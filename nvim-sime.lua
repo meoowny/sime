@@ -4,7 +4,7 @@ local Dict = Sime.Dict
 local KeyValueSet = Sime.KeyValueSet
 local Engine = Sime.Engine
 
-local M = { buf_id = 0, win_id = 0 }
+local M = { buf_id = 0, win_id = 0, buildDict = Dict.buildWith, newWord = Engine.newWord }
 local config = {
   zh = {
     db_path = vim.fn.stdpath('config') .. '/db/zh.bin',
