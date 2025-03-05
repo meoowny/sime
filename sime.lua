@@ -943,14 +943,6 @@ local function NewCandidate(text, comment)
 end
 local EmptyCandidate = NewCandidate()
 
----@class Output
----@field output string?: nil for origin input and '' for empty output, when confirm is true the output is written on the screen
----@field confirm boolean: whether the output should be written.
-
-function NewOutput()
-  return { output = '', confirm = false }
-end
-
 --- Base State -------------------------------------------------- {{{2
 
 ---@class State
@@ -958,10 +950,10 @@ end
 local State = { get_processor = function(_, _) return nil end }
 State.__index = State
 
-function State:process(ctx, input, output)
+function State:process(ctx, input)
   local func = self:get_processor(input) or {}
   local f = func[1] and self[func[1]] or self.normalProcess
-  return f(self, ctx, func.params or input, output)
+  return f(self, ctx, func.params or input)
 end
 
 ---@class EmptyState: State
@@ -979,16 +971,16 @@ local NumberState = setmetatable({}, State)
 local EnglishState = setmetatable({}, State)
 
 -- For output the original input chars
-function State:normalProcess(ctx, _, output)
-  output.output = nil
-  output.confirm = true
+function State:normalProcess(ctx, _)
+  ctx.menu.output = nil
+  ctx.menu.confirm = true
   ctx.menu:reset()
   if self.db then self.db:reset() end
   return self
 end
 
-function State:clear(ctx, _, output)
-  output.confirm = true
+function State:clear(ctx, _)
+  ctx.menu.confirm = true
   ctx.menu:reset()
   if self.db then self.db:reset() end
   return EmptyState
@@ -1005,28 +997,28 @@ function EmptyState:get_processor(input)
   end
 end
 
-function EmptyState:letter(ctx, input, output)
-  return ChineseState:letter(ctx, input, output)
+function EmptyState:letter(ctx, input)
+  return ChineseState:letter(ctx, input)
 end
 
-function EmptyState:number(ctx, input, output)
-  return NumberState:number(ctx, input, output)
+function EmptyState:number(ctx, input)
+  return NumberState:number(ctx, input)
 end
 
-function EmptyState:english(ctx, input, output)
-  return EnglishState:letter(ctx, input, output)
+function EmptyState:english(ctx, input)
+  return EnglishState:letter(ctx, input)
 end
 
-function EmptyState:punct(ctx, input, output)
-  local punct = ctx.punct
-  output.confirm = true
+function EmptyState:punct(ctx, input)
+  local punct, menu = ctx.punct, ctx.menu
+  menu.confirm = true
 
   if type(punct[input]) == 'table' then
     local state = ctx.punc_state[input] or 1
     ctx.punc_state[input] = state % #punct[input] + 1
-    output.output = output.output .. punct[input][state]
+    menu.output = menu.output .. punct[input][state]
   else
-    output.output = output.output .. punct[input]
+    menu.output = menu.output .. punct[input]
   end
   return EmptyState
 end
@@ -1064,10 +1056,10 @@ function ChineseState:get_processor(input)
   end
 end
 
-function ChineseState:letter(ctx, input, output)
+function ChineseState:letter(ctx, input)
   local menu = ctx.menu
   if self.max_code_len > 0 and #menu.input >= self.max_code_len then
-    self:select(ctx, input, output)
+    self:select(ctx, input)
   end
 
   local is_new_input = menu.input == ''
@@ -1084,18 +1076,18 @@ function ChineseState:letter(ctx, input, output)
   return ChineseState
 end
 
-function ChineseState:caps(ctx, input, output)
-  self:select(ctx, input, output)
-  output.output = output.output .. (ctx.switches.use_space and ' ' or '')
-  return EmptyState:english(ctx, input, output)
+function ChineseState:caps(ctx, input)
+  self:select(ctx, input)
+  ctx.menu.output = ctx.menu.output .. (ctx.switches.use_space and ' ' or '')
+  return EmptyState:english(ctx, input)
 end
 
-function ChineseState:punct(ctx, input, output)
-  self:select(ctx, input, output)
-  return EmptyState:punct(ctx, input, output)
+function ChineseState:punct(ctx, input)
+  self:select(ctx, input)
+  return EmptyState:punct(ctx, input)
 end
 
-function ChineseState:select(ctx, input, output)
+function ChineseState:select(ctx, input)
   local selected_cand = ctx.menu:getCandidate(input and input.id)
   -- 无可选项时使键失效
   if selected_cand == nil then
@@ -1103,22 +1095,22 @@ function ChineseState:select(ctx, input, output)
     else selected_cand = EmptyCandidate
     end
   end
-  output.output = output.output .. selected_cand.text
-  return self:clear(ctx, input, output)
+  ctx.menu.output = ctx.menu.output .. selected_cand.text
+  return self:clear(ctx, input)
 end
 
-function ChineseState:backspace(ctx, input, output)
+function ChineseState:backspace(ctx, input)
   if ctx.menu:backspace() then
     self.db.page_offset = 0
     self.db:renewCandidate(ctx)
     return ChineseState
-  else return self:clear(ctx, input, output)
+  else return self:clear(ctx, input)
   end
 end
 
-function ChineseState:enter(ctx, input, output)
-  output.output = ctx.menu.input
-  return self:clear(ctx, input, output)
+function ChineseState:enter(ctx, input)
+  ctx.menu.output = ctx.menu.input
+  return self:clear(ctx, input)
 end
 
 function ChineseState:page(ctx, input, _)
@@ -1142,31 +1134,31 @@ function MacroState:get_processor(input)
   end
 end
 
-function MacroState:slash(ctx, input, output)
-  if ctx.menu.input == '/' then return self:punct(ctx, input, output)
-  else return self:letter(ctx, input, output)
+function MacroState:slash(ctx, input)
+  if ctx.menu.input == '/' then return self:punct(ctx, input)
+  else return self:letter(ctx, input)
   end
 end
 
-function MacroState:letter(ctx, input, _)
+function MacroState:letter(ctx, input)
   ctx.menu.input = ctx.menu.input .. input
   ctx.menu.is_composing = true
   return MacroState
 end
 
-function MacroState:punct(ctx, input, output)
-  self:toEmpty(ctx, input, output)
-  return EmptyState:punct(ctx, input, output)
+function MacroState:punct(ctx, input)
+  self:toEmpty(ctx, input)
+  return EmptyState:punct(ctx, input)
 end
 
-function MacroState:toEmpty(ctx, input, output)
-  output.output = ctx.menu.input:sub(2):gsub('/', ' ')
-  return self:clear(ctx, input, output)
+function MacroState:toEmpty(ctx, input)
+  ctx.menu.output = ctx.menu.input:sub(2):gsub('/', ' ')
+  return self:clear(ctx, input)
 end
 
-function MacroState:backspace(ctx, input, output)
+function MacroState:backspace(ctx, input)
   if ctx.menu:backspace() then return MacroState
-  else return self:clear(ctx, input, output)
+  else return self:clear(ctx, input)
   end
 end
 
@@ -1186,20 +1178,20 @@ function NumberState:number(ctx, input, _)
   return NumberState
 end
 
-function NumberState:confirm(ctx, input, output)
-  output.output = ctx.menu.input
-  return self:clear(ctx, input, output)
+function NumberState:confirm(ctx, input)
+  ctx.menu.output = ctx.menu.input
+  return self:clear(ctx, input)
 end
 
-function NumberState:backspace(ctx, input, output)
+function NumberState:backspace(ctx, input)
   if ctx.menu:backspace() then return NumberState
-  else return self:clear(ctx, input, output)
+  else return self:clear(ctx, input)
   end
 end
 
-function NumberState:normalProcess(ctx, input, output)
-  self:confirm(ctx, input, output)
-  return EmptyState:process(ctx, input, output)
+function NumberState:normalProcess(ctx, input)
+  self:confirm(ctx, input)
+  return EmptyState:process(ctx, input)
 end
 
 --- English State ----------------------------------------------- {{{2
@@ -1240,39 +1232,39 @@ function EnglishState:letter(ctx, input, _)
   return EnglishState
 end
 
-function EnglishState:select(ctx, input, output)
+function EnglishState:select(ctx, input)
   local selected_cand = ctx.menu:getCandidate(input and input.id)
   if selected_cand == nil then
     if not ctx.switches.ignore_mismatch then selected_cand = NewCandidate(ctx.menu.input)
     else selected_cand = EmptyCandidate
     end
   end
-  output.output = output.output .. selected_cand.text
-  return self:clear(ctx, input, output)
+  ctx.menu.output = ctx.menu.output .. selected_cand.text
+  return self:clear(ctx, input)
 end
 
-function EnglishState:confirm(ctx, input, output)
-  self:select(ctx, input, output)
-  output.output = output.output .. (ctx.switches.use_space and ' ' or '')
+function EnglishState:confirm(ctx, input)
+  self:select(ctx, input)
+  ctx.menu.output = ctx.menu.output .. (ctx.switches.use_space and ' ' or '')
   return EmptyState
 end
 
-function EnglishState:enter(ctx, input, output)
-  output.output = ctx.menu.input
-  return self:clear(ctx, input, output)
+function EnglishState:enter(ctx, input)
+  ctx.menu.output = ctx.menu.input
+  return self:clear(ctx, input)
 end
 
-function EnglishState:backspace(ctx, input, output)
+function EnglishState:backspace(ctx, input)
   if ctx.menu:backspace() then
     self.db:renewCandidate(ctx, ctx.menu.input:lower())
     return EnglishState
-  else return self:clear(ctx, input, output)
+  else return self:clear(ctx, input)
   end
 end
 
-function EnglishState:normalProcess(ctx, input, output)
-  self:select(ctx, input, output)
-  return EmptyState:process(ctx, input, output)
+function EnglishState:normalProcess(ctx, input)
+  self:select(ctx, input)
+  return EmptyState:process(ctx, input)
 end
 
 function EnglishState:navigate(ctx, input, _)
@@ -1292,6 +1284,8 @@ end
 ---@field selected_candidate integer
 ---@field display Candidate[]: items to be displayed, include items to be selected and input chars.
 ---@field is_composing boolean
+---@field output string?: nil for origin input and '' for empty output, when confirm is true the output is written on the screen
+---@field confirm boolean: whether the output should be written.
 local Menu = {}
 
 function Menu.new()
@@ -1300,7 +1294,13 @@ function Menu.new()
     is_composing = false,
     selected_candidate = 1,
     display = {},
+    output = '',
+    confirm = false,
   }, { __index = Menu })
+end
+
+function Menu:resetOutput()
+  self.output, self.confirm = '', false
 end
 
 function Menu:reset()
@@ -1443,11 +1443,9 @@ function Engine.new(user_config)
 end
 
 ---@param input string
----@return Output
 function Engine:processKey(input)
-  local output = NewOutput()
-  self.state = self.state:process(self.context, input, output)
-  return output
+  self.context.menu:resetOutput()
+  self.state = self.state:process(self.context, input)
 end
 
 function Engine:getMenu()
@@ -1465,15 +1463,15 @@ if arg[1] or not vim.fn then
       zh = {db_path = arg[3] or "db/zh.bin", db_mode="f"},
       en = {db_path = arg[4] or "db/en.bin", db_mode="f"},
     })
-    local result = ""
+    local menu, result = im:getMenu(), ""
     for ch in arg[2]:gmatch(".") do
-      local output = im:processKey(ch)
-      if output.confirm then
-        result = result .. (output.output or ch)
+      im:processKey(ch)
+      if menu.confirm then
+        result = result .. (menu.output or ch)
       end
     end
 
-    local display = im:getMenu().display
+    local display = menu.display
     if #display == 0 then print(result) end
     for _, cand in ipairs(display) do
       print(result .. cand.text)

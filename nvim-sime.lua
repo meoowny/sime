@@ -72,12 +72,13 @@ end
 local function handler(im, input, keycode)
   local ch = keycode or input
   return function()
-    local output = im:processKey(ch)
+    im:processKey(ch)
+    local menu = im:getMenu()
     vim.schedule(function()
-      set_candidates_win(im:getMenu())
+      set_candidates_win(menu)
     end)
-    if output.confirm then
-      return output.output or input
+    if menu.confirm then
+      return menu.output or input
     end
   end
 end
