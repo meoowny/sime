@@ -19,11 +19,12 @@ print("Building Test Chinese dict...")
 buildDict("db/cn.bin", {
   { "dicts/yulight_sc.quick.dict.yaml", { key_first = false, read_from = "..." } },
   { "dicts/yulight.full.dict.yaml",     { key_first = false, read_from = "..." } },
+  { "dicts/yulight.ext_full.dict.yaml", { key_first = false, read_from = "..." } },
   { "dicts/yuhao.private.dict.yaml",    { key_first = false, read_from = "...", auto_encode = true } },
   { "dicts/yulight_sc.words.dict.yaml", { key_first = false, read_from = "..." } },
   { "dicts/yulight_tc.words.dict.yaml", { key_first = false, read_from = "..." } },
-  -- {"dicts/yulight_sc.words_literature.dict.yaml", { key_first = false, read_from = "..." }},
-  -- {"dicts/yulight_tc.words_literature.dict.yaml", { key_first = false, read_from = "..." }},
+  -- { "dicts/yulight_sc.words_literature.dict.yaml", { key_first = false, read_from = "..." } },
+  -- { "dicts/yulight_tc.words_literature.dict.yaml", { key_first = false, read_from = "..." } },
   { "dicts/yuhao.symbols.dict.yaml",    { key_first = false, read_from = "..." } },
   { "dicts/yuhao.extended.dict.yaml",   { key_first = false, read_from = "...", auto_encode = true } },
 })
