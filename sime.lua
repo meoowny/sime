@@ -1092,8 +1092,8 @@ function ChineseState:get_processor(input)
   elseif input == ';' then return { 'select', params = { id = 2 } }
   elseif input == '\'' then return { 'select', params = { id = 3 } }
   elseif input == KeyCode.Tab then return { 'select', params = { id = 4 } }
-  elseif input == '[' then return { 'page', params = { isUp = false } }
-  elseif input == ']' then return { 'page', params = { isUp = true } }
+  elseif input == '[' then return { 'page', params = { is_up = false } }
+  elseif input == ']' then return { 'page', params = { is_up = true } }
   elseif input == KeyCode.Cr then return { 'enter' }
   elseif input == KeyCode.Esc then return { 'clear' }
   elseif input == KeyCode.Delete then return { 'backspace' }
@@ -1163,7 +1163,7 @@ function ChineseState:enter(ctx, input, output)
 end
 
 function ChineseState:page(ctx, input, _)
-  self.db:page(ctx, not input or input.isUp)
+  self.db:page(ctx, not input or input.is_up)
   return ChineseState
 end
 
@@ -1261,8 +1261,8 @@ function EnglishState:get_processor(input)
   elseif input == KeyCode.Delete then return { 'backspace' }
   elseif input == KeyCode.Up then return { 'navigate', params = { is_forward = false } }
   elseif input == KeyCode.Down then return { 'navigate', params = { is_forward = true } }
-  elseif input == '[' then return { 'page', params = { isUp = false } }
-  elseif input == ']' then return { 'page', params = { isUp = true } }
+  elseif input == '[' then return { 'page', params = { is_up = false } }
+  elseif input == ']' then return { 'page', params = { is_up = true } }
   end
 end
 
@@ -1322,7 +1322,7 @@ function EnglishState:navigate(ctx, input, _)
 end
 
 function EnglishState:page(ctx, input, _)
-  self.db:page(ctx, not input or input.isUp)
+  self.db:page(ctx, not input or input.is_up)
   return EnglishState
 end
 
