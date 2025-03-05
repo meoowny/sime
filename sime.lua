@@ -220,7 +220,7 @@ end
 ---@field set fun(Farray, integer, integer)
 local Farray = { type = "Farray", set = NoopOperator }
 
-function Farray.open(file, _, _, anchor, length, _, cache)
+function Farray.open(file, _, _, anchor, length, cache)
   return setmetatable({
     file = file,
     cache = cache,
@@ -234,8 +234,7 @@ function Farray:close()
 end
 
 function Farray:get(key)
-  -- print(key, self.cache.page_fault_counter, self.cache.ins_counter, self.cache.page_fault_counter / self.cache.ins_counter, self.cache.cache.size)
-  -- simeDebug(self.anchor + key, self.cache.page_fault_counter, self.cache.ins_counter, self.cache.page_fault_counter / self.cache.ins_counter, self.cache.size)
+  simeDebug("try get:", self.anchor + key, self.cache.page_fault_counter, self.cache.ins_counter, self.cache.page_fault_counter / self.cache.ins_counter, self.cache.size)
   return Bytes.parseInt(self.cache:check(self.anchor + key)) or 0
 end
 
@@ -252,6 +251,9 @@ end
 
 ---@class Marray
 ---@field private trie integer[]
+---@field private anchor integer?
+---@field private buf_len integer?
+---@field private buf string?
 ---@field get fun(Farray, integer): integer
 ---@field set fun(Farray, integer, integer)
 local Marray = { type = "Marray", close = NoopOperator }
@@ -355,24 +357,17 @@ local Datrie = { INITIAL_STATE = 1, ROOT_CHECK = -2 }
 ---@field private bytes integer[]
 local Iterator = {}
 
----@param file file*?
+---@param file file*
 ---@param keep_open boolean
 ---@param mode? "f"|"r"|"w": default as 'f'
 ---@param anchor integer
 ---@param length integer
----@param buf string?
+---@param buffer_or_cache string|LRUCache
 ---@return Datrie
-function Datrie.open(file, keep_open, mode, anchor, length, buf, cache)
-  -- TODO: simplify
-  local Array, default_path
-  if mode == "r" then
-    Array = Sarray
-  else
-    Array = mode == "w" and Marray or Farray
-    default_path = "db"
-  end
-  local base = Array.open(file or default_path, true, { 1 }, anchor, length, buf, cache)
-  local check = Array.open(file or default_path, keep_open, { Datrie.ROOT_CHECK }, anchor + length + 1, length, buf, cache)
+function Datrie.open(file, keep_open, mode, anchor, length, buffer_or_cache)
+  local Array = mode == "r" and Sarray or mode == "w" and Marray or Farray
+  local base = Array.open(file, true, { 1 }, anchor, length, buffer_or_cache)
+  local check = Array.open(file, keep_open, { Datrie.ROOT_CHECK }, anchor + length + 1, length, buffer_or_cache)
   return setmetatable({ base = base, check = check }, { __index = Datrie })
 end
 
@@ -809,29 +804,24 @@ local HEADER_SIZE = 4
 
 ---@private
 function Dict:load()
-  local file = io.open(self.dict_path or "trie.bin", "rb")
-  local buf, cache, keys_len, values_len, value_anchor
-  if self.dict_mode == "r" then
-    buf = file and file:read("*a") or ""
-    keys_len = Bytes.parseInt(buf:sub(HEADER_SIZE * 4 + 1, HEADER_SIZE * 4 + 4)) or 0
+  local file = io.open(self.dict_path or "trie.bin", "rb") or io.tmpfile()
+  assert(file, "Cannot open file and tmpfile")
+  local buffer_or_cache, keys_len, values_len, value_anchor
+  if self.dict_mode == "r" or self.dict_mode == "w" then
+    buffer_or_cache = file:read("*a") or ""
+    keys_len = Bytes.parseInt(buffer_or_cache:sub(HEADER_SIZE * 4 + 1, HEADER_SIZE * 4 + 4)) or 0
     value_anchor = HEADER_SIZE + 2 * keys_len + 2
-    values_len = Bytes.parseInt(buf:sub(value_anchor * 4 + 1, (HEADER_SIZE + 2 * keys_len + 2) * 4 + 4)) or 0
+    values_len = Bytes.parseInt(buffer_or_cache:sub(value_anchor * 4 + 1, (HEADER_SIZE + 2 * keys_len + 2) * 4 + 4)) or 0
   else
-    file = file or io.tmpfile()
+    buffer_or_cache = LRUCache.new(file, 128)
     file:seek("set", HEADER_SIZE * 4)
     keys_len = Bytes.parseInt(file:read(4)) or 0
     value_anchor = HEADER_SIZE + 2 * keys_len + 2
     file:seek("set", value_anchor * 4)
     values_len = Bytes.parseInt(file:read(4)) or 0
-    if self.dict_mode == "f" then
-      cache = LRUCache.new(file, 128)
-    else
-      file:seek("set")
-      buf = file:read("*a") or ""
-    end
   end
-  self.key = Datrie.open(file, true, self.dict_mode, HEADER_SIZE, keys_len, buf, cache)
-  self.value = Datrie.open(file, false, self.dict_mode, value_anchor, values_len, buf, cache)
+  self.key = Datrie.open(file, true, self.dict_mode, HEADER_SIZE, keys_len, buffer_or_cache)
+  self.value = Datrie.open(file, false, self.dict_mode, value_anchor, values_len, buffer_or_cache)
   assert(self.key and self.value, "Lookup table open failed.")
 end
 
