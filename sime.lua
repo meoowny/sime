@@ -689,14 +689,16 @@ end
 ---@field values string[]
 ---@field map table<string, string[]>
 ---@field reverse_map table<string, string>
+---@field opts table<string, any>
 local KeyValueSet = {}
 
-function KeyValueSet.new()
+function KeyValueSet.new(opts)
   return setmetatable({
     keys = {},
     values = {},
     map = {},
     reverse_map = {},
+    opts = opts or {},
   }, { __index = KeyValueSet })
 end
 
@@ -734,10 +736,10 @@ function KeyValueSet:pushLine(line, skipped_head, opts)
   local item1 = iter()
   local item2 = iter()
   if item1 == nil or item2 == nil then
-    if item1 ~= nil and opts and opts.auto_encode then
+    if item1 ~= nil and opts.auto_encode then
       self:push(self:encode(item1), item1)
     end
-  elseif opts and not opts.key_first then
+  elseif opts.value_first then
     -- TODO: handle_key 为临时选项，待重新设计调整
     if opts.handle_key then
       item2 = item2:gsub("%L+", function(s) return s:lower() end)
@@ -756,7 +758,11 @@ function KeyValueSet:pushLine(line, skipped_head, opts)
 end
 
 function KeyValueSet:load(filename, opts)
-  local skiped_head = not (opts and opts.read_from)
+  opts = opts or {}
+  for k, v in pairs(self.opts) do
+    opts[k] = opts[k] or v
+  end
+  local skiped_head = not opts.read_from
   for line in io.lines(filename) do
     skiped_head = self:pushLine(line, skiped_head, opts)
   end
@@ -791,6 +797,7 @@ end
 function KeyValueSet:build()
   sortAndUniquifyTable(self.keys)
   sortAndUniquifyTable(self.values)
+  -- TODO: 非常用字词后置
   return self
 end
 
@@ -899,8 +906,8 @@ function Dict:dump(filename)
   file:close()
 end
 
-function Dict.buildWith(filename, dicts)
-  local set = KeyValueSet.new()
+function Dict.buildWith(filename, dicts, opts)
+  local set = KeyValueSet.new(opts)
   if type(dicts) == "string" then
     set:load(dicts)
   elseif type(dicts) == "table" then
