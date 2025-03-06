@@ -758,27 +758,29 @@ function KeyValueSet:pushLine(line, skipped_head, opts)
     return line == opts.read_from
   elseif line:match("^#") then return true
   end
-  local iter = line:gmatch("[^\t]+")
-  local item1 = iter()
-  local item2 = iter()
-  if item1 == nil or item2 == nil then
-    if item1 ~= nil and opts.auto_encode then
-      self:push(self:encode(item1), item1)
+  local text, code, weight, stem, other = Dict.getColumns(line:gmatch("[^\t]+"), opts.columns)
+  _, _ = weight, other -- TODO: 权重、其他
+  if text == nil or code == nil then
+    if text ~= nil and opts.auto_encode then
+      self:push(self:encode(text), text)
     end
-  elseif opts.value_first then
-    -- TODO: handle_key 为临时选项，待重新设计调整
-    if opts.handle_key then
-      item2 = item2:gsub("%L+", function(s) return s:lower() end)
-      local alpha_item = item2:gsub("[^a-zA-Z0-9]", "")
-      if alpha_item ~= item2 then
-        self:push(alpha_item, item1)
+  elseif opts.algebra then
+    local codes = { code }
+    for _, algebra in ipairs(opts.algebra) do
+      for _ = 1, #codes do
+        local c = table.remove(codes, 1)
+        for new_code in algebra(c) do
+          table.insert(codes, new_code)
+        end
       end
     end
-    self:updateReverse(item2, item1)
-    self:push(item2, item1)
+    for _, c in ipairs(codes) do
+      self:updateReverse(stem or c, text)
+      self:push(c, text)
+    end
   else
-    self:updateReverse(item1, item2)
-    self:push(item1, item2)
+    self:updateReverse(stem or code, text)
+    self:push(code, text)
   end
   return true
 end
@@ -789,6 +791,7 @@ function KeyValueSet:load(filename, opts)
     opts[k] = opts[k] or v
   end
   local skiped_head = not opts.read_from
+  opts.columns = opts.columns or { "code", "text" }
   for line in io.lines(filename) do
     skiped_head = self:pushLine(line, skiped_head, opts)
   end
@@ -940,6 +943,8 @@ function Dict:dump(filename)
   file:close()
 end
 
+--- Build Tools ------------------------------------------------- {{{2
+
 function Dict.buildWith(filename, dicts, opts)
   local set = KeyValueSet.new(opts)
   if type(dicts) == "string" then
@@ -954,6 +959,75 @@ function Dict.buildWith(filename, dicts, opts)
     end
   end
   Dict.new("w"):build(set:build()):dump(filename)
+end
+
+function Dict.getColumns(iter, order)
+  local columns = {}
+  for _, name in ipairs(order) do
+    columns[name] = iter()
+  end
+  -- 文字、编码、权重、造词码、其他
+  return columns.text, columns.code, columns.weight, columns.stem, columns.other
+end
+
+-- 处理码表中的码，code(pattern) -> new code(repl)
+-- fuzz 和 abbrev 不予实现
+function Dict.xform(pattern, repl)
+  return function(code)
+    local not_consumed = true
+    return function()
+      if not_consumed then
+        not_consumed = false
+        return code:gsub(pattern, repl)
+      end
+    end
+  end
+end
+
+function Dict.derive(pattern, repl)
+  return function(code)
+    local i = 0
+    return function()
+      i = i + 1
+      if i == 1 then
+        return code
+      elseif i == 2 then
+        local new_code = code:gsub(pattern, repl)
+        return new_code ~= code and new_code or nil
+      end
+    end
+  end
+end
+
+function Dict.xlit(pattern, repl)
+  local map, repl_iter = {}, repl:gmatch(".")
+  for char in pattern:gmatch(".") do
+    map[char] = repl_iter()
+  end
+  return function(code)
+    local not_consumed = true
+    return function()
+      if not_consumed then
+        not_consumed = false
+        for p, r in pairs(map) do
+          code = code:gsub(p, r)
+        end
+        return code
+      end
+    end
+  end
+end
+
+function Dict.erase(pattern)
+  return function(code)
+    local not_consumed = true
+    return function()
+      if not_consumed then
+        not_consumed = false
+        return not code:match(pattern) and code or nil
+      end
+    end
+  end
 end
 
 --- Application oriented functions ------------------------------ {{{2

@@ -12,10 +12,10 @@ A simple input method with datrie based on file IO, instead of loading into memo
     - [x] 可基于码表进行转换
     - [ ] OpenCC
 - [ ] 斜杠宏
-- [ ] 词组自动编码
-    - [ ] 扩展词表
+- [x] 词组自动编码
+    - [x] 扩展词表
         - [x] 基本加载框架
-        - [ ] 重新设计加载选项
+        - [x] 重新设计加载选项
     - [x] UTF-8 码长计算与字符拆分
     - [x] 临时反查（仅为部分字设计）
 - [x] 数字输入
