@@ -972,16 +972,22 @@ end
 
 -- 处理码表中的码，code(pattern) -> new code(repl)
 -- fuzz 和 abbrev 不予实现
-function Dict.xform(pattern, repl)
+local function generateOnceAlgebra(handler)
   return function(code)
     local not_consumed = true
     return function()
       if not_consumed then
         not_consumed = false
-        return code:gsub(pattern, repl)
+        return handler(code)
       end
     end
   end
+end
+
+function Dict.xform(pattern, repl)
+  return generateOnceAlgebra(function(code)
+    return code:gsub(pattern, repl)
+  end)
 end
 
 function Dict.derive(pattern, repl)
@@ -1004,30 +1010,18 @@ function Dict.xlit(pattern, repl)
   for char in pattern:gmatch(".") do
     map[char] = repl_iter()
   end
-  return function(code)
-    local not_consumed = true
-    return function()
-      if not_consumed then
-        not_consumed = false
-        for p, r in pairs(map) do
-          code = code:gsub(p, r)
-        end
-        return code
-      end
+  return generateOnceAlgebra(function(code)
+    for p, r in pairs(map) do
+      code = code:gsub(p, r)
     end
-  end
+    return code
+  end)
 end
 
 function Dict.erase(pattern)
-  return function(code)
-    local not_consumed = true
-    return function()
-      if not_consumed then
-        not_consumed = false
-        return not code:match(pattern) and code or nil
-      end
-    end
-  end
+  return generateOnceAlgebra(function(code)
+    return not code:match(pattern) and code or nil
+  end)
 end
 
 --- Application oriented functions ------------------------------ {{{2
