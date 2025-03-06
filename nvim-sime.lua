@@ -94,10 +94,10 @@ function M.setup(user_config)
 
   vim.api.nvim_set_hl(0, "SimeSelected", {fg = "#66ccff"})
   for i = 33, 126 do -- keymap set: all puncs and letters
-    vim.keymap.set('l', string.char(i), handler(im, string.char(i)), { expr = true })
+    vim.keymap.set('l', string.char(i), handler(im, string.char(i)), { expr = true, remap = true })
   end
   for k, v in pairs(convert) do
-    vim.keymap.set('l', k, handler(im, k, v), { expr = true })
+    vim.keymap.set('l', k, handler(im, k, v), { expr = true, remap = true })
   end
 end
 
