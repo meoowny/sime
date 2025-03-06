@@ -15,8 +15,21 @@ dict.buildWith("db/br.bin", {
 }, {
   columns = { "text", "code" },
   algebra = {
-    dict.xform(".+", string.lower),
+    -- 符号派生
+    dict.derive("%+", "plus"),
+    dict.derive("%.", "dot"),
+    dict.derive("@", "at"),
+    dict.derive("-", "hyphen"),
+    dict.derive("#", "hash"),
+    dict.derive("#", "number"),
+    dict.derive("#", "sharp"),
+    dict.derive("/", "slash"),
+    dict.derive("&", "and"),
+    dict.derive("%%", "percent"),
+      -- 转小写，去除所有非字母/数字开头的词和词中间的非字母/数字符号
     dict.derive("[^a-zA-Z0-9]", ""),
+    dict.erase("^[^a-zA-Z0-9].+$"),
+    dict.xform(".+", string.lower),
   }
 })
 
