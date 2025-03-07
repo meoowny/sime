@@ -35,6 +35,7 @@ dict.buildWith("db/en.bin", {
 
 print("Building Test Chinese dict...")
 dict.buildWith("db/zh.bin", {
+  "dicts/yulight_sc.quick_patch.dict.yaml",
   "dicts/yulight_sc.quick.dict.yaml",
   "dicts/yulight.full.dict.yaml",
   "dicts/yulight.ext_full.dict.yaml",
