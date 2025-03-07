@@ -26,7 +26,7 @@ dict.buildWith("db/en.bin", {
     dict.derive("/", "slash"),
     dict.derive("&", "and"),
     dict.derive("%%", "percent"),
-      -- 转小写，去除所有非字母/数字开头的词和词中间的非字母/数字符号
+    -- 转小写，去除所有非字母/数字开头的词和词中间的非字母/数字符号
     dict.derive("[^a-zA-Z0-9]", ""),
     dict.erase("^[^a-zA-Z0-9].+$"),
     dict.xform(".+", string.lower),
