@@ -1,3 +1,7 @@
+define vw
+	nvim -V1 -es -i NONE +"$(1) | wq"
+endef
+
 all: package
 
 lite: dist/sime.lua db/zh.bin db/en.bin db/br.bin db/cn.bin
@@ -22,11 +26,4 @@ dist/sime.lua: dist-sime
 
 dist-sime: sime.lua nvim-sime.lua dist/
 	cat sime.lua nvim-sime.lua > dist/sime.lua
-	nvim -V1 -es -i NONE +"/^return {/ | d 16 | wq" dist/sime.lua
-	#
-	nvim -V1 -es -i NONE +"execute 'g/^\s*--/d' | execute 'g/^$$/d' | wq" dist/sime.lua
-	#
-	nvim -V1 -es -i NONE +"/^local function simeDebug(\.\.\.)/ | d 8 | wq" dist/sime.lua
-	#
-	nvim -V1 -es -i NONE +"execute 'g/simeDebug/d' | wq" dist/sime.lua
-	#
+	$(call vw,/^return {/ | d 16 | execute 'g/^\s*--/d' | execute 'g/^$$/d' | /^local function simeDebug(\.\.\.)/ | d 8 | execute 'g/simeDebug/d') dist/sime.lua
