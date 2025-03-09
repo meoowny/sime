@@ -880,7 +880,7 @@ function Dict:build(key_value)
   end
   print("building keys...")
   for _, key in ipairs(key_value.keys) do
-    self:buildMap(key_value.map, key)
+    self:buildMap(key_value.map[key], key)
   end
   return self
 end
@@ -892,7 +892,7 @@ function Dict:asyncBuildStep(key_value, timer, callback)
   end, function()
     print("building keys...")
     timer:start(0, 0, asyncIpairsStep(key_value.keys, timer, function(_, key)
-      self:buildMap(key_value.map, key)
+      self:buildMap(key_value.map[key], key)
     end, callback))
   end)
 end
@@ -900,7 +900,7 @@ end
 function Dict:buildMap(map, key)
   local key_state = self.key:insert(Datrie.INITIAL_STATE, { (key .. ' '):byte(1, -1) })
   local value_set = {}
-  for i, value in ipairs(map[key]) do
+  for i, value in ipairs(map) do
     local value_state = self.value:walk(value)
     if value_state and not value_set[value_state] then
       value_set[value_state] = true
@@ -941,6 +941,7 @@ function Dict:dump(filename)
   self.value:dump(file)
   file:write("END") -- replace with checksum or CRC code
   file:close()
+  print(("Dumped to %s!"):format(filename))
 end
 
 --- Build Tools ------------------------------------------------- {{{2
