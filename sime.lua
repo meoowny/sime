@@ -687,7 +687,6 @@ end
 --- 1. Dict Loader ---------------------------------------------- {{{1
 
 ---@class Dict
----@field private meta_info table<string, any>
 ---@field private key Datrie?
 ---@field private value Datrie?
 ---@field private dict_path string
@@ -699,14 +698,13 @@ local Dict = {}
 ---@param db_mode "f"|"r"|"w"
 ---@param dict_path string?
 ---@return Dict
-function Dict.new(db_mode, dict_path, meta_info)
+function Dict.new(db_mode, dict_path)
   -- lazy loading
   return setmetatable({
     dict_path = dict_path,
     dict_mode = db_mode,
     page_offset = 0,
     candidate = Iterator.new(),
-    meta_info = meta_info or {}, -- TODO: override by read header
   }, { __index = Dict })
 end
 
@@ -837,20 +835,6 @@ function KeyValueSet:build()
       postponeUncommonWord(tbl, set)
     end
   end
-  if self.opts.trie_num then
-    for _, key in ipairs(self.keys) do
-      local value_set = {}
-      local i = 0
-      for _, value in ipairs(self.map[key]) do
-        if not value_set[value] then
-          i = i + 1
-          value_set[value] = true
-          table.insert(self.values, key .. '\t' .. string.char(i))
-        end
-      end
-    end
-  end
-  sortAndUniquifyTable(self.values)
   return self
 end
 
@@ -878,11 +862,7 @@ function Dict:load()
     values_len = Bytes.parseInt(file:read(4)) or 0
   end
   self.key = Datrie.open(file, self.dict_mode, HEADER_SIZE, keys_len, buffer_or_cache)
-  if self.meta_info.trie_num then
-    self.value = self.key
-  else
-    self.value = Datrie.open(file, self.dict_mode, value_anchor, values_len, buffer_or_cache)
-  end
+  self.value = Datrie.open(file, self.dict_mode, value_anchor, values_len, buffer_or_cache)
   assert(self.key and self.value, "Lookup table open failed.")
 end
 
@@ -918,13 +898,7 @@ function Dict:asyncBuildStep(key_value, timer, callback)
 end
 
 function Dict:buildMap(map, key)
-  local key_state
-  if self.meta_info.trie_num then
-    key_state = self.key:walk(key .. '\t')
-  else
-    key_state = self.key:insert(Datrie.INITIAL_STATE, { (key .. '\t'):byte(1, -1) })
-  end
-  assert(key_state, "Key not found")
+  local key_state = self.key:insert(Datrie.INITIAL_STATE, { (key .. ' '):byte(1, -1) })
   local value_set = {}
   for i, value in ipairs(map) do
     local value_state = self.value:walk(value)
@@ -941,7 +915,7 @@ end
 function Dict:push(key, value)
   if not (self.key and self.value) then self:load() end
   local value_state = self.value:insert(Datrie.INITIAL_STATE, {value:byte(1, -1)})
-  local key_state = self.key:insert(Datrie.INITIAL_STATE, { (key .. '\t'):byte(1, -1) })
+  local key_state = self.key:insert(Datrie.INITIAL_STATE, { (key .. ' '):byte(1, -1) })
   local leaf_byte = 0
   while true do
     local leaf_state, byte = self.key:getNextChild(key_state, true, leaf_byte)
@@ -960,18 +934,11 @@ function Dict:dump(filename)
   if not (self.key and self.value) then self:load() end
   local file = io.open(filename or "trie.bin", "wb")
   if file == nil then return end
-  local header
-  if self.meta_info.trie_num then
-    header = "DA\x00\x01U8\x41\x00ssssssss"
-  else
-    header = "DA\x00\x01U8\x42\x00ssssssss"
-  end
+  local header = "DA\x00\x01U8\x42\x00ssssssss"
   assert(#header == HEADER_SIZE * 4, "Invalid header!")
   file:write(header)
   self.key:dump(file)
-  if not self.meta_info.trie_num then
-    self.value:dump(file)
-  end
+  self.value:dump(file)
   file:write("END") -- replace with checksum or CRC code
   file:close()
   print(("Dumped to %s!"):format(filename))
@@ -992,7 +959,7 @@ function Dict.buildWith(filename, dicts, opts)
       end
     end
   end
-  Dict.new("w", nil, {trie_num = opts and opts.trie_num or nil}):build(set:build()):dump(filename)
+  Dict.new("w"):build(set:build()):dump(filename)
 end
 
 function Dict.getColumns(iter, order)
