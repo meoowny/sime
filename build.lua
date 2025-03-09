@@ -5,7 +5,7 @@ print("Building Chinese dict...")
 dict.buildWith("db/cn.bin", "dicts/new-yulight.txt")
 
 print("Building English dict...")
-dict.buildWith("db/br.bin", "dicts/total.txt")
+dict.buildWith("db/br.bin", "dicts/total.txt", {trie_num = 1})
 
 print("Building Test English dict...")
 dict.buildWith("db/en.bin", {
@@ -30,7 +30,8 @@ dict.buildWith("db/en.bin", {
     dict.derive("[^a-zA-Z0-9]", ""),
     dict.erase("^[^a-zA-Z0-9].+$"),
     dict.xform(".+", string.lower),
-  }
+  },
+  trie_num = 1,
 })
 
 print("Building Test Chinese dict...")
