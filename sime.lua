@@ -1624,7 +1624,7 @@ end
 if arg[1] or not vim.fn then
   if #arg >= 3 and ("dump"):match(arg[1]) then
     print("building key-value set...")
-    Dict.new("w"):build(KeyValueSet.new():load(arg[2]):build()):dump(arg[3])
+    dict.buildWith(arg[2], arg[3])
   elseif arg[2] and ("translate"):match(arg[1]) then
     local im = Engine.new({
       zh = {db_path = arg[3] or "db/zh.bin", db_mode="f"},
