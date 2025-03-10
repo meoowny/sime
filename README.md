@@ -31,6 +31,7 @@ A simple input method with datrie based on file IO, instead of loading into memo
     - [x] 文件头树数为 1 时，表示 key 和 value 合并，完成后更新一下版本号
     - [x] 对应地，Dict 添加 meta 属性，调用 new 方法时传入相关配置
 - [ ] 文件头添加 XXHash 后可以作为词典管理的键值
+- [ ] 词典转换为文本文件
 
 提供 status 方法，提供 is_active 属性
 session 管理(one usage: for close method)
