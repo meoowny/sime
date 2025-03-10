@@ -1269,15 +1269,42 @@ function MacroState:get_processor(input)
   end
 end
 
+local function parseMacroCommand(input)
+  local iter = input:gmatch("[^/]+")
+  local cmd = iter()
+  local args = {}
+  while true do
+    local arg = iter()
+    if not arg then break end
+    table.insert(args, arg)
+  end
+  return cmd, args
+end
+
 function MacroState:slash(ctx, input)
   if ctx.menu.input == '/' then return self:punct(ctx, input)
   else return self:letter(ctx, input)
   end
 end
 
+-- TODO: not easy to design how to confirm operation, may need to refactor
+-- the project first.
+MacroState.macros = {
+  set = function(ctx, args)
+    local i = 0
+    for k, v in pairs(ctx.switches) do
+      i = i + 1
+      ctx.menu.display[i] = NewCandidate(k, tostring(v))
+    end
+  end,
+}
 function MacroState:letter(ctx, input)
   ctx.menu.input = ctx.menu.input .. input
   ctx.menu.is_composing = true
+  local cmd, args = parseMacroCommand(ctx.menu.input:sub(2))
+  if self.macros[cmd] then
+    self.macros[cmd](ctx, args)
+  end
   return MacroState
 end
 
