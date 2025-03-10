@@ -2,6 +2,7 @@
 *.base
 *.check
 *.tar.gz
+*.log
 dist/
 db/
 chart/
