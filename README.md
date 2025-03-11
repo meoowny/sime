@@ -108,6 +108,9 @@ vim.mpack vim.json
 - 配置解析
 - 远程调用（gRPC，或 Nvim 内置的 MsgPack）
 
+远程调用还可以考虑自己实现一套简单的协议，用 luv 提供的 TCP 相关接口。
+socket 编程以实践计网内容。
+
 ## 一些链接
 
 https://github.com/ziglana/gRPC-zig
