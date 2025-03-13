@@ -691,7 +691,6 @@ end
 ---@field private value Datrie?
 ---@field private dict_path string
 ---@field private dict_mode "f"|"r"|"w"
----@field page_offset integer: work with display and candidate, which range of candidate items will be displayed
 ---@field candidate DatrieIterator: all output items
 local Dict = {}
 
@@ -703,7 +702,6 @@ function Dict.new(db_mode, dict_path)
   return setmetatable({
     dict_path = dict_path,
     dict_mode = db_mode,
-    page_offset = 0,
     candidate = Iterator.new(),
   }, { __index = Dict })
 end
@@ -1028,7 +1026,6 @@ end
 --- Application oriented functions ------------------------------ {{{2
 
 function Dict:reset()
-  self.page_offset = 0
   self.candidate:clear()
 end
 
@@ -1185,7 +1182,7 @@ function ChineseState:letter(ctx, input)
   end
 
   local is_new_input = menu.input == ''
-  self.db.page_offset = 0
+  menu.page_offset = 0
   menu.selected_candidate = 1
   menu.input = menu.input .. input
 
@@ -1223,7 +1220,7 @@ end
 
 function ChineseState:backspace(ctx, input)
   if ctx.menu:backspace() then
-    self.db.page_offset = 0
+    ctx.menu.page_offset = 0
     self.db:renewCandidate(ctx)
     return ChineseState
   else return self:clear(ctx, input)
@@ -1372,7 +1369,7 @@ function EnglishState:letter(ctx, input, _)
   menu.input = menu.input .. input
   menu.is_composing = true
   menu.selected_candidate = 1
-  self.db.page_offset = 0
+  menu.page_offset = 0
   if is_new_input then
     self.db:renewCandidate(ctx, menu.input:lower())
   else
@@ -1435,6 +1432,7 @@ end
 ---@field is_composing boolean
 ---@field output string?: nil for origin input and '' for empty output, when confirm is true the output is written on the screen
 ---@field confirm boolean: whether the output should be written.
+---@field page_offset integer: work with display and candidate, which range of candidate items will be displayed
 local Menu = {}
 
 function Menu.new()
@@ -1445,6 +1443,7 @@ function Menu.new()
     display = {},
     output = '',
     confirm = false,
+    page_offset = 0,
   }, { __index = Menu })
 end
 
@@ -1454,6 +1453,7 @@ end
 
 function Menu:reset()
   self.input, self.is_composing, self.selected_candidate = '', false, 1
+  self.page_offset = 0
   for k = 1, #self.display do self.display[k] = nil end
 end
 
@@ -1506,13 +1506,13 @@ end
 ---@param is_up boolean
 function Menu:page(dict, ctx, is_up)
   if is_up and not dict.candidate:isConsumed() then
-    dict.page_offset = dict.page_offset + ctx.page_size
+    self.page_offset = self.page_offset + ctx.page_size
     ctx:loadCandidate(dict)
     return true
-  elseif not is_up and dict.page_offset > 0 then
-    dict.page_offset = dict.page_offset - ctx.page_size
+  elseif not is_up and self.page_offset > 0 then
+    self.page_offset = self.page_offset - ctx.page_size
     -- TODO: use buffer to optimize
-    dict.candidate:reset():skip(dict.page_offset)
+    dict.candidate:reset():skip(self.page_offset)
     ctx:loadCandidate(dict)
     return true
   end
