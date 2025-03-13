@@ -561,12 +561,6 @@ function Datrie:walk(prefix)
   return state
 end
 
-function Datrie:rangeQuery(prefix)
-  simeDebug("walk to:", prefix)
-  local state = self:walk(prefix)
-  return Iterator.new(self, state)
-end
-
 --- Getter ------------------------------------------------------ {{{2
 
 function Datrie:getChildBytes(state)
@@ -620,6 +614,12 @@ end
 
 function Iterator.new(trie, root_state)
   return setmetatable({ trie = trie, root_state = root_state, current_state = root_state, bytes = {} }, { __index = Iterator })
+end
+
+function Iterator:reroot(root_state)
+  self.root_state = root_state
+  self.current_state = root_state
+  self.bytes = {}
 end
 
 function Iterator:move(byte)
@@ -691,7 +691,7 @@ end
 ---@field private value Datrie?
 ---@field private dict_path string
 ---@field private dict_mode "f"|"r"|"w"
----@field candidate DatrieIterator: all output items
+---@field candidate DatrieIterator?: all output items
 local Dict = {}
 
 ---@param db_mode "f"|"r"|"w"
@@ -702,7 +702,6 @@ function Dict.new(db_mode, dict_path)
   return setmetatable({
     dict_path = dict_path,
     dict_mode = db_mode,
-    candidate = Iterator.new(),
   }, { __index = Dict })
 end
 
@@ -862,6 +861,7 @@ function Dict:load()
   self.key = Datrie.open(file, self.dict_mode, HEADER_SIZE, keys_len, buffer_or_cache)
   self.value = Datrie.open(file, self.dict_mode, value_anchor, values_len, buffer_or_cache)
   assert(self.key and self.value, "Lookup table open failed.")
+  self.candidate = Iterator.new(self.key)
 end
 
 function Dict:close()
@@ -1032,9 +1032,10 @@ end
 function Dict:renewCandidate(ctx, input)
   -- lazy loading
   if not (self.key and self.value) then self:load() end
-  local iter = self.key:rangeQuery(input or ctx.menu.input)
-  if iter == nil then return end
-  self.candidate = iter
+  simeDebug("walk to:", input or ctx.menu.input)
+  local state = self.key:walk(input or ctx.menu.input)
+  if state == nil then return end
+  self.candidate:reroot(state)
   ctx:loadCandidate(self)
 end
 
