@@ -1317,6 +1317,7 @@ end
 MacroState.macros = {
   set = {
     {
+      -- TODO: hijack
       display = function(ctx, args)
         local i = 0
         local comment = ""
