@@ -954,6 +954,26 @@ function Dict:dump(filename)
   print(("Dumped to %s!"):format(filename))
 end
 
+-- TODO: 待优化，未被调用
+function Dict:convert(filename)
+  if not (self.key and self.value) then self:load() end
+  local f = io.open(filename, "w")
+  if not f then return end
+  local iter = self.candidate
+  assert(iter)
+  iter:reroot(Datrie.INITIAL_STATE)
+  while not iter:isConsumed() do
+    local state = iter:next()
+    if not state then break end
+    local key = string.char(unpack(self.key:getValue(state))):sub(1, -3)
+    local id = iter.trie:getBase(state)
+    assert(id)
+    local value = self:getValue(id)
+    f:write(key .. '\t' .. value .. '\n')
+  end
+  f:close()
+end
+
 --- Build Tools ------------------------------------------------- {{{2
 
 function Dict.buildWith(filename, dicts, opts)
