@@ -1038,29 +1038,16 @@ function Dict:renewCandidate(ctx, input)
   local iter = self.key:rangeQuery(input or ctx.menu.input)
   if iter == nil then return end
   self.candidate = iter
-  ctx:loadCandidate(self.candidate, self.value)
+  ctx:loadCandidate(self)
 end
 
 function Dict:refineCandidate(ctx, byte)
   self.candidate:reset():move(byte)
-  ctx:loadCandidate(self.candidate, self.value)
+  ctx:loadCandidate(self)
 end
 
----@param ctx Context
----@param is_up boolean
-function Dict:page(ctx, is_up)
-  if is_up and not self.candidate:isConsumed() then
-    self.page_offset = self.page_offset + ctx.page_size
-    ctx:loadCandidate(self.candidate, self.value)
-    return true
-  elseif not is_up and self.page_offset > 0 then
-    self.page_offset = self.page_offset - ctx.page_size
-    -- TODO: use buffer to optimize
-    self.candidate:reset():skip(self.page_offset)
-    ctx:loadCandidate(self.candidate, self.value)
-    return true
-  end
-  return false
+function Dict:getValue(state)
+  return string.char(unpack(self.value:getValue(state)))
 end
 
 --- 2. Simple FSM Implements ------------------------------------ {{{1
@@ -1249,7 +1236,7 @@ function ChineseState:enter(ctx, input)
 end
 
 function ChineseState:page(ctx, input, _)
-  self.db:page(ctx, not input or input.is_up)
+  ctx.menu:page(self.db, ctx, not input or input.is_up)
   return ChineseState
 end
 
@@ -1435,7 +1422,7 @@ function EnglishState:navigate(ctx, input, _)
 end
 
 function EnglishState:page(ctx, input, _)
-  self.db:page(ctx, not input or input.is_up)
+  ctx.menu:page(self.db, ctx, not input or input.is_up)
   return EnglishState
 end
 
@@ -1496,7 +1483,7 @@ function Menu:navigate(dict, ctx, is_forward)
   if is_forward then
     if self.selected_candidate < display_len then
       self.selected_candidate = self.selected_candidate + 1
-    elseif dict:page(ctx, true) then
+    elseif dict:page(dict, ctx, true) then
       self.selected_candidate = 1
     end
   else
@@ -1508,10 +1495,28 @@ function Menu:navigate(dict, ctx, is_forward)
       elseif display_len == 1 then
         self.selected_candidate = 1
       end
-    elseif dict:page(ctx, false) then
+    elseif dict:page(dict, ctx, false) then
       self.selected_candidate = #self.display
     end
   end
+end
+
+---@param dict Dict
+---@param ctx Context
+---@param is_up boolean
+function Menu:page(dict, ctx, is_up)
+  if is_up and not dict.candidate:isConsumed() then
+    dict.page_offset = dict.page_offset + ctx.page_size
+    ctx:loadCandidate(dict)
+    return true
+  elseif not is_up and dict.page_offset > 0 then
+    dict.page_offset = dict.page_offset - ctx.page_size
+    -- TODO: use buffer to optimize
+    dict.candidate:reset():skip(dict.page_offset)
+    ctx:loadCandidate(dict)
+    return true
+  end
+  return false
 end
 
 ---@class Context
@@ -1569,7 +1574,8 @@ function Context.new(user_config)
   }, { __index = Context })
 end
 
-function Context:loadCandidate(candidate, values)
+function Context:loadCandidate(dict)
+  local candidate = dict.candidate
   self.menu.display = {}
   -- TODO: 优化去重逻辑，当前不考虑填满页
   local id_set = {}
@@ -1579,7 +1585,7 @@ function Context:loadCandidate(candidate, values)
     local id = candidate.trie:getBase(state)
     local comment = "--" ---@type string?
     if id and not id_set[id] then
-      id_set[id] = string.char(unpack(values:getValue(id)))
+      id_set[id] = dict:getValue(id)
       simeDebug("load value:", id_set[id])
       -- TODO: 一个不成熟的编码提示
       comment = #candidate.bytes > 2 and string.char(unpack(candidate.bytes)):sub(1, -3) or nil
