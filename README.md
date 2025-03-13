@@ -1,5 +1,7 @@
 A simple input method with datrie based on file IO, instead of loading into memory on time.
 
+待重构：将状态机换为消息-订阅机制（或观察者模式），将输入转化为一个任务队列，并在领取任务时进行简单优化，例如将多次翻页操作合并（另外需要为翻页操作提供缓存，向前翻页性能开销太大了）
+
 期待的功能：
 - [ ] 码表反查
     - [x] 编码提示
