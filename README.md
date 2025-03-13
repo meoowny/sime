@@ -40,6 +40,7 @@ A simple input method with datrie based on file IO, instead of loading into memo
 - [ ] 文件头添加 XXHash 后可以作为词典管理的键值
 - [ ] 词典转换为文本文件
 - [ ] Farray 的长度获取不应直接获取文件长度，考虑直接断言 length 必须存在，或从文件中读取长度信息（与 load 方法中的操作冗余）
+- menu.input 可以用一个栈维护
 
 提供 status 方法，提供 is_active 属性
 session 管理(one usage: for close method)

@@ -1259,7 +1259,12 @@ end
 
 function MacroState:get_processor(input)
   if input == '/' then return { 'slash' }
-  elseif input == KeyCode.Cr or input == ' ' then return { 'toEmpty' }
+  elseif input == ' ' then return { 'confirm' }
+    -- TODO: 合适吗？这样就无法在宏中输入数字
+    -- 参考当前使用的宏的配置，添加配置项，要么全做普通字符处理，
+    -- 要么当有匹配宏可使用时选择匹配宏
+  elseif input >= '1' and input <= '9' then return { 'confirm', params = { id = input - '0' } }
+  elseif input == KeyCode.Cr then return { 'toEmpty' }
   elseif input == KeyCode.Esc then return { 'clear' }
   elseif input >= '!' and input <= '~' then return { 'letter' }
   elseif input == KeyCode.Delete then return { 'backspace' }
@@ -1286,21 +1291,58 @@ end
 
 -- TODO: not easy to design how to confirm operation, may need to refactor
 -- the project first.
+-- TODO: 未同步至拆分版本
+
+---@type table<string, table[]>
 MacroState.macros = {
-  set = function(ctx, args)
-    local i = 0
-    for k, v in pairs(ctx.switches) do
-      i = i + 1
-      ctx.menu.display[i] = NewCandidate(k, tostring(v))
-    end
-  end,
+  set = {
+    {
+      display = function(ctx, args)
+        local i = 0
+        local comment = ""
+        for k, v in pairs(ctx.switches) do
+          i = i + 1
+          comment = comment .. " " .. k .. ":" .. tostring(v)
+        end
+        return NewCandidate("", comment:sub(2))
+      end,
+      trigger = function(ctx, args, input)
+        local id, i = (input or ctx.menu.selected_candidate), 0
+        for k, v in pairs(ctx.switches) do
+          i = i + 1
+          if i == id then
+            if type(v) == "boolean" then
+              ctx.switches[k] = not v
+            end
+          elseif i > id then break
+          end
+        end
+      end
+    },
+  }
 }
 function MacroState:letter(ctx, input)
   ctx.menu.input = ctx.menu.input .. input
   ctx.menu.is_composing = true
   local cmd, args = parseMacroCommand(ctx.menu.input:sub(2))
-  if self.macros[cmd] then
-    self.macros[cmd](ctx, args)
+  local macros = self.macros[cmd]
+  if type(macros) == "table" and macros then
+    for i, macro in ipairs(macros) do
+      print(vim.inspect(macro))
+      ctx.menu.display[i] = macro.display(ctx, args)
+    end
+    self.command = { cmd = cmd, args = args }
+  end
+  return MacroState
+end
+
+function MacroState:confirm(ctx, input)
+  ctx.menu.output = ''
+  print(vim.inspect(self.command))
+  if self.command then
+    self.macros[self.command.cmd][ctx.menu.selected_candidate].trigger(ctx, self.command.args, input and input.id)
+    ctx.menu.display[ctx.menu.selected_candidate] =
+    self.macros[self.command.cmd][ctx.menu.selected_candidate].display(ctx, self.command.args)
   end
   return MacroState
 end
