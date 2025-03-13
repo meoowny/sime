@@ -132,8 +132,11 @@ end
 
 ---@private
 function Datrie:findAvailableBase(state, child_bytes, byte)
-  local new_base = math.abs(self.base:get(state)) + 1
-  while byte and not self:isSpare(new_base + byte) or not self:isUsable(child_bytes, new_base) do
+  local old_base = self.base:get(state)
+  local new_base = math.abs(old_base) + 1 - 100
+  new_base = new_base > 0 and new_base or 1
+  while byte and not self:isSpare(new_base + byte)
+    or not self:isUsable(child_bytes, new_base) or new_base == old_base do
     new_base = new_base + 1
   end
   return new_base
@@ -152,9 +155,18 @@ end
 ---@private
 function Datrie:rebase(state, new_base, child_bytes)
   local old_base = math.abs(self.base:get(state))
-  for _, byte in ipairs(child_bytes) do
-    local old_state, new_state = old_base + byte, new_base + byte
-    self:migrate(old_state, new_state, state)
+  if new_base > old_base then
+    for i = 1, #child_bytes do
+      local byte = child_bytes[i]
+      local old_state, new_state = old_base + byte, new_base + byte
+      self:migrate(old_state, new_state, state)
+    end
+  else
+    for i = #child_bytes, 1, -1 do
+      local byte = child_bytes[i]
+      local old_state, new_state = old_base + byte, new_base + byte
+      self:migrate(old_state, new_state, state)
+    end
   end
   local is_leaf = self:isLeaf(state)
   self.base:set(state, new_base)
