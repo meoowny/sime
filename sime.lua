@@ -1097,21 +1097,20 @@ local EmptyCandidate = NewCandidate()
 
 ---@class Macro
 ---@field name string
----@field type string
----@field display fun(Macro, Context, table):string
----@field trigger fun(Macro, Context, table)
--- TODO: hijack
+---@field catagory string
+---@field display fun(Macro, Context, table):Candidate
+---@field trigger fun(Macro, Context, table):boolean
 
 ---@class SwitchMacro: Macro
 ---@field switch string
-local SwitchMacro = {}
+local SwitchMacro = { catagory = "switch" }
 SwitchMacro.__index = SwitchMacro
 
 function SwitchMacro.new(switch)
   return setmetatable({ switch = switch }, SwitchMacro)
 end
 
-function SwitchMacro:display(ctx, args)
+function SwitchMacro:display(ctx, _)
   if ctx.switches[self.switch] ~= nil then
     return NewCandidate(self.switch, tostring(ctx.switches[self.switch]))
   else
@@ -1119,11 +1118,34 @@ function SwitchMacro:display(ctx, args)
   end
 end
 
-function SwitchMacro:trigger(ctx, args)
+function SwitchMacro:trigger(ctx, _)
+  -- TODO: 处理非布尔值属性
   local switch = ctx.switches[self.switch]
   if switch ~= nil and type(switch) == "boolean" then
     ctx.switches[self.switch] = not switch
   end
+  return false
+end
+
+---@class EvalMacro: Macro
+---@field hijack boolean
+---@field expr fun(table):string
+local EvalMacro = { catagory = "eval" }
+EvalMacro.__index = EvalMacro
+
+function EvalMacro.new(expr, hijack)
+  return setmetatable({ expr = expr, hijack = hijack }, EvalMacro)
+end
+
+function EvalMacro:display(_, args)
+  return NewCandidate(self.expr(args), self.catagory)
+end
+
+function EvalMacro:trigger(ctx, args)
+  -- TODO: 当前使用方案的 eval 宏支持配置显示与结果计算分离
+  -- 如果 expr 为 table 则在 display 与 trigger 阶段调用不同的函数
+  ctx.menu.output = tostring(self.expr(args))
+  return true
 end
 
 --- Base State -------------------------------------------------- {{{2
@@ -1337,7 +1359,8 @@ local function parseMacroCommand(input)
 end
 
 function MacroState:slash(ctx, input)
-  if ctx.menu.input == '/' then return self:punct(ctx, input)
+  if ctx.menu.input == '/' or self.command and not self.command.hijack then
+    return self:punct(ctx, input)
   else return self:letter(ctx, input)
   end
 end
@@ -1351,7 +1374,31 @@ MacroState.macros = {
   set = {
     SwitchMacro.new("use_space"),
     SwitchMacro.new("ignore_mismatch"),
-  }
+  },
+  i = {
+    EvalMacro.new(function(args)
+      return table.concat(args, ' ')
+    end, true),
+  },
+  date = {
+    EvalMacro.new(function()
+      return os.date("%Y-%m-%d")
+    end),
+    EvalMacro.new(function()
+      return os.date("%Y年%m月%d日")
+    end),
+  },
+  time = {
+    EvalMacro.new(function()
+      return os.date("%H:%M:%S")
+    end),
+    EvalMacro.new(function()
+      return os.date("%Y%m%d%H%M")
+    end),
+    EvalMacro.new(function()
+      return tostring(os.time())
+    end),
+  },
 }
 function MacroState:letter(ctx, input)
   ctx.menu.display = {}
@@ -1380,8 +1427,11 @@ function MacroState:confirm(ctx, input)
   ctx.menu.output = ''
   local id = input and input.id or ctx.menu.selected_candidate
   if self.command then
-    self.command.macros[id]:trigger(ctx, self.command.args)
-    ctx.menu.display[id] = self.command.macros[id]:display(ctx, self.command.args)
+    if self.command.macros[id]:trigger(ctx, self.command.args) then
+      return self:clear(ctx, input)
+    else
+      ctx.menu.display[id] = self.command.macros[id]:display(ctx, self.command.args)
+    end
   end
   return MacroState
 end
@@ -1397,6 +1447,7 @@ function MacroState:toEmpty(ctx, input)
 end
 
 function MacroState:backspace(ctx, input)
+  ctx.menu.display = {}
   if ctx.menu:backspace() then
     -- TODO: 重复代码，待优化重构
     local cmd, args = parseMacroCommand(ctx.menu.input:sub(2))
