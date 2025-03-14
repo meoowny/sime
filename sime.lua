@@ -1365,10 +1365,9 @@ function MacroState:slash(ctx, input)
   end
 end
 
--- TODO: not easy to design how to confirm operation, may need to refactor
--- the project first.
 -- TODO: 未同步至拆分版本
 
+-- TODO: 支持用户配置
 ---@type table<string, table[]>
 MacroState.macros = {
   set = {

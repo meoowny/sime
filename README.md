@@ -14,6 +14,7 @@ A simple input method with datrie based on file IO, instead of loading into memo
     - [x] 可基于码表进行转换
     - [ ] OpenCC
 - [ ] 斜杠宏
+    - [x] 已大体实现，需进一步完善使用场景，否则无法发挥全部价值
 - [x] 词组自动编码
     - [x] 扩展词表
         - [x] 基本加载框架
