@@ -1095,6 +1095,37 @@ local function NewCandidate(text, comment)
 end
 local EmptyCandidate = NewCandidate()
 
+---@class Macro
+---@field name string
+---@field type string
+---@field display fun(Macro, Context, table):string
+---@field trigger fun(Macro, Context, table)
+-- TODO: hijack
+
+---@class SwitchMacro: Macro
+---@field switch string
+local SwitchMacro = {}
+SwitchMacro.__index = SwitchMacro
+
+function SwitchMacro.new(switch)
+  return setmetatable({ switch = switch }, SwitchMacro)
+end
+
+function SwitchMacro:display(ctx, args)
+  if ctx.switches[self.switch] ~= nil then
+    return NewCandidate(self.switch, tostring(ctx.switches[self.switch]))
+  else
+    return NewCandidate("")
+  end
+end
+
+function SwitchMacro:trigger(ctx, args)
+  local switch = ctx.switches[self.switch]
+  if switch ~= nil and type(switch) == "boolean" then
+    ctx.switches[self.switch] = not switch
+  end
+end
+
 --- Base State -------------------------------------------------- {{{2
 
 ---@class State
@@ -1288,6 +1319,8 @@ function MacroState:get_processor(input)
   elseif input == KeyCode.Esc then return { 'clear' }
   elseif input >= '!' and input <= '~' then return { 'letter' }
   elseif input == KeyCode.Delete then return { 'backspace' }
+  elseif input == KeyCode.Up then return { 'navigate', params = { is_forward = false } }
+  elseif input == KeyCode.Down then return { 'navigate', params = { is_forward = true } }
   end
 end
 
@@ -1316,41 +1349,23 @@ end
 ---@type table<string, table[]>
 MacroState.macros = {
   set = {
-    {
-      -- TODO: hijack
-      display = function(ctx, args)
-        local i = 0
-        local comment = ""
-        for k, v in pairs(ctx.switches) do
-          i = i + 1
-          comment = comment .. " " .. k .. ":" .. tostring(v)
-        end
-        return NewCandidate("", comment:sub(2))
-      end,
-      trigger = function(ctx, args, input)
-        local id, i = (input or ctx.menu.selected_candidate), 0
-        for k, v in pairs(ctx.switches) do
-          i = i + 1
-          if i == id then
-            if type(v) == "boolean" then
-              ctx.switches[k] = not v
-            end
-          elseif i > id then break
-          end
-        end
-      end
-    },
+    SwitchMacro.new("use_space"),
+    SwitchMacro.new("ignore_mismatch"),
   }
 }
 function MacroState:letter(ctx, input)
+  ctx.menu.display = {}
   ctx.menu.input = ctx.menu.input .. input
   ctx.menu.is_composing = true
   local cmd, args = parseMacroCommand(ctx.menu.input:sub(2))
+  -- TODO: 抽象出一个新的 loadCandidate 函数，该模式下回删后无法刷新
+  -- 如果可以的话可以再抽象出一个通用的迭代器，与原 loadCandidate 函数适配
+  -- 还有一个通用的 dict 类，并将原 macros 字段替换为该类型
+  -- 但原 loadCandidate 函数还是需要调整，与现有的 dict 耦合过深
   local macros = self.macros[cmd]
   if type(macros) == "table" and macros then
     for i, macro in ipairs(macros) do
-      print(vim.inspect(macro))
-      ctx.menu.display[i] = macro.display(ctx, args)
+      ctx.menu.display[i] = macro:display(ctx, args)
     end
     self.command = { cmd = cmd, args = args }
   end
@@ -1359,11 +1374,10 @@ end
 
 function MacroState:confirm(ctx, input)
   ctx.menu.output = ''
-  print(vim.inspect(self.command))
+  local id = input and input.id or ctx.menu.selected_candidate
   if self.command then
-    self.macros[self.command.cmd][ctx.menu.selected_candidate].trigger(ctx, self.command.args, input and input.id)
-    ctx.menu.display[ctx.menu.selected_candidate] =
-    self.macros[self.command.cmd][ctx.menu.selected_candidate].display(ctx, self.command.args)
+    self.macros[self.command.cmd][id]:trigger(ctx, self.command.args)
+    ctx.menu.display[id] = self.macros[self.command.cmd][id]:display(ctx, self.command.args)
   end
   return MacroState
 end
@@ -1379,9 +1393,38 @@ function MacroState:toEmpty(ctx, input)
 end
 
 function MacroState:backspace(ctx, input)
-  if ctx.menu:backspace() then return MacroState
+  if ctx.menu:backspace() then
+    -- TODO: 重复代码，待优化重构
+    local cmd, args = parseMacroCommand(ctx.menu.input:sub(2))
+    local macros = self.macros[cmd]
+    if type(macros) == "table" and macros then
+      for i, macro in ipairs(macros) do
+        ctx.menu.display[i] = macro:display(ctx, args)
+      end
+      self.command = { cmd = cmd, args = args }
+    end
+    return MacroState
   else return self:clear(ctx, input)
   end
+end
+
+function MacroState:navigate(ctx, input)
+  -- TODO: 待优化简化
+  local menu = ctx.menu
+  local is_forward = input and input.is_forward or false
+  local display_len = #ctx.menu.display
+  if is_forward and menu.selected_candidate < display_len then
+    menu.selected_candidate = menu.selected_candidate + 1
+  elseif not is_forward and menu.selected_candidate > 1 then
+    if menu.selected_candidate <= display_len then
+      menu.selected_candidate = menu.selected_candidate - 1
+    elseif display_len > 1 then
+      menu.selected_candidate = display_len - 1
+    elseif display_len == 1 then
+      menu.selected_candidate = 1
+    end
+  end
+  return MacroState
 end
 
 --- Number State ------------------------------------------------ {{{2
