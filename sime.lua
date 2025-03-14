@@ -1175,7 +1175,7 @@ function EmptyState:punct(ctx, input)
   return EmptyState
 end
 
-function EmptyState:toMacro(ctx, input, _)
+function EmptyState:toMacro(ctx, input)
   ctx.menu.input = ctx.menu.input .. input
   ctx.menu.is_composing = true
   return MacroState
@@ -1265,12 +1265,12 @@ function ChineseState:enter(ctx, input)
   return self:clear(ctx, input)
 end
 
-function ChineseState:page(ctx, input, _)
+function ChineseState:page(ctx, input)
   ctx.menu:page(self.db, ctx, not input or input.is_up)
   return ChineseState
 end
 
-function ChineseState:navigate(ctx, input, _)
+function ChineseState:navigate(ctx, input)
   ctx.menu:navigate(self.db, ctx, input and input.is_forward)
   return ChineseState
 end
@@ -1394,7 +1394,7 @@ function NumberState:get_processor(input)
   end
 end
 
-function NumberState:number(ctx, input, _)
+function NumberState:number(ctx, input)
   ctx.menu.input = ctx.menu.input .. input
   ctx.menu.is_composing = true
   return NumberState
@@ -1439,7 +1439,7 @@ function EnglishState:get_processor(input)
   end
 end
 
-function EnglishState:letter(ctx, input, _)
+function EnglishState:letter(ctx, input)
   local menu = ctx.menu
   local is_new_input = menu.input == ''
   menu.input = menu.input .. input
@@ -1489,12 +1489,12 @@ function EnglishState:normalProcess(ctx, input)
   return EmptyState:process(ctx, input)
 end
 
-function EnglishState:navigate(ctx, input, _)
+function EnglishState:navigate(ctx, input)
   ctx.menu:navigate(self.db, ctx, input and input.is_forward)
   return EnglishState
 end
 
-function EnglishState:page(ctx, input, _)
+function EnglishState:page(ctx, input)
   ctx.menu:page(self.db, ctx, not input or input.is_up)
   return EnglishState
 end
