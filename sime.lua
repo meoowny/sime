@@ -1314,7 +1314,7 @@ function MacroState:get_processor(input)
     -- TODO: 合适吗？这样就无法在宏中输入数字
     -- 参考当前使用的宏的配置，添加配置项，要么全做普通字符处理，
     -- 要么当有匹配宏可使用时选择匹配宏
-  elseif input >= '1' and input <= '9' then return { 'confirm', params = { id = input - '0' } }
+  elseif self.command and not self.command.hijack and input >= '1' and input <= '9' then return { 'confirm', params = { id = input - '0' } }
   elseif input == KeyCode.Cr then return { 'toEmpty' }
   elseif input == KeyCode.Esc then return { 'clear' }
   elseif input >= '!' and input <= '~' then return { 'letter' }
@@ -1364,10 +1364,14 @@ function MacroState:letter(ctx, input)
   -- 但原 loadCandidate 函数还是需要调整，与现有的 dict 耦合过深
   local macros = self.macros[cmd]
   if type(macros) == "table" and macros then
+    local hijack = false
     for i, macro in ipairs(macros) do
       ctx.menu.display[i] = macro:display(ctx, args)
+      if macro.hijack then
+        hijack = true
+      end
     end
-    self.command = { cmd = cmd, args = args }
+    self.command = { macros = macros, args = args, hijack = hijack }
   end
   return MacroState
 end
@@ -1376,8 +1380,8 @@ function MacroState:confirm(ctx, input)
   ctx.menu.output = ''
   local id = input and input.id or ctx.menu.selected_candidate
   if self.command then
-    self.macros[self.command.cmd][id]:trigger(ctx, self.command.args)
-    ctx.menu.display[id] = self.macros[self.command.cmd][id]:display(ctx, self.command.args)
+    self.command.macros[id]:trigger(ctx, self.command.args)
+    ctx.menu.display[id] = self.command.macros[id]:display(ctx, self.command.args)
   end
   return MacroState
 end
@@ -1398,10 +1402,14 @@ function MacroState:backspace(ctx, input)
     local cmd, args = parseMacroCommand(ctx.menu.input:sub(2))
     local macros = self.macros[cmd]
     if type(macros) == "table" and macros then
+      local hijack = false
       for i, macro in ipairs(macros) do
         ctx.menu.display[i] = macro:display(ctx, args)
+        if macro.hijack then
+          hijack = true
+        end
       end
-      self.command = { cmd = cmd, args = args }
+      self.command = { macros = macros, args = args, hijack = hijack }
     end
     return MacroState
   else return self:clear(ctx, input)
