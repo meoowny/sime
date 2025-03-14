@@ -3,6 +3,9 @@ local KeyCode = Sime.KeyCode
 local Dict = Sime.Dict
 local KeyValueSet = Sime.KeyValueSet
 local Engine = Sime.Engine
+local Macro = Sime.Macro
+local SwitchMacro = Macro.SwitchMacro
+local EvalMacro = Macro.EvalMacro
 
 local M = { buf_id = 0, win_id = 0, buildDict = Dict.buildWith, newWord = Engine.newWord }
 local config = {
@@ -19,6 +22,36 @@ local config = {
     use_space = true,
   },
   im_name = "sime", punct = {},
+  macros = {
+    set = {
+      SwitchMacro.new("use_space"),
+      SwitchMacro.new("ignore_mismatch"),
+    },
+    i = {
+      EvalMacro.new(function(args)
+        return table.concat(args, ' ')
+      end, true),
+    },
+    date = {
+      EvalMacro.new(function()
+        return os.date("%Y-%m-%d")
+      end),
+      EvalMacro.new(function()
+        return os.date("%Y年%m月%d日")
+      end),
+    },
+    time = {
+      EvalMacro.new(function()
+        return os.date("%H:%M:%S")
+      end),
+      EvalMacro.new(function()
+        return os.date("%Y%m%d%H%M")
+      end),
+      EvalMacro.new(function()
+        return tostring(os.time())
+      end),
+    },
+  },
 }
 local buf_config = { -- set height and width below
   relative = "cursor",

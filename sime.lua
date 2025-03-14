@@ -1168,6 +1168,7 @@ local EmptyState = setmetatable({}, State)
 ---@field private max_code_len integer
 local ChineseState = setmetatable({}, State)
 ---@class MacroState: State
+---@field private macros table<string, Macro[]>
 local MacroState = setmetatable({}, State)
 ---@class NumberState: State
 local NumberState = setmetatable({}, State)
@@ -1330,6 +1331,13 @@ end
 
 --- Macro State ------------------------------------------------- {{{2
 
+function MacroState:init(macros_set)
+  self.macros = {}
+  for cmd, macros in pairs(macros_set) do
+    self.macros[cmd] = macros
+  end
+end
+
 function MacroState:get_processor(input)
   if input == '/' then return { 'slash' }
   elseif input == ' ' then return { 'confirm' }
@@ -1367,38 +1375,6 @@ end
 
 -- TODO: 未同步至拆分版本
 
--- TODO: 支持用户配置
----@type table<string, table[]>
-MacroState.macros = {
-  set = {
-    SwitchMacro.new("use_space"),
-    SwitchMacro.new("ignore_mismatch"),
-  },
-  i = {
-    EvalMacro.new(function(args)
-      return table.concat(args, ' ')
-    end, true),
-  },
-  date = {
-    EvalMacro.new(function()
-      return os.date("%Y-%m-%d")
-    end),
-    EvalMacro.new(function()
-      return os.date("%Y年%m月%d日")
-    end),
-  },
-  time = {
-    EvalMacro.new(function()
-      return os.date("%H:%M:%S")
-    end),
-    EvalMacro.new(function()
-      return os.date("%Y%m%d%H%M")
-    end),
-    EvalMacro.new(function()
-      return tostring(os.time())
-    end),
-  },
-}
 function MacroState:letter(ctx, input)
   ctx.menu.display = {}
   ctx.menu.input = ctx.menu.input .. input
@@ -1711,6 +1687,7 @@ local Context = {}
 function Context.new(user_config)
   ChineseState:init(user_config.zh or {})
   EnglishState:init(user_config.en or {})
+  MacroState:init(user_config.macros or {})
 
   local punct = {  -- punct should include as much as keys
     [' '] = ' ', ['\t'] = '\t', ['`'] = '`', ['~'] = '·',
@@ -1837,5 +1814,6 @@ return {
   KeyValueSet = KeyValueSet,
   Dict = Dict,
   Engine = Engine,
+  Macro = { SwitchMacro = SwitchMacro, EvalMacro = EvalMacro }
 }
 -- vim: set tw=75 ts=2 sw=2 et nu nuw=4 list lcs=eol\:$ fdm=marker:
