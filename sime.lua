@@ -1636,7 +1636,7 @@ function Menu:navigate(dict, ctx, is_forward)
   if is_forward then
     if self.selected_candidate < display_len then
       self.selected_candidate = self.selected_candidate + 1
-    elseif dict:page(dict, ctx, true) then
+    elseif self:page(dict, ctx, true) then
       self.selected_candidate = 1
     end
   else
@@ -1648,7 +1648,7 @@ function Menu:navigate(dict, ctx, is_forward)
       elseif display_len == 1 then
         self.selected_candidate = 1
       end
-    elseif dict:page(dict, ctx, false) then
+    elseif self:page(dict, ctx, false) then
       self.selected_candidate = #self.display
     end
   end
