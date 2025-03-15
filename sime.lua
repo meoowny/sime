@@ -1219,7 +1219,9 @@ function EmptyState:punct(ctx, input)
   local punct, menu = ctx.punct, ctx.menu
   menu.confirm = true
 
-  if type(punct[input]) == 'table' then
+  if ctx.switches.ascii_punct then
+    menu.output = menu.output .. input
+  elseif type(punct[input]) == 'table' then
     local state = ctx.punc_state[input] or 1
     ctx.punc_state[input] = state % #punct[input] + 1
     menu.output = menu.output .. punct[input][state]
@@ -1714,6 +1716,7 @@ function Context.new(user_config)
   local switches = {
     use_space = true,
     ignore_mismatch = false,
+    ascii_punct = false,
   }
   if user_config and user_config.switches then
     local user_switches = user_config.switches

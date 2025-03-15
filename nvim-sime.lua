@@ -24,6 +24,7 @@ local config = {
   im_name = "sime", punct = {},
   macros = {
     set = {
+      SwitchMacro.new("ascii_punct"),
       SwitchMacro.new("use_space"),
       SwitchMacro.new("ignore_mismatch"),
     },
