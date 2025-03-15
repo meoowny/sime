@@ -27,7 +27,6 @@ function Engine:getMenu()
 end
 
 function Engine.newWord(key, value)
-  local ChineseState = StateModule.ChineseState
   ChineseState.db:push(key, value)
   ChineseState.db:dump("test.bin")
 end

@@ -24,6 +24,7 @@ local EmptyState = setmetatable({}, State)
 ---@field private max_code_len integer
 local ChineseState = setmetatable({}, State)
 ---@class MacroState: State
+---@field private macros table<string, Macro[]>
 local MacroState = setmetatable({}, State)
 ---@class NumberState: State
 local NumberState = setmetatable({}, State)
@@ -84,7 +85,7 @@ function EmptyState:punct(ctx, input)
   return EmptyState
 end
 
-function EmptyState:toMacro(ctx, input, _)
+function EmptyState:toMacro(ctx, input)
   ctx.menu.input = ctx.menu.input .. input
   ctx.menu.is_composing = true
   return MacroState
@@ -174,24 +175,39 @@ function ChineseState:enter(ctx, input)
   return self:clear(ctx, input)
 end
 
-function ChineseState:page(ctx, input, _)
+function ChineseState:page(ctx, input)
   ctx.menu:page(self.db, ctx, not input or input.is_up)
   return ChineseState
 end
 
-function ChineseState:navigate(ctx, input, _)
+function ChineseState:navigate(ctx, input)
   ctx.menu:navigate(self.db, ctx, input and input.is_forward)
   return ChineseState
 end
 
 --- Macro State ------------------------------------------------- {{{2
 
+function MacroState:init(macros_set)
+  -- TODO: 添加 substate 用于处理宏中的中文输入
+  self.macros = {}
+  for cmd, macros in pairs(macros_set) do
+    self.macros[cmd] = macros
+  end
+end
+
 function MacroState:get_processor(input)
   if input == '/' then return { 'slash' }
-  elseif input == KeyCode.Cr or input == ' ' then return { 'toEmpty' }
+  elseif input == ' ' then return { 'confirm' }
+    -- TODO: 合适吗？这样就无法在宏中输入数字
+    -- 参考当前使用的宏的配置，添加配置项，要么全做普通字符处理，
+    -- 要么当有匹配宏可使用时选择匹配宏
+  elseif self.command and not self.command.hijack and input >= '1' and input <= '9' then return { 'confirm', params = { id = input - '0' } }
+  elseif input == KeyCode.Cr then return { 'toEmpty' }
   elseif input == KeyCode.Esc then return { 'clear' }
   elseif input >= '!' and input <= '~' then return { 'letter' }
   elseif input == KeyCode.Delete then return { 'backspace' }
+  elseif input == KeyCode.Up then return { 'navigate', params = { is_forward = false } }
+  elseif input == KeyCode.Down then return { 'navigate', params = { is_forward = true } }
   end
 end
 
@@ -208,28 +224,44 @@ local function parseMacroCommand(input)
 end
 
 function MacroState:slash(ctx, input)
-  if ctx.menu.input == '/' then return self:punct(ctx, input)
+  if ctx.menu.input == '/' or self.command and not self.command.hijack then
+    return self:punct(ctx, input)
   else return self:letter(ctx, input)
   end
 end
 
--- TODO: not easy to design how to confirm operation, may need to refactor
--- the project first.
-MacroState.macros = {
-  set = function(ctx, args)
-    local i = 0
-    for k, v in pairs(ctx.switches) do
-      i = i + 1
-      ctx.menu.display[i] = NewCandidate(k, tostring(v))
-    end
-  end,
-}
 function MacroState:letter(ctx, input)
+  ctx.menu.display = {}
   ctx.menu.input = ctx.menu.input .. input
   ctx.menu.is_composing = true
   local cmd, args = parseMacroCommand(ctx.menu.input:sub(2))
-  if self.macros[cmd] then
-    self.macros[cmd](ctx, args)
+  -- TODO: 抽象出一个新的 loadCandidate 函数，该模式下回删后无法刷新
+  -- 如果可以的话可以再抽象出一个通用的迭代器，与原 loadCandidate 函数适配
+  -- 还有一个通用的 dict 类，并将原 macros 字段替换为该类型
+  -- 但原 loadCandidate 函数还是需要调整，与现有的 dict 耦合过深
+  local macros = self.macros[cmd]
+  if type(macros) == "table" and macros then
+    local hijack = false
+    for i, macro in ipairs(macros) do
+      ctx.menu.display[i] = macro:display(ctx, args)
+      if macro.hijack then
+        hijack = true
+      end
+    end
+    self.command = { macros = macros, args = args, hijack = hijack }
+  end
+  return MacroState
+end
+
+function MacroState:confirm(ctx, input)
+  ctx.menu.output = ''
+  local id = input and input.id or ctx.menu.selected_candidate
+  if self.command then
+    if self.command.macros[id]:trigger(ctx, self.command.args) then
+      return self:clear(ctx, input)
+    else
+      ctx.menu.display[id] = self.command.macros[id]:display(ctx, self.command.args)
+    end
   end
   return MacroState
 end
@@ -245,9 +277,43 @@ function MacroState:toEmpty(ctx, input)
 end
 
 function MacroState:backspace(ctx, input)
-  if ctx.menu:backspace() then return MacroState
+  ctx.menu.display = {}
+  if ctx.menu:backspace() then
+    -- TODO: 重复代码，待优化重构
+    local cmd, args = parseMacroCommand(ctx.menu.input:sub(2))
+    local macros = self.macros[cmd]
+    if type(macros) == "table" and macros then
+      local hijack = false
+      for i, macro in ipairs(macros) do
+        ctx.menu.display[i] = macro:display(ctx, args)
+        if macro.hijack then
+          hijack = true
+        end
+      end
+      self.command = { macros = macros, args = args, hijack = hijack }
+    end
+    return MacroState
   else return self:clear(ctx, input)
   end
+end
+
+function MacroState:navigate(ctx, input)
+  -- TODO: 待优化简化
+  local menu = ctx.menu
+  local is_forward = input and input.is_forward or false
+  local display_len = #ctx.menu.display
+  if is_forward and menu.selected_candidate < display_len then
+    menu.selected_candidate = menu.selected_candidate + 1
+  elseif not is_forward and menu.selected_candidate > 1 then
+    if menu.selected_candidate <= display_len then
+      menu.selected_candidate = menu.selected_candidate - 1
+    elseif display_len > 1 then
+      menu.selected_candidate = display_len - 1
+    elseif display_len == 1 then
+      menu.selected_candidate = 1
+    end
+  end
+  return MacroState
 end
 
 --- Number State ------------------------------------------------ {{{2
@@ -260,7 +326,7 @@ function NumberState:get_processor(input)
   end
 end
 
-function NumberState:number(ctx, input, _)
+function NumberState:number(ctx, input)
   ctx.menu.input = ctx.menu.input .. input
   ctx.menu.is_composing = true
   return NumberState
@@ -305,7 +371,7 @@ function EnglishState:get_processor(input)
   end
 end
 
-function EnglishState:letter(ctx, input, _)
+function EnglishState:letter(ctx, input)
   local menu = ctx.menu
   local is_new_input = menu.input == ''
   menu.input = menu.input .. input
@@ -355,12 +421,12 @@ function EnglishState:normalProcess(ctx, input)
   return EmptyState:process(ctx, input)
 end
 
-function EnglishState:navigate(ctx, input, _)
+function EnglishState:navigate(ctx, input)
   ctx.menu:navigate(self.db, ctx, input and input.is_forward)
   return EnglishState
 end
 
-function EnglishState:page(ctx, input, _)
+function EnglishState:page(ctx, input)
   ctx.menu:page(self.db, ctx, not input or input.is_up)
   return EnglishState
 end

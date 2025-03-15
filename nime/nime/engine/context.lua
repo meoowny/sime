@@ -3,6 +3,7 @@ local NewCandidate = require("nime.engine.candidate").NewCandidate
 local StateModule = require("nime.engine.state")
 local ChineseState = StateModule.ChineseState
 local EnglishState = StateModule.EnglishState
+local MacroState = StateModule.MacroState
 local Menu = require("nime.engine.menu")
 
 ---@class Context
@@ -20,6 +21,7 @@ local Context = {}
 function Context.new(user_config)
   ChineseState:init(user_config.zh or {})
   EnglishState:init(user_config.en or {})
+  MacroState:init(user_config.macros or {})
 
   local punct = {  -- punct should include as much as keys
     [' '] = ' ', ['\t'] = '\t', ['`'] = '`', ['~'] = '·',

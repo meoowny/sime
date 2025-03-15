@@ -1332,6 +1332,7 @@ end
 --- Macro State ------------------------------------------------- {{{2
 
 function MacroState:init(macros_set)
+  -- TODO: 添加 substate 用于处理宏中的中文输入
   self.macros = {}
   for cmd, macros in pairs(macros_set) do
     self.macros[cmd] = macros
@@ -1372,8 +1373,6 @@ function MacroState:slash(ctx, input)
   else return self:letter(ctx, input)
   end
 end
-
--- TODO: 未同步至拆分版本
 
 function MacroState:letter(ctx, input)
   ctx.menu.display = {}
