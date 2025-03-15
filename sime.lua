@@ -1367,6 +1367,11 @@ local function parseMacroCommand(input)
   return cmd, args
 end
 
+function MacroState:clear(ctx, input)
+  self.command = nil
+  return State:clear(ctx, input)
+end
+
 function MacroState:slash(ctx, input)
   if ctx.menu.input == '/' or self.command and not self.command.hijack then
     return self:punct(ctx, input)
@@ -1384,7 +1389,7 @@ function MacroState:letter(ctx, input)
   -- 还有一个通用的 dict 类，并将原 macros 字段替换为该类型
   -- 但原 loadCandidate 函数还是需要调整，与现有的 dict 耦合过深
   local macros = self.macros[cmd]
-  if type(macros) == "table" and macros then
+  if type(macros) == "table" then
     local hijack = false
     for i, macro in ipairs(macros) do
       ctx.menu.display[i] = macro:display(ctx, args)
@@ -1393,6 +1398,7 @@ function MacroState:letter(ctx, input)
       end
     end
     self.command = { macros = macros, args = args, hijack = hijack }
+  else self.command = nil
   end
   return MacroState
 end
@@ -1435,6 +1441,7 @@ function MacroState:backspace(ctx, input)
         end
       end
       self.command = { macros = macros, args = args, hijack = hijack }
+    else self.command = nil
     end
     return MacroState
   else return self:clear(ctx, input)
