@@ -1,196 +1,329 @@
 #!/usr/bin/env -S nvim -ll
---- Example Usage: require"nvim-sime".setup{ db_path = "db", db_mode="r" }
 local bit = require "bit" -- used for signed 32 bit numbers
-
---- Arrays ------------------------------------------------------ {{{1
---- Farray ------------------------------------------------------ {{{2
-
----@class Farray
----@field private file file*
-local Farray = { type = "Farray" }
-
---- Bytecode Handler -------------------------------------------- {{{3
-
-function Farray.parseInt(str)
+local Bytes = {}
+local Utf8 = {}
+local KeyCode = {
+  Left = '\02',
+  Right = '\06',
+  Up = '\016',
+  Down = '\014',
+  Esc = '\027',
+  Delete = '\b',
+  Tab = '\t',
+  Cr = '\n',
+  Shift = '\015', -- TODO: 无理码
+}
+local function sortAndUniquifyTable(tbl)
+  if type(tbl) ~= "table" then return end
+  table.sort(tbl)
+  local slow, len = 1, #tbl
+  for fast = 2, len do
+    if tbl[slow] ~= tbl[fast] then
+      tbl[slow + 1] = tbl[fast]
+      slow = slow + 1
+    end
+  end
+  for i = slow + 1, len do
+    tbl[i] = nil
+  end
+end
+local function hasUncommonChar(word, charset)
+  for _, ch in Utf8.readStr(word) do
+    if not charset[ch] then return true end
+  end
+  return false
+end
+local function postponeUncommonWord(tbl, charset)
+  local is_uncommon_word, start = {}, nil
+  for i, word in ipairs(tbl) do
+    is_uncommon_word[i] = hasUncommonChar(word, charset)
+    start = start or is_uncommon_word[i] and i or nil
+  end
+  if not start then return end
+  local len, slow = #tbl, start
+  for fast = start + 1, len do
+    if not is_uncommon_word[fast] then
+      for i = fast - 1, slow, -1 do
+        tbl[i], tbl[i+1] = tbl[i+1], tbl[i]
+        is_uncommon_word[i], is_uncommon_word[i+1] = is_uncommon_word[i+1], is_uncommon_word[i]
+      end
+      slow = slow + 1
+    end
+  end
+end
+local function asyncIpairsStep(tbl, timer, block, callback)
+  local getVar, t, i = ipairs(tbl)
+  local function run_step()
+    local idx, var = getVar(t, i)
+    i = idx
+    if i then
+      block(i, var)
+      timer:start(0, 0, run_step)
+    else
+      callback()
+    end
+  end
+  return run_step
+end
+local NoopOperator = function() end
+function Bytes.parseInt(str)
   if not str or #str < 4 then return end
   local b1, b2, b3, b4 = str:byte(1, 4)
   return bit.lshift(b1, 24) + bit.lshift(b2, 16) + bit.lshift(b3, 8) + b4
 end
-
-function Farray.dumpInt(num)
+function Bytes.dumpInt(num)
   local b1 = bit.band(bit.rshift(num, 24), 0xff)
   local b2 = bit.band(bit.rshift(num, 16), 0xff)
   local b3 = bit.band(bit.rshift(num, 8), 0xff)
   local b4 = bit.band(bit.rshift(num, 0), 0xff)
   return string.char(b1, b2, b3, b4)
 end
-
-function Farray.parseBytes(str)
-  local result = {}
-  for byte in str:gmatch("....") do
-    table.insert(result, Farray.parseInt(byte))
+function Utf8.charLen(str, start)
+  local byte = str:byte(start)
+  if byte == nil then return nil
+  elseif byte >= 0xf8 then return nil
+  elseif byte >= 0xf0 then return 4
+  elseif byte >= 0xe0 then return 3
+  elseif byte >= 0xc0 then return 2
+  elseif byte >= 0x80 then return nil
+  else return 1
   end
-  return result
 end
-
---- Loader ------------------------------------------------------ {{{3
-
-function Farray.open(filename, _)
-  local file = io.open(filename, "rb")
-  local is_empty = file == nil or file:read(8) == nil
-  local arr = { file = not is_empty and file or io.tmpfile(), is_empty = is_empty }
-  return setmetatable(arr, {
-    __index = function(self, key)
-      if type(key) ~= "number" then return Farray[key] end
-      self.file:seek("set", key * 4)
-      -- when beyond eof, set to default as 0
-      return Farray.parseInt(self.file:read(4)) or 0
-    end,
-    __newindex = function() end,
-  })
+function Utf8.strLen(str, start, tail)
+  start = start or 1
+  tail = tail or #str
+  local i, cnt = start, 0
+  while i <= tail do
+    local len = Utf8.charLen(str, i)
+    if len == nil then break end
+    cnt = cnt + 1
+    i = i + len
+  end
+  return cnt
 end
-
+function Utf8.readStr(str, start, tail)
+  start = start or 1
+  tail = tail or #str
+  local cur, i = start, 0
+  return function()
+    if cur > tail then return end
+    local len = Utf8.charLen(str, cur)
+    if len == nil or cur + len - 1 > tail then return end
+    local s = str:sub(cur, cur + len - 1)
+    cur = cur + len
+    i = i + 1
+    return i, s
+  end
+end
+local LRUNode = {}
+LRUNode.__index = LRUNode
+function LRUNode.new(key, value)
+  return setmetatable({ key = key, value = value }, LRUNode)
+end
+local LRUCache = { page_size = 4096 }
+LRUCache.__index = LRUCache
+function LRUCache.new(file, capacity)
+  assert(capacity > 0, "Capacity must be positive")
+  local self = setmetatable({
+    file = file,
+    capacity = capacity,
+    size = 0,
+    hashmap = {},
+    head = LRUNode.new(nil, nil),
+    tail = LRUNode.new(nil, nil),
+    ins_counter = 0, page_fault_counter = 0,
+  }, LRUCache)
+  self.head.next = self.tail
+  self.tail.prev = self.head
+  return self
+end
+function LRUCache:_insert_to_head(node)
+  node.prev = self.head
+  node.next = self.head.next
+  self.head.next.prev = node
+  self.head.next = node
+end
+function LRUCache:_move_to_head(node)
+  if node.prev == self.head then return end
+  self:_remove_node(node)
+  self:_insert_to_head(node)
+end
+function LRUCache:_remove_node(node)
+  node.prev.next = node.next
+  node.next.prev = node.prev
+  node.prev = nil
+  node.next = nil
+  return node
+end
+function LRUCache:check(pos)
+  local page_id = bit.rshift(pos, 10)
+  local anc = pos * 4 % self.page_size + 1
+  local node = self.hashmap[page_id]
+  self.ins_counter = self.ins_counter + 1
+  if node then self:_move_to_head(node)
+  else
+    self.page_fault_counter = self.page_fault_counter + 1
+    self.file:seek("set", page_id * self.page_size)
+    local block = self.file:read(self.page_size)
+    node = LRUNode.new(page_id, block)
+    self.hashmap[page_id] = node
+    self:_insert_to_head(node)
+    if self.size >= self.capacity then
+      local removed = self:_remove_node(self.tail.prev)
+      self.hashmap[removed.key] = nil
+    else self.size = self.size + 1
+    end
+  end
+  return node.value:sub(anc, anc + 3)
+end
+local Farray = { type = "Farray", set = NoopOperator }
+function Farray.open(file, _, anchor, length, cache)
+  return setmetatable({
+    file = file,
+    cache = cache,
+    anchor = anchor,
+    length = length,
+  }, { __index = Farray })
+end
 function Farray:close()
   self.file:close()
 end
-
----@param filename string
----@param arr integer[]
----@return Farray?
-function Farray.dump(filename, arr)
-  local file = io.open(filename, "wb")
-  if file == nil then return end
-
-  file:seek("set", 4)
-  for i = 1, table.maxn(arr) do
-    file:write(Farray.dumpInt(arr[i] or 0))
+function Farray:get(key)
+  return Bytes.parseInt(self.cache:check(self.anchor + key)) or 0
+end
+function Farray:len()
+  return self.length or self.file:seek('end') / 4
+end
+function Farray:dump(file)
+  self.file:seek("set", (self.anchor + 1) * 4)
+  file:write(self.file:read(self.length and (self.length * 4) or "*a"))
+end
+local Marray = { type = "Marray", close = NoopOperator }
+function Marray.open(_, default, anchor, length, buf)
+  local arr
+  if length == nil or length ~= 0 then
+    arr = { trie = {}, buf = buf, anchor = anchor, buf_len = length }
+  else arr = { trie = default }
   end
-  file:close()
-
-  return Farray.open(filename)
+  return setmetatable(arr, { __index = Marray })
 end
-
----@return integer[]
-function Farray:toArray()
-  self.file:seek("set", 4)
-  return Farray.parseBytes(self.file:read("*a"))
+function Marray:get(key)
+  if self.buf and not self.trie[key] and key <= self.buf_len then
+    local tail = 4 * (self.anchor + key + 1)
+    self.trie[key] = Bytes.parseInt(self.buf:sub(tail - 3, tail))
+  end
+  return self.trie[key] or 0
 end
-
---- Marray ------------------------------------------------------ {{{2
-
----@class Marray
----@field private trie integer[]
-local Marray = { type = "Marray", close = function() end }
-
----@param filename string
----@param default integer[]
----@return Marray
-function Marray.open(filename, default)
-  local trie = Farray.open(filename)
-  local arr = { trie = trie.is_empty and default or trie:toArray() }
-  local _ = trie.is_empty or trie:close()
-  return setmetatable(arr, {
-    __index = setmetatable(arr.trie, { __index = Marray }),
-    __newindex = arr.trie,
-  })
+function Marray:set(key, value)
+  self.trie[key] = value
 end
-
-function Marray:toArray()
-  return self.trie
+function Marray:len()
+  local maxn = table.maxn(self.trie)
+  if self.buf_len and self.buf_len > maxn then
+    maxn = self.buf_len
+  end
+  return maxn
 end
-
---- Warray ------------------------------------------------------ {{{2
-
----@class Warray
----@field private buf string
-local Warray = { type = "Warray", close = function() end }
-
-function Warray.open(filename, _)
-  local file = io.open(filename, "rb")
-  local arr = { buf = file and file:seek("set", 4) and file:read("*a") or "" }
-  local _ = file and file:close()
-  return setmetatable(arr, {
-    __index = function(self, key)
-      if type(key) ~= "number" then return Warray[key] end
-      local tail = 4 * key
-      return Farray.parseInt(self.buf:sub(tail - 3, tail))
-    end,
-    __newindex = function() end,
-  })
+function Marray:dump(file)
+  local len, start = self:len(), 1
+  file:write(Bytes.dumpInt(len))
+  if self.buf then
+    for i = 1, self.buf_len do
+      if not self.trie[i] then
+        local tail = 4 * (self.anchor + i + 1)
+        file:write(self.buf:sub(tail - 3, tail))
+      else file:write(Bytes.dumpInt(self.trie[i]))
+      end
+    end
+    start = self.buf_len + 1
+  end
+  for i = start, len do
+    file:write(Bytes.dumpInt(self.trie[i] or 0))
+  end
 end
-
-function Warray:toArray()
-  return Farray.parseBytes(self.buf)
+local Sarray = { type = "Sarray", close = NoopOperator, set = NoopOperator }
+function Sarray.open(_, _, anchor, length, buf)
+  return setmetatable({
+    buf = buf,
+    anchor = anchor,
+    length = length,
+  }, { __index = Sarray })
 end
-
---- Datrie ------------------------------------------------------ {{{1
-
----@class Datrie
----@field private base Farray|Marray|Warray
----@field private check Farray|Marray|Warray
+function Sarray:get(key)
+  local tail = 4 * (self.anchor + key + 1)
+  return Bytes.parseInt(self.buf:sub(tail - 3, tail)) or 0
+end
+function Sarray:len()
+  return self.length
+end
+function Sarray:dump(file)
+  file:write(self.buf:sub(self.anchor, self.anchor + self.length + 1))
+end
 local Datrie = { INITIAL_STATE = 1, ROOT_CHECK = -2 }
-
----@class Iterator
----@field private trie Datrie
----@field private stack integer[]
----@field private root_state integer
 local Iterator = {}
-
----@param db_path string?
----@param mode? "f"|"r"|"w": default as 'f'
----@return Datrie
-function Datrie.new(db_path, mode)
-  local Array = mode == "w" and Marray or mode == "r" and Warray or Farray
-  local base = Array.open((db_path or "") .. "/trie.base", { 1 })
-  local check = Array.open((db_path or "") .. "/trie.check", { Datrie.ROOT_CHECK })
+function Datrie.open(file, mode, anchor, length, buffer_or_cache)
+  local Array = mode == "r" and Sarray or mode == "w" and Marray or Farray
+  local base = Array.open(file, { 1 }, anchor, length, buffer_or_cache)
+  local check = Array.open(file, { Datrie.ROOT_CHECK }, anchor + length + 1, length, buffer_or_cache)
   return setmetatable({ base = base, check = check }, { __index = Datrie })
 end
-
 function Datrie:close()
   self.base:close()
   self.check:close()
 end
-
 local counter = 0
-function Datrie:dump(path)
-  -- BUG: unused __len
-  print(#self.base, self.base.type)
+function Datrie:dump(file)
+  local len, spare = self.base:len(), 0
+  for state = 1, len do
+    if self:isSpare(state) then spare = spare + 1 end
+  end
+  print(("(%s): %d/%d -> %f%%"):format(self.base.type, spare, len, spare / len * 100))
   print(counter)
-  Farray.dump((path or "") .. "/trie.base", self.base:toArray()):close()
-  Farray.dump((path or "") .. "/trie.check", self.check:toArray()):close()
+  self.base:dump(file)
+  self.check:dump(file)
 end
-
---- Utils ------------------------------------------------------- {{{2
-
-function Datrie:isSpare(state)
-  return (self.base[state] == nil or self.base[state] == 0)
-      and (self.check[state] == nil or self.check[state] == 0)
+function Datrie:isSpare(state, b, c)
+  local base, check = (b or self.base:get(state)), (c or self.check:get(state))
+  return (base == nil or base == 0) and (check == nil or check == 0)
 end
-
 function Datrie:isLeaf(state)
-  return self.base[state] and self.base[state] < 0
+  local base = self.base:get(state)
+  return (base and base < 0), base
 end
-
-function Datrie:isRoot(state)
-  return self.check[state] == Datrie.ROOT_CHECK
+function Datrie:isRoot(state, check)
+  return (check or self.check:get(state)) == Datrie.ROOT_CHECK
 end
-
 function Datrie:markLeaf(state)
-  if self.base[state] and self.base[state] > 0 then
-    self.base[state] = -self.base[state]
+  local base = self.base:get(state)
+  if base and base > 0 then
+    self.base:set(state, -base)
   end
 end
-
----@param state integer
----@param byte integer
----@return integer?
-function Datrie:step(state, byte)
-  local next_state = math.abs(self.base[state]) + byte
-  return self.check[next_state] == state and next_state or nil
+function Datrie:getBase(state)
+  local base = self.base:get(state) or 0
+  if self:isSpare(state, base) then return end
+  return math.abs(base)
 end
-
---- Build ------------------------------------------------------- {{{2
-
+function Datrie:getCheck(state)
+  if self:isSpare(state) then return end
+  return self.check:get(state)
+end
+function Datrie:setLeafBase(state, value, makesure_leaf)
+  if self:isSpare(state) or value >= 0 then return end
+  if not makesure_leaf then
+    local base = math.abs(self.base:get(state))
+    for child_state = base + 255, base, -1 do
+      if self.check:get(child_state) == state then
+        return
+      end
+    end
+  end
+  self.base:set(state, value)
+end
+function Datrie:step(state, byte, base)
+  local next_state = (base or math.abs(self.base:get(state))) + byte
+  return self.check:get(next_state) == state and next_state or nil
+end
 function Datrie:insert(init_state, bytes)
   local state = init_state
   for _, byte in ipairs(bytes) do
@@ -198,18 +331,15 @@ function Datrie:insert(init_state, bytes)
   end
   return state
 end
-
 function Datrie:insertByte(state, byte)
-  local next_base = math.abs(self.base[state])
+  local next_base = math.abs(self.base:get(state))
   local next_state = next_base + byte
-
-  if self.check[next_state] == state then
+  if self.check:get(next_state) == state then
     return next_state
   elseif not self:isSpare(next_state) then
-    local conflict_state = self.check[next_state]
+    local conflict_state = self.check:get(next_state)
     local child_bytes, conflict_child_bytes = self:getChildBytes(state), self:getChildBytes(conflict_state)
-
-    if self.check[state] ~= conflict_state and #conflict_child_bytes < #child_bytes then
+    if self.check:get(state) ~= conflict_state and #conflict_child_bytes < #child_bytes then
       local new_base = self:findAvailableBase(conflict_state, conflict_child_bytes)
       self:rebase(conflict_state, new_base, conflict_child_bytes)
     else
@@ -218,20 +348,20 @@ function Datrie:insertByte(state, byte)
       next_state = next_base + byte
     end
   end
-  self.check[next_state] = state
-  self.base[next_state] = next_base
-
+  self.check:set(next_state, state)
+  self.base:set(next_state, next_base)
   return next_state
 end
-
 function Datrie:findAvailableBase(state, child_bytes, byte)
-  local new_base = math.abs(self.base[state]) + 1
-  while byte and not self:isSpare(new_base + byte) or not self:isUsable(child_bytes, new_base) do
+  local old_base = self.base:get(state)
+  local new_base = math.abs(old_base) + 1 - 100
+  new_base = new_base > 0 and new_base or 1
+  while byte and not self:isSpare(new_base + byte)
+    or not self:isUsable(child_bytes, new_base) or new_base == old_base do
     new_base = new_base + 1
   end
   return new_base
 end
-
 function Datrie:isUsable(child_bytes, new_base)
   for _, byte in ipairs(child_bytes) do
     if not self:isSpare(new_base + byte) then
@@ -240,47 +370,41 @@ function Datrie:isUsable(child_bytes, new_base)
   end
   return true
 end
-
 function Datrie:rebase(state, new_base, child_bytes)
-  local old_base = math.abs(self.base[state])
-  for _, byte in ipairs(child_bytes) do
-    local old_state, new_state = old_base + byte, new_base + byte
-    self:migrate(old_state, new_state, state)
+  local old_base = math.abs(self.base:get(state))
+  if new_base > old_base then
+    for i = 1, #child_bytes do
+      local byte = child_bytes[i]
+      local old_state, new_state = old_base + byte, new_base + byte
+      self:migrate(old_state, new_state, state)
+    end
+  else
+    for i = #child_bytes, 1, -1 do
+      local byte = child_bytes[i]
+      local old_state, new_state = old_base + byte, new_base + byte
+      self:migrate(old_state, new_state, state)
+    end
   end
   local is_leaf = self:isLeaf(state)
-  self.base[state] = new_base
+  self.base:set(state, new_base)
   if is_leaf then
     self:markLeaf(state)
   end
 end
-
 function Datrie:migrate(old_state, new_state, parent_state)
   counter = counter + 1
-  local old_base = self.base[old_state]
-  self.base[new_state] = old_base
-  self.check[new_state] = parent_state
-
+  local old_base = self.base:get(old_state)
+  self.base:set(new_state, old_base)
+  self.check:set(new_state, parent_state)
   old_base = math.abs(old_base)
   for _, byte in ipairs(self:getChildBytes(old_state)) do
-    self.check[old_base + byte] = new_state
+    self.check:set(old_base + byte, new_state)
   end
-  self.base[old_state] = nil
-  self.check[old_state] = nil
+  self.base:set(old_state, nil)
+  self.check:set(old_state, nil)
 end
-
-function Datrie:push(key, value)
-  local state = self:insert(self.INITIAL_STATE, { (key .. ' '):byte(1, -1) })
-  state = self:insertByte(state, #self:getChildBytes(state))
-  state = self:insert(state, { (' ' .. value):byte(1, -1) })
-  self:markLeaf(state)
-  return state
-end
-
---- Query ------------------------------------------------------- {{{2
-
 function Datrie:walk(prefix)
   if prefix == nil then return end
-  ---@type integer?
   local state = self.INITIAL_STATE
   for _, byte in ipairs { prefix:byte(1, -1) } do
     if state == nil then break end
@@ -288,362 +412,892 @@ function Datrie:walk(prefix)
   end
   return state
 end
-
-function Datrie:rangeQuery(prefix)
-  local state = self:walk(prefix)
-  return Iterator.new(self, state)
-end
-
---- Getter ------------------------------------------------------ {{{2
-
 function Datrie:getChildBytes(state)
   local result = {}
-  if self:isSpare(state) then return result end
-  local base = math.abs(self.base[state])
-  for child_state = base + 256, base, -1 do
-    if self.check[child_state] == state then
+  local base = self:getBase(state)
+  if base == nil then return result end
+  for child_state = base + 255, base, -1 do
+    if self.check:get(child_state) == state then
       local byte = child_state - base
       table.insert(result, byte)
     end
   end
   return result
 end
-
-function Datrie:getByte(state)
-  if self:isSpare(state) then return end
-  local base = math.abs(self.base[self.check[state]])
+function Datrie:getNextChild(state, ignore_leaf, anchor_byte)
+  local is_leaf, base = self:isLeaf(state)
+  if ignore_leaf and is_leaf then return nil end
+  base = math.abs(base or 0)
+  for byte = anchor_byte or 0, 255 do
+    local child_state = self:step(state, byte, base)
+    if child_state then
+      return child_state, byte
+    end
+  end
+  return nil
+end
+function Datrie:getByte(state, check)
+  if self:isSpare(state, nil, check) then return end
+  local base = math.abs(self.base:get(check or self.check:get(state)))
   return state - base
 end
-
-function Datrie:getValue(state, delimiter)
+function Datrie:getValue(state, delimiter, n)
   local d = delimiter and string.byte(delimiter)
-  local result = {}
-  while not self:isRoot(state) do
-    local byte = self:getByte(state)
-    if byte == nil or d and byte == d then break end
+  local result, cnt, check = {}, 0, self.check:get(state)
+  while not self:isRoot(state, check) do
+    local byte = self:getByte(state, check)
+    if byte == nil or d and byte == d or n and cnt >= n then break end
     table.insert(result, 1, byte)
-    state = self.check[state]
+    cnt = cnt + 1
+    state = check
+    check = self.check:get(state)
   end
   return result
 end
-
---- Iterator ---------------------------------------------------- {{{1
-
 function Iterator.new(trie, root_state)
-  return setmetatable({ trie = trie, stack = { root_state }, root_state = root_state }, { __index = Iterator })
+  return setmetatable({ trie = trie, root_state = root_state, current_state = root_state, bytes = {} }, { __index = Iterator })
 end
-
-function Iterator:step(byte)
-  local state = table.remove(self.stack)
-  if state == nil then return self end
-  local next_state = self.trie:step(state, byte)
-  table.insert(self.stack, next_state)
+function Iterator:reroot(root_state)
+  self.root_state = root_state
+  self.current_state = root_state
+  self.bytes = {}
   return self
 end
-
 function Iterator:move(byte)
-  self:step(byte)
-  self.root_state = self.stack[#self.stack]
+  if self.current_state == nil then return self end
+  self.current_state = self.trie:step(self.current_state, byte)
+  self.root_state = self.current_state
+  self.bytes = {}
   return self
 end
-
 function Iterator:next()
   while true do
-    local state = table.remove(self.stack)
-    if state == nil then return end
-    for byte = 256, 0, -1 do
-      ---@type integer?
-      local next_state = self.trie:step(state, byte)
-      table.insert(self.stack, next_state)
+    if self.current_state == nil then return end
+    local next_state, new_byte = self.trie:getNextChild(self.current_state, true)
+    if next_state and new_byte then
+      table.insert(self.bytes, new_byte)
+      self.current_state = next_state
+    else
+      while self.bytes[1] do
+        local current_byte = table.remove(self.bytes)
+        local parent_state = self.trie:getCheck(self.current_state)
+        assert(parent_state, "Invalid state")
+        local sibling_state, sibling_byte = self.trie:getNextChild(parent_state, true, current_byte + 1)
+        if sibling_state then
+          table.insert(self.bytes, sibling_byte)
+          self.current_state = sibling_state
+          break
+        else
+          self.current_state = parent_state ~= self.root_state and parent_state or nil
+        end
+      end
     end
-
-    local current_state = self:peek()
-    if current_state == nil or self.trie:isLeaf(current_state) then
-      return current_state
+    if self.current_state == nil or self.trie:isLeaf(self.current_state) then
+      return self.current_state
     end
   end
 end
-
 function Iterator:skip(n)
   for _ = 1, n do
-    self:next()
+    if self:next() == nil then break end
   end
   return self
 end
-
-function Iterator:peek()
-  return self.stack[#self.stack]
-end
-
 function Iterator:isConsumed()
-  return #self.stack == 0
+  return self.current_state == nil
 end
-
 function Iterator:reset()
-  self.stack = { self.root_state }
+  self.current_state = self.root_state
+  self.bytes = {}
   return self
 end
-
-function Iterator:clear()
-  self.root_state = nil
-  return self:reset()
-end
-
---- 1. Dict Loader ---------------------------------------------- {{{1
-
----@class Dict
----@field private db Datrie
 local Dict = {}
-
-function Dict:renewCandidate(context, output)
-  local iter = self.db:rangeQuery(context.input)
-  if iter == nil then return end
-  context.candidate = iter
-  context:loadCandidate(output)
+local DictTools = {}
+function Dict.new(db_mode, dict_path)
+  return setmetatable({
+    dict_path = dict_path,
+    dict_mode = db_mode,
+  }, { __index = Dict })
 end
-
-function Dict:refineCandidate(context, output, byte)
-  context.candidate:reset():move(byte)
-  context:loadCandidate(output)
+local KeyValueSet = {}
+function KeyValueSet.new(opts)
+  return setmetatable({
+    keys = {},
+    values = {},
+    map = {},
+    reverse_map = {},
+    opts = opts or {},
+  }, { __index = KeyValueSet })
 end
-
-function Dict:endIter()
-  return self.db:rangeQuery()
+function KeyValueSet:updateReverse(key, value)
+  local key_len = #key
+  if Utf8.strLen(value) == 1 and key_len >= 3
+    and (not self.reverse_map[value] or #self.reverse_map[value] < key_len) then
+      self.reverse_map[value] = key
+  end
 end
-
-function Dict:getValue(state, delimiter)
-  return self.db:getValue(state, delimiter)
+function KeyValueSet:encode(word)
+  local codes = {}
+  for _, ch in Utf8.readStr(word) do
+    local code = self.reverse_map[ch]
+    if code == nil then return nil end
+    table.insert(codes, code)
+  end
+  local len = #codes
+  if len == 1 then return codes[1]
+  elseif len == 2 then return codes[1]:sub(1, 2) .. codes[2]:sub(1, 2)
+  elseif len == 3 then return codes[1]:sub(1, 1) .. codes[2]:sub(1, 1) .. codes[3]:sub(1, 2)
+  elseif len > 3 then return codes[1]:sub(1, 1) .. codes[2]:sub(1, 1) .. codes[3]:sub(1, 1) .. codes[len]:sub(1, 1)
+  else return nil
+  end
 end
-
----@param dict_path string
----@param db_mode "f"|"r"|"w"
----@return Dict
-function Dict.new(dict_path, db_mode)
-  local trie = Datrie.new(dict_path, db_mode)
-  assert(trie, "Lookup table open failed.")
-  return setmetatable({ db = trie }, { __index = Dict })
+function KeyValueSet:pushLine(line, skipped_head, opts)
+  if not skipped_head then
+    return line == opts.read_from
+  elseif line:match("^#") then return true
+  end
+  local text, code, weight, stem, other = DictTools.getColumns(line:gmatch("[^\t]+"), opts.columns)
+  _, _ = weight, other -- TODO: 权重、其他
+  if text == nil or code == nil then
+    if text ~= nil and opts.auto_encode then
+      self:push(self:encode(text), text)
+    end
+  elseif opts.algebra then
+    local codes = { code }
+    for _, algebra in ipairs(opts.algebra) do
+      for _ = 1, #codes do
+        local c = table.remove(codes, 1)
+        for new_code in algebra(c) do
+          table.insert(codes, new_code)
+        end
+      end
+    end
+    for _, c in ipairs(codes) do
+      self:updateReverse(stem or c, text)
+      self:push(c, text)
+    end
+  else
+    self:updateReverse(stem or code, text)
+    self:push(code, text)
+  end
+  return true
 end
-
---- 2. Simple FSM Implements ------------------------------------ {{{1
-
-local State = { config = {} }
+function KeyValueSet:loadOpts(opts)
+  opts = opts or {}
+  for k, v in pairs(self.opts) do
+    opts[k] = opts[k] or v
+  end
+  opts.columns = opts.columns or { "code", "text" }
+  return opts
+end
+function KeyValueSet:load(filename, opts)
+  opts = self:loadOpts(opts)
+  local skipped_head = not opts.read_from
+  for line in io.lines(filename) do
+    skipped_head = self:pushLine(line, skipped_head, opts)
+  end
+  return self
+end
+function KeyValueSet:asyncLoadStep(filename, opts, timer, callback)
+  opts = self:loadOpts(opts)
+  local skipped_head = not opts.read_from
+  local getNextLine = io.lines(filename)
+  local function run_step()
+    local line = getNextLine()
+    if line then
+      skipped_head = self:pushLine(line, skipped_head, opts)
+      timer:start(0, 0, run_step)
+    else callback()
+    end
+  end
+  return run_step
+end
+function KeyValueSet:push(key, value)
+  if not self.map[key] then
+    self.map[key] = {}
+  end
+  table.insert(self.map[key], value)
+  table.insert(self.keys, key)
+  table.insert(self.values, value)
+  return self
+end
+function KeyValueSet:build()
+  sortAndUniquifyTable(self.keys)
+  sortAndUniquifyTable(self.values)
+  if self.opts.common_charset then
+    local set = {}
+    for line in io.lines(self.opts.common_charset) do
+      set[line] = true
+    end
+    for _, tbl in pairs(self.map) do
+      postponeUncommonWord(tbl, set)
+    end
+  end
+  return self
+end
+local HEADER_SIZE = 4
+function Dict:load()
+  local file = io.open(self.dict_path or "trie.bin", "rb") or io.tmpfile()
+  assert(file, "Cannot open file and tmpfile")
+  local buffer_or_cache, keys_len, values_len, value_anchor
+  if self.dict_mode == "r" or self.dict_mode == "w" then
+    buffer_or_cache = file:read("*a") or ""
+    keys_len = Bytes.parseInt(buffer_or_cache:sub(HEADER_SIZE * 4 + 1, HEADER_SIZE * 4 + 4)) or 0
+    value_anchor = HEADER_SIZE + 2 * keys_len + 2
+    values_len = Bytes.parseInt(buffer_or_cache:sub(value_anchor * 4 + 1, value_anchor * 4 + 4)) or 0
+    file:close()
+  else
+    buffer_or_cache = LRUCache.new(file, 128)
+    file:seek("set", HEADER_SIZE * 4)
+    keys_len = Bytes.parseInt(file:read(4)) or 0
+    value_anchor = HEADER_SIZE + 2 * keys_len + 2
+    file:seek("set", value_anchor * 4)
+    values_len = Bytes.parseInt(file:read(4)) or 0
+  end
+  self.key = Datrie.open(file, self.dict_mode, HEADER_SIZE, keys_len, buffer_or_cache)
+  self.value = Datrie.open(file, self.dict_mode, value_anchor, values_len, buffer_or_cache)
+  assert(self.key and self.value, "Lookup table open failed.")
+  self.candidate = Iterator.new(self.key)
+end
+function Dict:close()
+  if not (self.key and self.value) then return end
+  self.key:close()
+  self.value:close()
+end
+function Dict:build(key_value)
+  if not (self.key and self.value) then self:load() end
+  print("building values...")
+  for _, value in ipairs(key_value.values) do
+    self.value:insert(Datrie.INITIAL_STATE, {value:byte(1, -1)})
+  end
+  print("building keys...")
+  for _, key in ipairs(key_value.keys) do
+    self:buildMap(key_value.map[key], key)
+  end
+  return self
+end
+function Dict:asyncBuildStep(key_value, timer, callback)
+  if not (self.key and self.value) then self:load() end
+  return asyncIpairsStep(key_value.values, timer, function (_, value)
+    self.value:insert(Datrie.INITIAL_STATE, {value:byte(1, -1)})
+  end, function()
+    print("building keys...")
+    timer:start(0, 0, asyncIpairsStep(key_value.keys, timer, function(_, key)
+      self:buildMap(key_value.map[key], key)
+    end, callback))
+  end)
+end
+function Dict:buildMap(map, key)
+  local key_state = self.key:insert(Datrie.INITIAL_STATE, { (key .. ' '):byte(1, -1) })
+  local value_set = {}
+  for i, value in ipairs(map) do
+    local value_state = self.value:walk(value)
+    if value_state and not value_set[value_state] then
+      value_set[value_state] = true
+      local state = self.key:insertByte(key_state, i)--#self.key:getChildBytes(key_state))
+      state = self.key:setLeafBase(state, -value_state, true)
+    end
+  end
+end
+function Dict:push(key, value)
+  if not (self.key and self.value) then self:load() end
+  local value_state = self.value:insert(Datrie.INITIAL_STATE, {value:byte(1, -1)})
+  local key_state = self.key:insert(Datrie.INITIAL_STATE, { (key .. ' '):byte(1, -1) })
+  local leaf_byte = 0
+  while true do
+    local leaf_state, byte = self.key:getNextChild(key_state, true, leaf_byte)
+    if leaf_state and self.key:getBase(leaf_state) == value_state then
+      break
+    elseif byte then leaf_byte = byte + 1
+    else
+      key_state = self.key:insertByte(key_state, leaf_byte + 1)
+      key_state = self.key:setLeafBase(key_state, -value_state, true)
+      break
+    end
+  end
+end
+function Dict:dump(filename)
+  if not (self.key and self.value) then self:load() end
+  local file = io.open(filename or "trie.bin", "wb")
+  if file == nil then return end
+  local header = "DA\x00\x01U8\x42\x00ssssssss"
+  assert(#header == HEADER_SIZE * 4, "Invalid header!")
+  file:write(header)
+  self.key:dump(file)
+  self.value:dump(file)
+  file:write("END") -- replace with checksum or CRC code
+  file:close()
+  print(("Dumped to %s!"):format(filename))
+end
+function Dict:convert(filename)
+  if not (self.key and self.value) then self:load() end
+  local f = io.open(filename, "w")
+  if not f then return end
+  local iter = self.candidate
+  assert(iter)
+  iter:reroot(Datrie.INITIAL_STATE)
+  while not iter:isConsumed() do
+    local state = iter:next()
+    if not state then break end
+    local key = string.char(unpack(self.key:getValue(state))):sub(1, -3)
+    local id = iter.trie:getBase(state)
+    assert(id)
+    local value = self:getValue(id)
+    f:write(key .. '\t' .. value .. '\n')
+  end
+  f:close()
+end
+function Dict:reset()
+  self.candidate:reroot()
+end
+function Dict:renewCandidate(ctx, input)
+  if not (self.key and self.value) then self:load() end
+  local state = self.key:walk(input or ctx.menu.input)
+  if state == nil then return end
+  self.candidate:reroot(state)
+  ctx:loadCandidate(self)
+end
+function Dict:refineCandidate(ctx, byte)
+  self.candidate:reset():move(byte)
+  ctx:loadCandidate(self)
+end
+function Dict:getValue(state)
+  return string.char(unpack(self.value:getValue(state)))
+end
+function DictTools.buildWith(filename, dicts, opts)
+  local set = KeyValueSet.new(opts)
+  if type(dicts) == "string" then
+    set:load(dicts)
+  elseif type(dicts) == "table" then
+    for _, dict in ipairs(dicts) do
+      if type(dict) == "string" then
+        set:load(dict)
+      elseif type(dict) == "table" then
+        set:load(dict[1], dict[2])
+      end
+    end
+  end
+  Dict.new("w"):build(set:build()):dump(filename)
+end
+function DictTools.asyncBuildWith(filename, dicts, opts, timer)
+  local set = KeyValueSet.new(opts)
+  print("Building dict...")
+  set:asyncLoadStep(dicts, nil, timer, function()
+    set:build()
+    print("Dict has been built.")
+    local dict = Dict.new("w")
+    print("building values...")
+    dict:asyncBuildStep(set, timer, function()
+      print("Dumping dict...")
+      dict:dump(filename)
+      timer:close()
+      timer:stop()
+    end)()
+  end)()
+end
+function DictTools.getColumns(iter, order)
+  local columns = {}
+  for _, name in ipairs(order) do
+    columns[name] = iter()
+  end
+  return columns.text, columns.code, columns.weight, columns.stem, columns.other
+end
+local function generateOnceAlgebra(handler)
+  return function(code)
+    local not_consumed = true
+    return function()
+      if not_consumed then
+        not_consumed = false
+        return handler(code)
+      end
+    end
+  end
+end
+function DictTools.xform(pattern, repl)
+  return generateOnceAlgebra(function(code)
+    return code:gsub(pattern, repl)
+  end)
+end
+function DictTools.derive(pattern, repl)
+  return function(code)
+    local i = 0
+    return function()
+      i = i + 1
+      if i == 1 then
+        return code
+      elseif i == 2 then
+        local new_code = code:gsub(pattern, repl)
+        return new_code ~= code and new_code or nil
+      end
+    end
+  end
+end
+function DictTools.xlit(pattern, repl)
+  local map, repl_iter = {}, repl:gmatch(".")
+  for char in pattern:gmatch(".") do
+    map[char] = repl_iter()
+  end
+  return generateOnceAlgebra(function(code)
+    for p, r in pairs(map) do
+      code = code:gsub(p, r)
+    end
+    return code
+  end)
+end
+function DictTools.erase(pattern)
+  return generateOnceAlgebra(function(code)
+    return not code:match(pattern) and code or nil
+  end)
+end
+local function NewCandidate(text, comment)
+  return {text = text or "", comment = comment}
+end
+local EmptyCandidate = NewCandidate()
+local SwitchMacro = { catagory = "switch" }
+SwitchMacro.__index = SwitchMacro
+function SwitchMacro.new(switch)
+  return setmetatable({ switch = switch }, SwitchMacro)
+end
+function SwitchMacro:display(ctx, _)
+  if ctx.switches[self.switch] ~= nil then
+    return NewCandidate(self.switch, tostring(ctx.switches[self.switch]))
+  else
+    return NewCandidate("")
+  end
+end
+function SwitchMacro:trigger(ctx, _)
+  local switch = ctx.switches[self.switch]
+  if switch ~= nil and type(switch) == "boolean" then
+    ctx.switches[self.switch] = not switch
+  end
+  return false
+end
+local EvalMacro = { catagory = "eval" }
+EvalMacro.__index = EvalMacro
+function EvalMacro.new(expr, hijack)
+  return setmetatable({ expr = expr, hijack = hijack }, EvalMacro)
+end
+function EvalMacro:display(_, args)
+  return NewCandidate(self.expr(args), self.catagory)
+end
+function EvalMacro:trigger(ctx, args)
+  ctx.menu.output = tostring(self.expr(args))
+  return true
+end
+local State = {}
 State.__index = State
-
-function State:process(context, input, output)
-  local func = self.config[input] or {}
-  local f = func[1] and self[func[1]] or self.normalProcess
-  return f(self, context, func.params or input, output)
+function State:get_ascii_composer(ctx, input)
+  if input == KeyCode.Shift then return { 'toggle' }
+  elseif ctx.switches.ascii_mode then return { 'normalProcess' }
+  end
 end
-
+function State:process(ctx, input)
+  local func = State:get_ascii_composer(ctx, input) or self:get_processor(input) or {}
+  local f = func[1] and self[func[1]] or self.normalProcess
+  return f(self, ctx, func.params or input)
+end
 local EmptyState = setmetatable({}, State)
 local ChineseState = setmetatable({}, State)
 local MacroState = setmetatable({}, State)
 local NumberState = setmetatable({}, State)
-
--- For output the original input chars
-function State:normalProcess(context, _, output)
-  output.output = nil
-  output.confirm = true
-  context:reset()
+local EnglishState = setmetatable({}, State)
+function State:normalProcess(ctx, _)
+  ctx.menu.output = nil
+  ctx.menu.confirm = true
+  ctx.menu:reset()
+  if self.db then self.db:reset() end
   return self
 end
-
-function State:clear(context, _, output)
-  output.confirm = true
-  context:reset()
+function State:clear(ctx, _)
+  ctx.menu.confirm = true
+  ctx.menu:reset()
+  if self.db then self.db:reset() end
   return EmptyState
 end
-
-
---- Empty State ------------------------------------------------- {{{2
-
-EmptyState.config = {
-  ['0'] = { 'number' }, ['1'] = { 'number' }, ['2'] = { 'number' }, ['3'] = { 'number' }, ['4'] = { 'number' },
-  ['5'] = { 'number' }, ['6'] = { 'number' }, ['7'] = { 'number' }, ['8'] = { 'number' }, ['9'] = { 'number' },
-  a = { 'letter' }, b = { 'letter' }, c = { 'letter' }, d = { 'letter' }, e = { 'letter' }, f = { 'letter' }, g = { 'letter' },
-  h = { 'letter' }, i = { 'letter' }, j = { 'letter' }, k = { 'letter' }, l = { 'letter' }, m = { 'letter' }, n = { 'letter' },
-  o = { 'letter' }, p = { 'letter' }, q = { 'letter' }, r = { 'letter' }, s = { 'letter' }, t = { 'letter' },
-  u = { 'letter' }, v = { 'letter' }, w = { 'letter' }, x = { 'letter' }, y = { 'letter' }, z = { 'letter' },
-  [','] = { 'punct' }, ['.'] = { 'punct' }, ['/'] = { 'toMacro' }, [';'] = { 'punct' }, ['\''] = { 'punct' },
-  ['<'] = { 'punct' }, ['>'] = { 'punct' }, ['?'] = { 'punct' }, [':'] = { 'punct' }, ['\"'] = { 'punct' },
-  ['['] = { 'punct' }, [']'] = { 'punct' }, ['\\'] = { 'punct' }, ['-'] = { 'punct' }, ['='] = { 'punct' },
-  ['{'] = { 'punct' }, ['}'] = { 'punct' }, ['|'] = { 'punct' }, ['_'] = { 'punct' }, ['+'] = { 'punct' },
-  ['!'] = { 'punct' }, ['@'] = { 'punct' }, ['#'] = { 'punct' }, ['$'] = { 'punct' }, ['%'] = { 'punct' }, ['^'] = { 'punct' },
-  ['&'] = { 'punct' }, ['*'] = { 'punct' }, ['('] = { 'punct' }, [')'] = { 'punct' }, ['`'] = { 'punct' }, ['~'] = { 'punct' },
-}
-
-function EmptyState:letter(context, input, output)
-  return ChineseState:letter(context, input, output)
+function State:toggle(ctx, input)
+  ctx.switches.ascii_mode = not ctx.switches.ascii_mode
+  for _, event in ipairs(ctx.toggle_event) do event() end
+  return self:clear(ctx, input)
 end
-
-function EmptyState:number(context, input, output)
-  return NumberState:number(context, input, output)
+function EmptyState:get_processor(input)
+  if input >= '0' and input <= '9' then return { 'number' }
+  elseif input >= 'a' and input <= 'z' then return { 'letter' }
+  elseif input >= 'A' and input <= 'Z' then return { 'english' }
+  elseif input == '/' then return { 'toMacro' }
+  elseif input >= '!' and input <= '~' then return { 'punct' }
+  end
 end
-
-function EmptyState:punct(context, input, output)
-  local punct = context.punct
-  output.confirm = true
-
-  if type(punct[input]) == 'table' then
-    local state = context.punc_state[input] or 1
-    context.punc_state[input] = state % #punct[input] + 1
-    output.output = output.output .. punct[input][state]
+function EmptyState:letter(ctx, input)
+  return ChineseState:letter(ctx, input)
+end
+function EmptyState:number(ctx, input)
+  return NumberState:number(ctx, input)
+end
+function EmptyState:english(ctx, input)
+  return EnglishState:letter(ctx, input)
+end
+function EmptyState:punct(ctx, input)
+  local punct, menu = ctx.punct, ctx.menu
+  menu.confirm = true
+  if ctx.switches.ascii_punct then
+    menu.output = menu.output .. input
+  elseif type(punct[input]) == 'table' then
+    local state = ctx.punc_state[input] or 1
+    ctx.punc_state[input] = state % #punct[input] + 1
+    menu.output = menu.output .. punct[input][state]
   else
-    output.output = output.output .. punct[input]
+    menu.output = menu.output .. punct[input]
   end
   return EmptyState
 end
-
-function EmptyState:toMacro(context, _, output)
-  output.confirm = true
+function EmptyState:toMacro(ctx, input)
+  ctx.menu.input = ctx.menu.input .. input
+  ctx.menu.is_composing = true
   return MacroState
 end
-
---- Chinese State ----------------------------------------------- {{{2
-
-ChineseState.config = vim.tbl_deep_extend("force", EmptyState.config, {
-  ['1'] = { 'select', params = { id = 1 } }, ['2'] = { 'select', params = { id = 2 } }, ['3'] = { 'select', params = { id = 3 } },
-  ['4'] = { 'select', params = { id = 4 } }, ['5'] = { 'select', params = { id = 5 } }, ['6'] = { 'select', params = { id = 6 } },
-  ['7'] = { 'select', params = { id = 7 } }, ['8'] = { 'select', params = { id = 8 } }, ['9'] = { 'select', params = { id = 9 } },
-  [' '] = { 'select', params = { id = 1 } }, [';'] = { 'select', params = { id = 2 } },
-  ['\''] = { 'select', params = { id = 3 } }, ['\t'] = { 'select', params = { id = 4 } },
-  ['['] = { 'page', params = { isUp = false } }, [']'] = { 'page', params = { isUp = true } },
-  -- [','] = {'page', params = {isUp = false}}, ['.'] = {'page', params = {isUp = true}},
-  ['\n'] = { 'enter' }, ['\027'] = { 'clear' }, ['\b'] = { 'backspace' }, ['/'] = { 'punct' },
-  -- ['+'] = {'add'}, ['-'] = {'delete'},
-  A = { 'caps' }, B = { 'caps' }, C = { 'caps' }, D = { 'caps' }, E = { 'caps' }, F = { 'caps' }, G = { 'caps' },
-  H = { 'caps' }, I = { 'caps' }, J = { 'caps' }, K = { 'caps' }, L = { 'caps' }, M = { 'caps' }, N = { 'caps' },
-  O = { 'caps' }, P = { 'caps' }, Q = { 'caps' }, R = { 'caps' }, S = { 'caps' }, T = { 'caps' },
-  U = { 'caps' }, V = { 'caps' }, W = { 'caps' }, X = { 'caps' }, Y = { 'caps' }, Z = { 'caps' },
-})
-
-function ChineseState:letter(context, input, output)
-  if #context.input >= 4 then
-    self:select(context, input, output)
+function ChineseState:init(schema)
+  local db = Dict.new(schema.db_mode, schema.db_path)
+  self.db = db
+  self.max_code_len = 4
+end
+function ChineseState:get_processor(input)
+  if input >= '0' and input <= '9' then return { 'select', params = { id = input - '0' } }
+  elseif input == ' ' then return { 'select' }
+  elseif input == ';' then return { 'select', params = { id = 2 } }
+  elseif input == '\'' then return { 'select', params = { id = 3 } }
+  elseif input == KeyCode.Tab then return { 'select', params = { id = 4 } }
+  elseif input == '[' then return { 'page', params = { is_up = false } }
+  elseif input == ']' then return { 'page', params = { is_up = true } }
+  elseif input == KeyCode.Cr then return { 'enter' }
+  elseif input == KeyCode.Esc then return { 'clear' }
+  elseif input == KeyCode.Delete then return { 'backspace' }
+  elseif input >= 'a' and input <= 'z' then return { 'letter' }
+  elseif input >= 'A' and input <= 'Z' then return { 'caps' }
+  elseif input >= '!' and input <= '~' then return { 'punct' }
+  elseif input == KeyCode.Up then return { 'navigate', params = { is_forward = false } }
+  elseif input == KeyCode.Down then return { 'navigate', params = { is_forward = true } }
   end
-
-  local is_new_input = context.input == ''
-  context.page_offset = 0
-  context.input = context.input .. input
-
-  output.input = context.input
+end
+function ChineseState:letter(ctx, input)
+  local menu = ctx.menu
+  if self.max_code_len > 0 and #menu.input >= self.max_code_len then
+    self:select(ctx, input)
+  end
+  local is_new_input = menu.input == ''
+  menu.page_offset = 0
+  menu.selected_candidate = 1
+  menu.input = menu.input .. input
+  menu.is_composing = true
   if is_new_input then
-    context.db:renewCandidate(context, output)
+    self.db:renewCandidate(ctx)
   else
-    context.db:refineCandidate(context, output, input:byte(1))
+    self.db:refineCandidate(ctx, input:byte(1))
   end
   return ChineseState
 end
-
-function ChineseState:caps(context, input, output)
-  self:select(context, input, output)
-  output.output = output.output .. ' ' .. input
-  return EmptyState
+function ChineseState:caps(ctx, input)
+  self:select(ctx, input)
+  ctx.menu.output = ctx.menu.output .. (ctx.switches.use_space and ' ' or '')
+  return EmptyState:english(ctx, input)
 end
-
-function ChineseState:punct(context, input, output)
-  self:select(context, input, output)
-  return EmptyState:punct(context, input, output)
+function ChineseState:punct(ctx, input)
+  self:select(ctx, input)
+  return EmptyState:punct(ctx, input)
 end
-
-function ChineseState:select(context, input, output)
-  local index = (input and input.id or 1)
-  local selected_char = context.display[index] or ''
-  context:reset()
-  output:reset()
-
-  output.confirm = true
-  output.output = selected_char
-  return EmptyState
-end
-
-function ChineseState:backspace(context, input, output)
-  if #context.input <= 1 then
-    output.output = ''
-    return self:clear(context, input, output)
-  else
-    context.input = context.input:sub(1, -2)
-    context.page_offset = 0
-    context.db:renewCandidate(context, output)
-    output.input = context.input
-    return ChineseState
-  end
-end
-
-function ChineseState:enter(context, input, output)
-  output.output = context.input
-  return self:clear(context, input, output)
-end
-
-function ChineseState:page(context, input, output)
-  if (not input or input.isUp) and not context.candidate:isConsumed() then
-    context.page_offset = context.page_offset + context.page_size
-  else
-    if input and not input.isUp and context.page_offset > 0 then
-      context.page_offset = context.page_offset - context.page_size
+function ChineseState:select(ctx, input)
+  local selected_cand = ctx.menu:getCandidate(input and input.id)
+  if selected_cand == nil then
+    if not ctx.switches.ignore_mismatch then return ChineseState
+    else selected_cand = EmptyCandidate
     end
-    context.candidate:reset():skip(context.page_offset)
   end
-
-  output.input = context.input
-  context:loadCandidate(output)
+  ctx.menu.output = ctx.menu.output .. selected_cand.text
+  return self:clear(ctx, input)
+end
+function ChineseState:backspace(ctx, input)
+  if ctx.menu:backspace() then
+    ctx.menu.page_offset = 0
+    self.db:renewCandidate(ctx)
+    return ChineseState
+  else return self:clear(ctx, input)
+  end
+end
+function ChineseState:enter(ctx, input)
+  ctx.menu.output = ctx.menu.input
+  return self:clear(ctx, input)
+end
+function ChineseState:page(ctx, input)
+  ctx.menu:page(self.db, ctx, not input or input.is_up)
   return ChineseState
 end
-
---- Macro State ------------------------------------------------- {{{2
-
-MacroState.config = {
-  ['/'] = { 'punct' }, [' '] = { 'punct' }, ['\n'] = { 'toEmpty' }, [':'] = { 'toCmd' }, ['\027'] = { 'toEmpty' }
-}
-
-MacroState.toCmd = State.normalProcess
-MacroState.punct = EmptyState.punct
-
-function MacroState:toEmpty(_, _, output)
-  output.confirm = true
-  return EmptyState
+function ChineseState:navigate(ctx, input)
+  ctx.menu:navigate(ctx, input and input.is_forward, self.db)
+  return ChineseState
 end
-
---- Number State ------------------------------------------------ {{{2
-
-NumberState.config = {
-  ['0'] = { 'number' }, ['1'] = { 'number' }, ['2'] = { 'number' }, ['3'] = { 'number' }, ['4'] = { 'number' },
-  ['5'] = { 'number' }, ['6'] = { 'number' }, ['7'] = { 'number' }, ['8'] = { 'number' }, ['9'] = { 'number' },
-  ['.'] = { 'number' }, [':'] = { 'number' },
-  ['\n'] = { 'confirm' }, [' '] = { 'confirm' },
-  ['\027'] = { 'clear' },
-}
-
-function NumberState:number(context, input, output)
-  context.input = context.input .. input
-  output.input = context.input
+function MacroState:init(macros_set)
+  self.macros = {}
+  for cmd, macros in pairs(macros_set) do
+    self.macros[cmd] = macros
+  end
+end
+function MacroState:get_processor(input)
+  if input == '/' then return { 'slash' }
+  elseif input == ' ' then return { 'confirm' }
+  elseif self.command and not self.command.hijack and input >= '1' and input <= '9' then return { 'confirm', params = { id = input - '0' } }
+  elseif input == KeyCode.Cr then return { 'toEmpty' }
+  elseif input == KeyCode.Esc then return { 'clear' }
+  elseif input >= '!' and input <= '~' then return { 'letter' }
+  elseif input == KeyCode.Delete then return { 'backspace' }
+  elseif input == KeyCode.Up then return { 'navigate', params = { is_forward = false } }
+  elseif input == KeyCode.Down then return { 'navigate', params = { is_forward = true } }
+  end
+end
+local function parseMacroCommand(input)
+  local iter = input:gmatch("[^/]+")
+  local cmd = iter()
+  local args = {}
+  while true do
+    local arg = iter()
+    if not arg then break end
+    table.insert(args, arg)
+  end
+  return cmd, args
+end
+function MacroState:clear(ctx, input)
+  self.command = nil
+  return State:clear(ctx, input)
+end
+function MacroState:slash(ctx, input)
+  if ctx.menu.input == '/' or self.command and not self.command.hijack then
+    return self:punct(ctx, input)
+  else return self:letter(ctx, input)
+  end
+end
+function MacroState:loadCandidate(ctx)
+  local cmd, args = parseMacroCommand(ctx.menu.input:sub(2))
+  local macros = self.macros[cmd]
+  if type(macros) == "table" then
+    local hijack = false
+    for i, macro in ipairs(macros) do
+      ctx.menu.display[i] = macro:display(ctx, args)
+      if macro.hijack then
+        hijack = true
+      end
+    end
+    self.command = { macros = macros, args = args, hijack = hijack }
+  else self.command = nil
+  end
+end
+function MacroState:letter(ctx, input)
+  ctx.menu.display = {}
+  ctx.menu.input = ctx.menu.input .. input
+  ctx.menu.is_composing = true
+  self:loadCandidate(ctx)
+  return MacroState
+end
+function MacroState:confirm(ctx, input)
+  ctx.menu.output = ''
+  local id = input and input.id or ctx.menu.selected_candidate
+  if self.command then
+    if self.command.macros[id]:trigger(ctx, self.command.args) then
+      return self:clear(ctx, input)
+    else
+      ctx.menu.display[id] = self.command.macros[id]:display(ctx, self.command.args)
+    end
+  end
+  return MacroState
+end
+function MacroState:punct(ctx, input)
+  self:toEmpty(ctx, input)
+  return EmptyState:punct(ctx, input)
+end
+function MacroState:toEmpty(ctx, input)
+  ctx.menu.output = ctx.menu.input:sub(2):gsub('/', ' ')
+  return self:clear(ctx, input)
+end
+function MacroState:backspace(ctx, input)
+  ctx.menu.display = {}
+  if ctx.menu:backspace() then
+    self:loadCandidate(ctx)
+    return MacroState
+  else return self:clear(ctx, input)
+  end
+end
+function MacroState:navigate(ctx, input)
+  ctx.menu:navigate(ctx, input and input.is_forward)
+  return MacroState
+end
+function NumberState:get_processor(input)
+  if input >= '0' and input <= '9' or input == '.' or input == ':' then return { 'number' }
+  elseif input == KeyCode.Cr or input == ' ' then return { 'confirm' }
+  elseif input == KeyCode.Esc then return { 'clear' }
+  elseif input == KeyCode.Delete then return { 'backspace' }
+  end
+end
+function NumberState:number(ctx, input)
+  ctx.menu.input = ctx.menu.input .. input
+  ctx.menu.is_composing = true
   return NumberState
 end
-
-function NumberState:confirm(context, input, output)
-  output.output = context.input
-  return self:clear(context, input, output)
+function NumberState:confirm(ctx, input)
+  ctx.menu.output = ctx.menu.input
+  return self:clear(ctx, input)
 end
-
-function NumberState:normalProcess(context, input, output)
-  self:confirm(context, input, output)
-  return EmptyState:process(context, input, output)
+function NumberState:backspace(ctx, input)
+  if ctx.menu:backspace() then return NumberState
+  else return self:clear(ctx, input)
+  end
 end
-
---- Context & Output -------------------------------------------- {{{1
-
----@class Context
----@field db Dict
----@field punct table<string, string>
----@field punc_state table<string, integer>
----@field input string
----@field page_offset integer: work with display and candidate, which range of candidate items will be displayed
----@field page_size integer
----@field candidate Iterator: all output items
----@field display string[]
+function NumberState:normalProcess(ctx, input)
+  self:confirm(ctx, input)
+  return EmptyState:process(ctx, input)
+end
+function EnglishState:init(schema)
+  local db = Dict.new(schema.db_mode, schema.db_path)
+  self.db = db
+end
+function EnglishState:get_processor(input)
+  if input >= '0' and input <= '9' or input >= 'a' and input <= 'z'
+    or input >= 'A' and input <= 'Z' or input == '\'' or input == '-'
+    or input == '/' or input == '.' or input == '_' then return { 'letter' }
+  elseif input == ' ' then return { 'confirm' }
+  elseif input == ';' then return { 'confirm', params = { id = 2 } }
+  elseif input == KeyCode.Cr then return { 'enter' }
+  elseif input == KeyCode.Esc then return { 'clear' }
+  elseif input == KeyCode.Delete then return { 'backspace' }
+  elseif input == KeyCode.Up then return { 'navigate', params = { is_forward = false } }
+  elseif input == KeyCode.Down then return { 'navigate', params = { is_forward = true } }
+  elseif input == '[' then return { 'page', params = { is_up = false } }
+  elseif input == ']' then return { 'page', params = { is_up = true } }
+  end
+end
+function EnglishState:letter(ctx, input)
+  local menu = ctx.menu
+  local is_new_input = menu.input == ''
+  menu.input = menu.input .. input
+  menu.is_composing = true
+  menu.selected_candidate = 1
+  menu.page_offset = 0
+  if is_new_input then
+    self.db:renewCandidate(ctx, menu.input:lower())
+  else
+    self.db:refineCandidate(ctx, input:lower():byte(1))
+  end
+  return EnglishState
+end
+function EnglishState:select(ctx, input)
+  local selected_cand = ctx.menu:getCandidate(input and input.id)
+  if selected_cand == nil then
+    if not ctx.switches.ignore_mismatch then selected_cand = NewCandidate(ctx.menu.input)
+    else selected_cand = EmptyCandidate
+    end
+  end
+  ctx.menu.output = ctx.menu.output .. selected_cand.text
+  return self:clear(ctx, input)
+end
+function EnglishState:confirm(ctx, input)
+  self:select(ctx, input)
+  ctx.menu.output = ctx.menu.output .. (ctx.switches.use_space and ' ' or '')
+  return EmptyState
+end
+function EnglishState:enter(ctx, input)
+  ctx.menu.output = ctx.menu.input
+  return self:clear(ctx, input)
+end
+function EnglishState:backspace(ctx, input)
+  if ctx.menu:backspace() then
+    self.db:renewCandidate(ctx, ctx.menu.input:lower())
+    return EnglishState
+  else return self:clear(ctx, input)
+  end
+end
+function EnglishState:normalProcess(ctx, input)
+  self:select(ctx, input)
+  return EmptyState:process(ctx, input)
+end
+function EnglishState:navigate(ctx, input)
+  ctx.menu:navigate(ctx, input and input.is_forward, self.db)
+  return EnglishState
+end
+function EnglishState:page(ctx, input)
+  ctx.menu:page(self.db, ctx, not input or input.is_up)
+  return EnglishState
+end
+local Menu = {}
+function Menu.new()
+  return setmetatable({
+    input = '',
+    is_composing = false,
+    selected_candidate = 1,
+    display = {},
+    output = '',
+    confirm = false,
+    page_offset = 0,
+  }, { __index = Menu })
+end
+function Menu:resetOutput()
+  self.output, self.confirm = '', false
+end
+function Menu:reset()
+  self.input, self.is_composing, self.selected_candidate = '', false, 1
+  self.page_offset = 0
+  for k = 1, #self.display do self.display[k] = nil end
+end
+function Menu:getCandidate(idx)
+  if idx then
+    return self.display[idx]
+  else
+    return self.display[self.selected_candidate] or self.display[#self.display]
+  end
+end
+function Menu:backspace()
+  if #self.input > 1 then
+    self.input = self.input:sub(1, -2)
+    self.selected_candidate = 1
+    return true
+  end
+  return false
+end
+function Menu:navigate(ctx, is_forward, dict)
+  local display_len = #self.display
+  if is_forward then
+    if self.selected_candidate < display_len then
+      self.selected_candidate = self.selected_candidate + 1
+    elseif dict and self:page(dict, ctx, true) then
+      self.selected_candidate = 1
+    end
+  else
+    if self.selected_candidate > 1 then
+      if self.selected_candidate <= display_len then
+        self.selected_candidate = self.selected_candidate - 1
+      elseif display_len > 1 then
+        self.selected_candidate = display_len - 1
+      elseif display_len == 1 then
+        self.selected_candidate = 1
+      end
+    elseif dict and self:page(dict, ctx, false) then
+      self.selected_candidate = #self.display
+    end
+  end
+end
+function Menu:page(dict, ctx, is_up)
+  if is_up and not dict.candidate:isConsumed() then
+    self.page_offset = self.page_offset + ctx.page_size
+    ctx:loadCandidate(dict)
+    return true
+  elseif not is_up and self.page_offset > 0 then
+    self.page_offset = self.page_offset - ctx.page_size
+    dict.candidate:reset():skip(self.page_offset)
+    ctx:loadCandidate(dict)
+    return true
+  end
+  return false
+end
 local Context = {}
-
-function Context.new(user_punct, db)
+function Context.new(user_config)
+  ChineseState:init(user_config.zh or {})
+  EnglishState:init(user_config.en or {})
+  MacroState:init(user_config.macros or {})
   local punct = {  -- punct should include as much as keys
     [' '] = ' ', ['\t'] = '\t', ['`'] = '`', ['~'] = '·',
     ['.'] = '。', [','] = '，', ['/'] = '/', [';'] = '；', ['\''] = { '‘', '’' },
@@ -653,112 +1307,142 @@ function Context.new(user_punct, db)
     ['!'] = '！', ['@'] = '@', ['#'] = '#', ['$'] = '￥', ['%'] = '%',
     ['^'] = '……', ['&'] = '&', ['*'] = '*', ['('] = '（', [')'] = '）',
   }
-  for k, v in pairs(punct) do
-    punct[k] = user_punct and user_punct[k] or v
-  end
-  return setmetatable({
-    db = db,
-    punct = punct,
-    punc_state = {},
-
-    input = '',
-    page_offset = 0,
-    page_size = 5,
-    candidate = db:endIter(),
-    display = {},
-  }, { __index = Context })
-end
-
-function Context:loadCandidate(output)
-  self.display = {}
-  for i = 1, self.page_size do
-    local state = self.candidate:next()
-    if state == nil then break end
-    local char = string.char(unpack(self.db:getValue(state, ' ')))
-    output.display[i] = char
-    self.display[i] = char
-  end
-end
-
-function Context:reset()
-  self.input, self.page_offset = '', 0
-  self.candidate:clear()
-  self.display = {}
-end
-
----@class Output
----@field input string?: what codes user input. See usage below.
----@field output string?: nil for origin input and '' for empty output, when confirm is true the output is written on the screen
----@field confirm boolean: whether the output should be written.
----@field display string[]: items to be displayed, include items to be selected and input chars.
----
----confirm = true and output = nil means the origin input will be written
----confirm = true and input = nil means that the candidates should be removed
-local Output = {}
-
-function Output.new()
-  return setmetatable({
-    input = nil,
-    output = '',
-    confirm = false,
-    display = {},
-  }, { __index = Output })
-end
-
-function Output:reset()
-  self.input, self.output, self.confirm = nil, '', false
-  for k in pairs(self.display) do self.display[k] = nil end
-end
-
---- Interface --------------------------------------------------- {{{1
-
----@param db Dict
----@param user_config table?
----@return fun(input: string):Output
-local function imGenerator(db, user_config)
-  local fsm = EmptyState
-  local context = Context.new(user_config, db)
-
-  return function(input)
-    local output = Output.new()
-    fsm = fsm:process(context, input, output)
-    return output
-  end
-end
-
---- }}}
-
-if arg[1] or not vim.fn then
-  if #arg >= 3 and ("dump"):match(arg[1]) then
-    local trie = Datrie.new(nil, "w")
-    for line in io.lines(arg[2]) do
-      local pair = vim.split(line, ' ')
-      trie:push(pair[1], pair[2])
+  if user_config and user_config.punct then
+    local user_punct = user_config.punct
+    for k, v in pairs(punct) do
+      punct[k] = user_punct[k] or v
     end
-    trie:dump(arg[3])
-  elseif arg[2] and ("translate"):match(arg[1]) then
-    local db = Dict.new(arg[3] or "db", "r")
-    local im = imGenerator(db)
-    local result, output = "", { display = {} }
-    for ch in arg[2]:gmatch(".") do
-      output = im(ch)
-      if output.confirm then
-        result = result .. (output.output or ch)
+  end
+  local switches = {
+    use_space = true,
+    ignore_mismatch = false,
+    ascii_punct = false,
+    ascii_mode = true,
+  }
+  if user_config and user_config.switches then
+    local user_switches = user_config.switches
+    for k, _ in pairs(switches) do
+      if user_switches[k] ~= nil then
+        switches[k] = user_switches[k]
       end
     end
-
-    if #output.display == 0 then print(result) end
-    for _, v in ipairs(output.display) do
-      print(result .. v)
+  end
+  local toggle_event = user_config.toggle_event or {}
+  return setmetatable({
+    punct = punct,
+    punc_state = {},
+    menu = Menu.new(),
+    page_size = 5,
+    switches = switches,
+    toggle_event = toggle_event,
+  }, { __index = Context })
+end
+function Context:loadCandidate(dict)
+  local candidate = dict.candidate
+  self.menu.display = {}
+  local id_set = {}
+  for i = 1, self.page_size do
+    local state = candidate:next()
+    if state == nil then break end
+    local id = candidate.trie:getBase(state)
+    local comment = "--" ---@type string?
+    if id and not id_set[id] then
+      id_set[id] = dict:getValue(id)
+      comment = #candidate.bytes > 2 and string.char(unpack(candidate.bytes)):sub(1, -3) or nil
+    end
+    self.menu.display[i] = NewCandidate(id_set[id], comment)
+  end
+end
+local Engine = {}
+function Engine.new(user_config)
+  return setmetatable({
+    state = EmptyState,
+    context = Context.new(user_config)
+  }, { __index = Engine })
+end
+function Engine:processKey(input)
+  self.context.menu:resetOutput()
+  self.state = self.state:process(self.context, input)
+end
+function Engine:getMenu()
+  return self.context.menu
+end
+function Engine:getStatus()
+  return self.context.switches.ascii_mode and "En" or "中"
+end
+function Engine.newWord(key, value)
+  ChineseState.db:push(key, value)
+  ChineseState.db:dump("test.bin")
+end
+if arg[1] or not vim.fn then
+  if #arg >= 3 and ("dump"):match(arg[1]) then
+    print("building key-value set...")
+    DictTools.buildWith(arg[2], arg[3])
+  elseif arg[2] and ("translate"):match(arg[1]) then
+    local im = Engine.new({
+      zh = {db_path = arg[3] or "db/zh.bin", db_mode="f"},
+      en = {db_path = arg[4] or "db/en.bin", db_mode="f"},
+    })
+    local menu, result = im:getMenu(), ""
+    for ch in arg[2]:gmatch(".") do
+      im:processKey(ch)
+      if menu.confirm then
+        result = result .. (menu.output or ch)
+      end
+    end
+    local display = menu.display
+    if #display == 0 then print(result) end
+    for _, cand in ipairs(display) do
+      print(result .. cand.text)
     end
   end
-  return
 end
-
-local M = { buf_id = 0, win_id = 0 }
+local M = { buf_id = 0, win_id = 0, buildDict = DictTools.buildWith, newWord = Engine.newWord }
 local config = {
-  db_path = vim.fn.stdpath('config') .. '/db',
-  im_name = "sime", db_mode = 'r', punct = {},
+  zh = {
+    db_path = vim.fn.stdpath('config') .. '/db/zh.bin',
+    db_mode = 'r',
+  },
+  en = {
+    db_path = vim.fn.stdpath('config') .. '/db/en.bin',
+    db_mode = 'r',
+  },
+  switches = {
+    ignore_mismatch = true,
+    use_space = true,
+  },
+  im_name = "sime", punct = {},
+  macros = {
+    set = {
+      SwitchMacro.new("ascii_punct"),
+      SwitchMacro.new("use_space"),
+      SwitchMacro.new("ignore_mismatch"),
+    },
+    i = {
+      EvalMacro.new(function(args)
+        return table.concat(args, ' ')
+      end, true),
+    },
+    date = {
+      EvalMacro.new(function()
+        return os.date("%Y-%m-%d")
+      end),
+      EvalMacro.new(function()
+        return os.date("%Y年%m月%d日")
+      end),
+    },
+    time = {
+      EvalMacro.new(function()
+        return os.date("%H:%M:%S")
+      end),
+      EvalMacro.new(function()
+        return os.date("%Y%m%d%H%M")
+      end),
+      EvalMacro.new(function()
+        return tostring(os.time())
+      end),
+    },
+  },
 }
 local buf_config = { -- set height and width below
   relative = "cursor",
@@ -766,94 +1450,93 @@ local buf_config = { -- set height and width below
   border = "rounded",
   row = 1,
   col = 0,
-  zindex = 800,
+  zindex = 1100,
 }
-
+local function set_candidates_win(menu)
+  if menu.is_composing then
+    buf_config.width = #menu.input
+    local selected_candidate = menu.selected_candidate > #menu.display and #menu.display or menu.selected_candidate
+    local lines = vim.iter(menu.display):enumerate():map(function (i, v)
+      local text = selected_candidate == i and (i .. '. [' .. v.text .. ']') or (i .. '. ' .. v.text)
+      local comment = v.comment and (" <" .. v.comment .. ">") or ""
+      local cand = text .. comment
+      buf_config.width = math.max(buf_config.width, vim.fn.strdisplaywidth(cand) + 1)
+      return cand
+    end):totable()
+    local mode = vim.fn.mode()
+    if mode ~= "c" and mode ~= "n" then
+      if M.buf_id == 0 or not vim.api.nvim_buf_is_valid(M.buf_id) then
+        M.buf_id = vim.api.nvim_create_buf(false, true)
+      end
+      vim.api.nvim_buf_set_lines(M.buf_id, 0, -1, false, lines)
+      buf_config.title = menu.input
+      buf_config.height = math.max(#lines, 1)
+      if selected_candidate > 0 then
+        vim.api.nvim_buf_add_highlight(M.buf_id, -1, "SimeSelected", selected_candidate - 1, 3, -1)
+      end
+      if M.win_id == 0 or not vim.api.nvim_win_is_valid(M.win_id) then
+        M.win_id = vim.api.nvim_open_win(M.buf_id, false, buf_config)
+      else
+        vim.api.nvim_win_set_config(M.win_id, buf_config)
+      end
+    else
+      vim.notify_once(("%-4s| %s"):format(menu.input, table.concat(lines, ' ')))
+    end
+  else
+    if M.win_id ~= 0 and vim.api.nvim_win_is_valid(M.win_id) then
+      vim.api.nvim_win_close(M.win_id, false)
+    end
+    M.win_id = 0
+  end
+end
 local function handler(im, input, keycode)
   local ch = keycode or input
   return function()
-    local output = im(ch)
-
-    if output.input then
-      buf_config.width = #output.input
-      local lines = vim.iter(output.display):enumerate():map(function (i, v)
-        local cand = i .. '. ' .. v
-        buf_config.width = math.max(buf_config.width, #cand)
-        return cand
-      end):totable()
-
-      local mode = vim.fn.mode()
-      if mode ~= "c" and mode ~= "n" then
-        if M.buf_id == 0 or not vim.api.nvim_buf_is_valid(M.buf_id) then
-          M.buf_id = vim.api.nvim_create_buf(false, true)
-        end
-        vim.schedule(function()
-          vim.api.nvim_buf_set_lines(M.buf_id, 0, -1, false, lines)
-          buf_config.title = output.input
-          buf_config.height = math.max(#lines, 1)
-          if M.win_id == 0 or not vim.api.nvim_win_is_valid(M.win_id) then
-            M.win_id = vim.api.nvim_open_win(M.buf_id, false, buf_config)
-          else
-            vim.api.nvim_win_set_config(M.win_id, buf_config)
-          end
-        end)
-      else
-        -- print(("%-4s| %s"):format(output.input, table.concat(lines, ' ')))
-        vim.schedule(function()
-          vim.notify_once(("%-4s| %s"):format(output.input, table.concat(lines, ' ')))
-        end)
-      end
-    else
-      vim.schedule(function()
-        if M.win_id ~= 0 and vim.api.nvim_win_is_valid(M.win_id) then
-          vim.api.nvim_win_close(M.win_id, false)
-        end
-        M.win_id = 0
-      end)
-    end
-
-    if output.confirm then
-      return output.output or input
+    im:processKey(ch)
+    local menu = im:getMenu()
+    vim.schedule(function()
+      set_candidates_win(menu)
+    end)
+    if menu.confirm then
+      local is_termcode = not menu.output and input:match("^<")
+      local output = menu.output or is_termcode and vim.api.nvim_replace_termcodes(input, true, false, true) or input
+      vim.api.nvim_feedkeys(output, vim.fn.mode(), not is_termcode)
     end
   end
 end
-
+function M.status()
+  return M.im and M.im:getStatus() or '><'
+end
+function M.toggle()
+  if M.im then M.im:processKey(KeyCode.Shift) end
+end
 function M.setup(user_config)
+  for _, event in ipairs(user_config.toggle_event and config.toggle_event or {}) do
+    table.insert(user_config.toggle_event, event)
+  end
   config = vim.tbl_deep_extend('force', config, user_config or {})
-  local db = Dict.new(config.db_path, config.db_mode)
-  local im = imGenerator(db, config.punct)
-  local convert = { ['<ESC>'] = '\027', ['<CR>'] = '\n', ['<SPACE>'] = ' ', ['<TAB>'] = '\t', ['<BS>'] = '\b', ['<C-H>'] = '\b' }
+  local im = Engine.new(config)
+  local convert = {
+    ['<ESC>'] = KeyCode.Esc, ['<CR>'] = KeyCode.Cr, ['<SPACE>'] = ' ', ['<TAB>'] = KeyCode.Tab, ['<BS>'] = KeyCode.Delete, ['<C-H>'] = KeyCode.Delete,
+    ['<C-n>'] = KeyCode.Down, ['<C-p>'] = KeyCode.Up,
+  }
   vim.b.keymap_name = config.im_name
-
+  M.im = im
+  vim.api.nvim_set_hl(0, "SimeSelected", {fg = "#66ccff"})
   for i = 33, 126 do -- keymap set: all puncs and letters
     vim.keymap.set('l', string.char(i), handler(im, string.char(i)), { expr = true })
   end
   for k, v in pairs(convert) do
     vim.keymap.set('l', k, handler(im, k, v), { expr = true })
   end
-end
-
-vim.api.nvim_create_user_command("SimeDump", function(opts)
-  local trie = Datrie.new(nil, "w")
-  local lines = io.lines(opts.fargs[1])
-
-  local function run_step()
-    local line = lines()
-    if line ~= nil then
-      local pair = vim.split(line, ' ')
-      trie:push(pair[1], pair[2])
-      vim.defer_fn(run_step, 0)
-    else
-      vim.defer_fn(function()
-        trie:dump(opts.fargs[2] or config.db_path)
-        M.setup()
-        vim.notify("All dumped")
-      end, 0)
-    end
+  local toggle_key = user_config.toggle_key
+  if toggle_key then
+    vim.keymap.set('l', toggle_key, handler(im, toggle_key, KeyCode.Shift), { expr = true })
   end
-
-  run_step()
+end
+vim.api.nvim_create_user_command("SimeDump", function(opts)
+  local timer = vim.uv.new_timer()
+  assert(timer)
+  DictTools.asyncBuildWith(opts.fargs[2], opts.fargs[1], nil, timer)
 end, { nargs = "+", complete = "file" })
-
 return M
--- vim: set tw=75 ts=2 sw=2 et nu nuw=4 list lcs=eol\:$ fdm=marker:
