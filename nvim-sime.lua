@@ -118,7 +118,7 @@ local function handler(im, input, keycode)
 end
 
 function M.status()
-  return M.im and M.im:getStatus() or ''
+  return M.im and M.im:getStatus() or '><'
 end
 
 function M.toggle()
