@@ -53,6 +53,11 @@ local config = {
       end),
     },
   },
+  toggle_event = {
+    function ()
+      vim.api.nvim__redraw({statusline = true})
+    end,
+  },
 }
 local buf_config = { -- set height and width below
   relative = "cursor",
@@ -112,7 +117,13 @@ local function handler(im, input, keycode)
       set_candidates_win(menu)
     end)
     if menu.confirm then
-      return menu.output or input
+      if menu.output then
+        return menu.output
+      else
+        local is_termcode = input:match("^<")
+        input = is_termcode and vim.api.nvim_replace_termcodes(input, true, false, true) or input
+        vim.api.nvim_feedkeys(input, 'i', not is_termcode)
+      end
     end
   end
 end
@@ -122,17 +133,18 @@ function M.status()
 end
 
 function M.toggle()
-  if M.im then M.im:toggle() end
-  -- TODO: 是否应该在此处刷新状态栏，状态栏配置在用户侧
-  vim.api.nvim__redraw({statusline = true})
+  if M.im then M.im:processKey(KeyCode.Shift) end
 end
 
 function M.setup(user_config)
+  for _, event in ipairs(user_config.toggle_event and config.toggle_event or {}) do
+    table.insert(user_config.toggle_event, event)
+  end
   config = vim.tbl_deep_extend('force', config, user_config or {})
   local im = Engine.new(config)
   local convert = {
     ['<ESC>'] = KeyCode.Esc, ['<CR>'] = KeyCode.Cr, ['<SPACE>'] = ' ', ['<TAB>'] = KeyCode.Tab, ['<BS>'] = KeyCode.Delete, ['<C-H>'] = KeyCode.Delete,
-    ['<C-n>'] = KeyCode.Down, ['<C-p>'] = KeyCode.Up,
+    ['<C-n>'] = KeyCode.Down, ['<C-p>'] = KeyCode.Up, ['<C-s>'] = KeyCode.Shift,
   }
   vim.b.keymap_name = config.im_name
   M.im = im

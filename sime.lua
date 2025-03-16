@@ -18,6 +18,7 @@ local KeyCode = {
   Delete = '\b',
   Tab = '\t',
   Cr = '\n',
+  Shift = '\015', -- TODO: 无理码
 }
 
 local function sortAndUniquifyTable(tbl)
@@ -1152,11 +1153,17 @@ end
 
 ---@class State
 ---@field private db Dict?
-local State = { get_processor = function(_, _) return nil end }
+local State = {}
 State.__index = State
 
+function State:get_ascii_composer(ctx, input)
+  if input == KeyCode.Shift then return { 'toggle' }
+  elseif ctx.switches.ascii_mode then return { 'normalProcess' }
+  end
+end
+
 function State:process(ctx, input)
-  local func = not ctx.switches.ascii_mode and self:get_processor(input) or {}
+  local func = State:get_ascii_composer(ctx, input) or self:get_processor(input) or {}
   local f = func[1] and self[func[1]] or self.normalProcess
   return f(self, ctx, func.params or input)
 end
@@ -1190,6 +1197,12 @@ function State:clear(ctx, _)
   ctx.menu:reset()
   if self.db then self.db:reset() end
   return EmptyState
+end
+
+function State:toggle(ctx, input)
+  ctx.switches.ascii_mode = not ctx.switches.ascii_mode
+  for _, event in ipairs(ctx.toggle_event) do event() end
+  return self:clear(ctx, input)
 end
 
 --- Empty State ------------------------------------------------- {{{2
@@ -1686,10 +1699,10 @@ end
 ---@field page_size integer
 ---@field switches table<string, boolean|string>
 ---@field menu Menu
+---@field toggle_event fun()[]
 ---
 ---@field current_schema string: TODO: 添加 Schema 类或 Dict 类加强，并可以
 ---                                    通过方法获取到相关信息
----@field is_active boolean
 local Context = {}
 
 function Context.new(user_config)
@@ -1727,6 +1740,7 @@ function Context.new(user_config)
       end
     end
   end
+  local toggle_event = user_config.toggle_event or {}
 
   return setmetatable({
     punct = punct,
@@ -1735,6 +1749,7 @@ function Context.new(user_config)
     menu = Menu.new(),
     page_size = 5,
     switches = switches,
+    toggle_event = toggle_event,
   }, { __index = Context })
 end
 
@@ -1782,10 +1797,6 @@ end
 
 function Engine:getMenu()
   return self.context.menu
-end
-
-function Engine:toggle()
-  self.context.switches.ascii_mode = not self.context.switches.ascii_mode
 end
 
 function Engine:getStatus()
