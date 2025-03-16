@@ -633,6 +633,7 @@ function Iterator:reroot(root_state)
   self.root_state = root_state
   self.current_state = root_state
   self.bytes = {}
+  return self
 end
 
 function Iterator:move(byte)
@@ -690,11 +691,6 @@ function Iterator:reset()
   self.current_state = self.root_state
   self.bytes = {}
   return self
-end
-
-function Iterator:clear()
-  self.root_state = nil
-  return self:reset()
 end
 
 --- 1. Dict Loader ---------------------------------------------- {{{1
@@ -1059,7 +1055,7 @@ end
 --- Application oriented functions ------------------------------ {{{2
 
 function Dict:reset()
-  self.candidate:clear()
+  self.candidate:reroot()
 end
 
 function Dict:renewCandidate(ctx, input)
