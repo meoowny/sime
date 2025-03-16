@@ -9,4 +9,9 @@ require"nvim-sime".setup {
   en = {db_path = "db/en.bin", db_mode="r"},
   switches = {ignore_mismatch = true, ascii_mode = false},
   toggle_key = '<C-s>',
+  toggle_event = {
+    function()
+      vim.api.nvim__redraw({ statusline = true })
+    end,
+  },
 }

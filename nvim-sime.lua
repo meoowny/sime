@@ -1,13 +1,12 @@
 local Sime = require "sime"
 local KeyCode = Sime.KeyCode
-local Dict = Sime.Dict
-local KeyValueSet = Sime.KeyValueSet
+local DictTools = Sime.DictTools
 local Engine = Sime.Engine
 local Macro = Sime.Macro
 local SwitchMacro = Macro.SwitchMacro
 local EvalMacro = Macro.EvalMacro
 
-local M = { buf_id = 0, win_id = 0, buildDict = Dict.buildWith, newWord = Engine.newWord }
+local M = { buf_id = 0, win_id = 0, buildDict = DictTools.buildWith, newWord = Engine.newWord }
 local config = {
   zh = {
     db_path = vim.fn.stdpath('config') .. '/db/zh.bin',
@@ -52,11 +51,6 @@ local config = {
         return tostring(os.time())
       end),
     },
-  },
-  toggle_event = {
-    function ()
-      vim.api.nvim__redraw({statusline = true})
-    end,
   },
 }
 local buf_config = { -- set height and width below
@@ -117,13 +111,9 @@ local function handler(im, input, keycode)
       set_candidates_win(menu)
     end)
     if menu.confirm then
-      if menu.output then
-        return menu.output
-      else
-        local is_termcode = input:match("^<")
-        input = is_termcode and vim.api.nvim_replace_termcodes(input, true, false, true) or input
-        vim.api.nvim_feedkeys(input, 'i', not is_termcode)
-      end
+      local is_termcode = not menu.output and input:match("^<")
+      local output = menu.output or is_termcode and vim.api.nvim_replace_termcodes(input, true, false, true) or input
+      vim.api.nvim_feedkeys(output, vim.fn.mode(), not is_termcode)
     end
   end
 end
@@ -151,34 +141,21 @@ function M.setup(user_config)
 
   vim.api.nvim_set_hl(0, "SimeSelected", {fg = "#66ccff"})
   for i = 33, 126 do -- keymap set: all puncs and letters
-    vim.keymap.set('l', string.char(i), handler(im, string.char(i)), { expr = true, remap = true })
+    vim.keymap.set('l', string.char(i), handler(im, string.char(i)), { expr = true })
   end
   for k, v in pairs(convert) do
-    vim.keymap.set('l', k, handler(im, k, v), { expr = true, remap = true })
+    vim.keymap.set('l', k, handler(im, k, v), { expr = true })
   end
   local toggle_key = user_config.toggle_key
   if toggle_key then
-    vim.keymap.set('l', toggle_key, handler(im, toggle_key, KeyCode.Shift), { expr = true, remap = true })
+    vim.keymap.set('l', toggle_key, handler(im, toggle_key, KeyCode.Shift), { expr = true })
   end
 end
 
 vim.api.nvim_create_user_command("SimeDump", function(opts)
-  local set = KeyValueSet.new()
   local timer = vim.uv.new_timer()
   assert(timer)
-  print("Building dict...")
-  set:asyncLoadStep(opts.fargs[1], nil, timer, function()
-    set:build()
-    print("Dict has been built.")
-    local dict = Dict.new("w")
-    print("building values...")
-    dict:asyncBuildStep(set, timer, function()
-      print("Dumping dict...")
-      dict:dump(opts.fargs[2])
-      timer:close()
-      timer:stop()
-    end)()
-  end)()
+  DictTools.asyncBuildWith(opts.fargs[2], opts.fargs[1], nil, timer)
 end, { nargs = "+", complete = "file" })
 
 return M

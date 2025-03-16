@@ -703,6 +703,9 @@ end
 ---@field candidate DatrieIterator?: all output items
 local Dict = {}
 
+---@class DictTools
+local DictTools = {}
+
 ---@param db_mode "f"|"r"|"w"
 ---@param dict_path string?
 ---@return Dict
@@ -764,7 +767,7 @@ function KeyValueSet:pushLine(line, skipped_head, opts)
     return line == opts.read_from
   elseif line:match("^#") then return true
   end
-  local text, code, weight, stem, other = Dict.getColumns(line:gmatch("[^\t]+"), opts.columns)
+  local text, code, weight, stem, other = DictTools.getColumns(line:gmatch("[^\t]+"), opts.columns)
   _, _ = weight, other -- TODO: 权重、其他
   if text == nil or code == nil then
     if text ~= nil and opts.auto_encode then
@@ -791,29 +794,34 @@ function KeyValueSet:pushLine(line, skipped_head, opts)
   return true
 end
 
-function KeyValueSet:load(filename, opts)
+function KeyValueSet:loadOpts(opts)
   opts = opts or {}
   for k, v in pairs(self.opts) do
     opts[k] = opts[k] or v
   end
-  local skiped_head = not opts.read_from
   opts.columns = opts.columns or { "code", "text" }
+  return opts
+end
+
+function KeyValueSet:load(filename, opts)
+  opts = self:loadOpts(opts)
+  local skipped_head = not opts.read_from
   for line in io.lines(filename) do
-    skiped_head = self:pushLine(line, skiped_head, opts)
+    skipped_head = self:pushLine(line, skipped_head, opts)
   end
   return self
 end
 
 function KeyValueSet:asyncLoadStep(filename, opts, timer, callback)
-  local skipped_head = not (opts and opts.read_from)
+  opts = self:loadOpts(opts)
+  local skipped_head = not opts.read_from
   local getNextLine = io.lines(filename)
   local function run_step()
     local line = getNextLine()
     if line then
       skipped_head = self:pushLine(line, skipped_head, opts)
       timer:start(0, 0, run_step)
-    else
-      callback()
+    else callback()
     end
   end
   return run_step
@@ -971,87 +979,6 @@ function Dict:convert(filename)
   f:close()
 end
 
---- Build Tools ------------------------------------------------- {{{2
-
-function Dict.buildWith(filename, dicts, opts)
-  local set = KeyValueSet.new(opts)
-  if type(dicts) == "string" then
-    set:load(dicts)
-  elseif type(dicts) == "table" then
-    for _, dict in ipairs(dicts) do
-      if type(dict) == "string" then
-        set:load(dict)
-      elseif type(dict) == "table" then
-        set:load(dict[1], dict[2])
-      end
-    end
-  end
-  Dict.new("w"):build(set:build()):dump(filename)
-end
-
-function Dict.getColumns(iter, order)
-  local columns = {}
-  for _, name in ipairs(order) do
-    columns[name] = iter()
-  end
-  -- 文字、编码、权重、造词码、其他
-  return columns.text, columns.code, columns.weight, columns.stem, columns.other
-end
-
--- 处理码表中的码，code(pattern) -> new code(repl)
--- fuzz 和 abbrev 不予实现
-local function generateOnceAlgebra(handler)
-  return function(code)
-    local not_consumed = true
-    return function()
-      if not_consumed then
-        not_consumed = false
-        return handler(code)
-      end
-    end
-  end
-end
-
-function Dict.xform(pattern, repl)
-  return generateOnceAlgebra(function(code)
-    return code:gsub(pattern, repl)
-  end)
-end
-
-function Dict.derive(pattern, repl)
-  return function(code)
-    local i = 0
-    return function()
-      i = i + 1
-      if i == 1 then
-        return code
-      elseif i == 2 then
-        local new_code = code:gsub(pattern, repl)
-        return new_code ~= code and new_code or nil
-      end
-    end
-  end
-end
-
-function Dict.xlit(pattern, repl)
-  local map, repl_iter = {}, repl:gmatch(".")
-  for char in pattern:gmatch(".") do
-    map[char] = repl_iter()
-  end
-  return generateOnceAlgebra(function(code)
-    for p, r in pairs(map) do
-      code = code:gsub(p, r)
-    end
-    return code
-  end)
-end
-
-function Dict.erase(pattern)
-  return generateOnceAlgebra(function(code)
-    return not code:match(pattern) and code or nil
-  end)
-end
-
 --- Application oriented functions ------------------------------ {{{2
 
 function Dict:reset()
@@ -1075,6 +1002,106 @@ end
 
 function Dict:getValue(state)
   return string.char(unpack(self.value:getValue(state)))
+end
+
+--- Build Tools ------------------------------------------------- {{{2
+
+function DictTools.buildWith(filename, dicts, opts)
+  local set = KeyValueSet.new(opts)
+  if type(dicts) == "string" then
+    set:load(dicts)
+  elseif type(dicts) == "table" then
+    for _, dict in ipairs(dicts) do
+      if type(dict) == "string" then
+        set:load(dict)
+      elseif type(dict) == "table" then
+        set:load(dict[1], dict[2])
+      end
+    end
+  end
+  Dict.new("w"):build(set:build()):dump(filename)
+end
+
+-- TODO: 不完善，直接从 Nvim 侧复制过来，未完整支持配置化构建功能
+-- 具体用法参见 Nvim 侧
+function DictTools.asyncBuildWith(filename, dicts, opts, timer)
+  local set = KeyValueSet.new(opts)
+  print("Building dict...")
+  set:asyncLoadStep(dicts, nil, timer, function()
+    set:build()
+    print("Dict has been built.")
+    local dict = Dict.new("w")
+    print("building values...")
+    dict:asyncBuildStep(set, timer, function()
+      print("Dumping dict...")
+      dict:dump(filename)
+      timer:close()
+      timer:stop()
+    end)()
+  end)()
+end
+
+function DictTools.getColumns(iter, order)
+  local columns = {}
+  for _, name in ipairs(order) do
+    columns[name] = iter()
+  end
+  -- 文字、编码、权重、造词码、其他
+  return columns.text, columns.code, columns.weight, columns.stem, columns.other
+end
+
+-- 处理码表中的码，code(pattern) -> new code(repl)
+-- fuzz 和 abbrev 不予实现
+local function generateOnceAlgebra(handler)
+  return function(code)
+    local not_consumed = true
+    return function()
+      if not_consumed then
+        not_consumed = false
+        return handler(code)
+      end
+    end
+  end
+end
+
+function DictTools.xform(pattern, repl)
+  return generateOnceAlgebra(function(code)
+    return code:gsub(pattern, repl)
+  end)
+end
+
+function DictTools.derive(pattern, repl)
+  return function(code)
+    local i = 0
+    return function()
+      i = i + 1
+      if i == 1 then
+        return code
+      elseif i == 2 then
+        local new_code = code:gsub(pattern, repl)
+        return new_code ~= code and new_code or nil
+      end
+    end
+  end
+end
+
+function DictTools.xlit(pattern, repl)
+  local map, repl_iter = {}, repl:gmatch(".")
+  for char in pattern:gmatch(".") do
+    map[char] = repl_iter()
+  end
+  return generateOnceAlgebra(function(code)
+    for p, r in pairs(map) do
+      code = code:gsub(p, r)
+    end
+    return code
+  end)
+end
+
+function DictTools.erase(pattern)
+  return generateOnceAlgebra(function(code)
+    return not code:match(pattern) and code or nil
+  end)
 end
 
 --- 2. Simple FSM Implements ------------------------------------ {{{1
@@ -1336,7 +1363,7 @@ function ChineseState:page(ctx, input)
 end
 
 function ChineseState:navigate(ctx, input)
-  ctx.menu:navigate(self.db, ctx, input and input.is_forward)
+  ctx.menu:navigate(ctx, input and input.is_forward, self.db)
   return ChineseState
 end
 
@@ -1353,9 +1380,6 @@ end
 function MacroState:get_processor(input)
   if input == '/' then return { 'slash' }
   elseif input == ' ' then return { 'confirm' }
-    -- TODO: 合适吗？这样就无法在宏中输入数字
-    -- 参考当前使用的宏的配置，添加配置项，要么全做普通字符处理，
-    -- 要么当有匹配宏可使用时选择匹配宏
   elseif self.command and not self.command.hijack and input >= '1' and input <= '9' then return { 'confirm', params = { id = input - '0' } }
   elseif input == KeyCode.Cr then return { 'toEmpty' }
   elseif input == KeyCode.Esc then return { 'clear' }
@@ -1390,15 +1414,12 @@ function MacroState:slash(ctx, input)
   end
 end
 
-function MacroState:letter(ctx, input)
-  ctx.menu.display = {}
-  ctx.menu.input = ctx.menu.input .. input
-  ctx.menu.is_composing = true
-  local cmd, args = parseMacroCommand(ctx.menu.input:sub(2))
+function MacroState:loadCandidate(ctx)
   -- TODO: 抽象出一个新的 loadCandidate 函数，该模式下回删后无法刷新
   -- 如果可以的话可以再抽象出一个通用的迭代器，与原 loadCandidate 函数适配
   -- 还有一个通用的 dict 类，并将原 macros 字段替换为该类型
   -- 但原 loadCandidate 函数还是需要调整，与现有的 dict 耦合过深
+  local cmd, args = parseMacroCommand(ctx.menu.input:sub(2))
   local macros = self.macros[cmd]
   if type(macros) == "table" then
     local hijack = false
@@ -1411,6 +1432,13 @@ function MacroState:letter(ctx, input)
     self.command = { macros = macros, args = args, hijack = hijack }
   else self.command = nil
   end
+end
+
+function MacroState:letter(ctx, input)
+  ctx.menu.display = {}
+  ctx.menu.input = ctx.menu.input .. input
+  ctx.menu.is_composing = true
+  self:loadCandidate(ctx)
   return MacroState
 end
 
@@ -1440,41 +1468,14 @@ end
 function MacroState:backspace(ctx, input)
   ctx.menu.display = {}
   if ctx.menu:backspace() then
-    -- TODO: 重复代码，待优化重构
-    local cmd, args = parseMacroCommand(ctx.menu.input:sub(2))
-    local macros = self.macros[cmd]
-    if type(macros) == "table" and macros then
-      local hijack = false
-      for i, macro in ipairs(macros) do
-        ctx.menu.display[i] = macro:display(ctx, args)
-        if macro.hijack then
-          hijack = true
-        end
-      end
-      self.command = { macros = macros, args = args, hijack = hijack }
-    else self.command = nil
-    end
+    self:loadCandidate(ctx)
     return MacroState
   else return self:clear(ctx, input)
   end
 end
 
 function MacroState:navigate(ctx, input)
-  -- TODO: 待优化简化
-  local menu = ctx.menu
-  local is_forward = input and input.is_forward or false
-  local display_len = #ctx.menu.display
-  if is_forward and menu.selected_candidate < display_len then
-    menu.selected_candidate = menu.selected_candidate + 1
-  elseif not is_forward and menu.selected_candidate > 1 then
-    if menu.selected_candidate <= display_len then
-      menu.selected_candidate = menu.selected_candidate - 1
-    elseif display_len > 1 then
-      menu.selected_candidate = display_len - 1
-    elseif display_len == 1 then
-      menu.selected_candidate = 1
-    end
-  end
+  ctx.menu:navigate(ctx, input and input.is_forward)
   return MacroState
 end
 
@@ -1584,7 +1585,7 @@ function EnglishState:normalProcess(ctx, input)
 end
 
 function EnglishState:navigate(ctx, input)
-  ctx.menu:navigate(self.db, ctx, input and input.is_forward)
+  ctx.menu:navigate(ctx, input and input.is_forward, self.db)
   return EnglishState
 end
 
@@ -1648,12 +1649,12 @@ end
 
 ---@param dict Dict
 ---@param ctx Context
-function Menu:navigate(dict, ctx, is_forward)
+function Menu:navigate(ctx, is_forward, dict)
   local display_len = #self.display
   if is_forward then
     if self.selected_candidate < display_len then
       self.selected_candidate = self.selected_candidate + 1
-    elseif self:page(dict, ctx, true) then
+    elseif dict and self:page(dict, ctx, true) then
       self.selected_candidate = 1
     end
   else
@@ -1665,7 +1666,7 @@ function Menu:navigate(dict, ctx, is_forward)
       elseif display_len == 1 then
         self.selected_candidate = 1
       end
-    elseif self:page(dict, ctx, false) then
+    elseif dict and self:page(dict, ctx, false) then
       self.selected_candidate = #self.display
     end
   end
@@ -1752,7 +1753,7 @@ end
 function Context:loadCandidate(dict)
   local candidate = dict.candidate
   self.menu.display = {}
-  -- TODO: 优化去重逻辑，当前不考虑填满页
+  -- TODO: 优化去重逻辑
   local id_set = {}
   for i = 1, self.page_size do
     local state = candidate:next()
@@ -1809,7 +1810,7 @@ end
 if arg[1] or not vim.fn then
   if #arg >= 3 and ("dump"):match(arg[1]) then
     print("building key-value set...")
-    Dict.buildWith(arg[2], arg[3])
+    DictTools.buildWith(arg[2], arg[3])
   elseif arg[2] and ("translate"):match(arg[1]) then
     local im = Engine.new({
       zh = {db_path = arg[3] or "db/zh.bin", db_mode="f"},
@@ -1836,8 +1837,7 @@ return {
   Farray = Farray,
   Marray = Marray,
   Sarray = Sarray,
-  KeyValueSet = KeyValueSet,
-  Dict = Dict,
+  DictTools = DictTools,
   Engine = Engine,
   Macro = { SwitchMacro = SwitchMacro, EvalMacro = EvalMacro }
 }

@@ -26,4 +26,4 @@ dist/sime.lua: dist-sime
 
 dist-sime: sime.lua nvim-sime.lua dist/
 	cat sime.lua nvim-sime.lua > dist/sime.lua
-	$(call vw,/^return {/ | d 20 | execute 'g/^\s*--/d' | execute 'g/^$$/d' | /^local function simeDebug(\.\.\.)/ | d 8 | execute 'g/simeDebug/d') dist/sime.lua
+	$(call vw,/^return {/ | d 18 | execute 'g/^\s*--/d' | execute 'g/^$$/d' | /^local function simeDebug(\.\.\.)/ | d 8 | execute 'g/simeDebug/d') dist/sime.lua
