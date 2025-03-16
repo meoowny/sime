@@ -299,7 +299,7 @@ function Marray:get(key)
     local tail = 4 * (self.anchor + key + 1)
     self.trie[key] = Bytes.parseInt(self.buf:sub(tail - 3, tail))
   end
-  return self.trie[key]
+  return self.trie[key] or 0
 end
 
 function Marray:set(key, value)

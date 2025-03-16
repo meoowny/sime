@@ -34,10 +34,11 @@ A simple input method with datrie based on file IO, instead of loading into memo
     - [x] 文件头树数为 1 时，表示 key 和 value 合并，完成后更新一下版本号
     - [x] 对应地，Dict 添加 meta 属性，调用 new 方法时传入相关配置
     - [ ] 但是否可以增加 next 树来减少检索压力，相关设置放在标志位里
-    - [x] 当前 findAvailableBase 用于构建 next 树时空间利用率较低，如果要从父节点的 base 前开始找的话，注意如下两点：
-        - [x] findAvailableBase 函数内注意不能在 new_base 等于原 base 时返回
-        - [x] rebase 遍历子节点的顺序需要倒置，否则靠后节点优先迁移可能会直接覆盖未迁移的靠前节点
-        - 空间利用率高的情况下总节点应该约等于叶子节点数量
+        - [x] 当前 findAvailableBase 用于构建 next 树时空间利用率较低，如果要从父节点的 base 前开始找的话，注意如下两点：
+            - [x] findAvailableBase 函数内注意不能在 new_base 等于原 base 时返回
+            - [x] rebase 遍历子节点的顺序需要倒置，否则靠后节点优先迁移可能会直接覆盖未迁移的靠前节点
+            - 空间利用率高的情况下总节点应该约等于叶子节点数量
+        - 空间利用率就是下不来，英文词库 70% 的空间未被利用
 - [ ] 文件头添加 XXHash 后可以作为词典管理的键值
 - [x] 词典转换为文本文件
 - [ ] Farray 的长度获取不应直接获取文件长度，考虑直接断言 length 必须存在，或从文件中读取长度信息（与 load 方法中的操作冗余）
