@@ -144,7 +144,7 @@ function M.setup(user_config)
   local im = Engine.new(config)
   local convert = {
     ['<ESC>'] = KeyCode.Esc, ['<CR>'] = KeyCode.Cr, ['<SPACE>'] = ' ', ['<TAB>'] = KeyCode.Tab, ['<BS>'] = KeyCode.Delete, ['<C-H>'] = KeyCode.Delete,
-    ['<C-n>'] = KeyCode.Down, ['<C-p>'] = KeyCode.Up, ['<C-s>'] = KeyCode.Shift,
+    ['<C-n>'] = KeyCode.Down, ['<C-p>'] = KeyCode.Up,
   }
   vim.b.keymap_name = config.im_name
   M.im = im
@@ -155,6 +155,10 @@ function M.setup(user_config)
   end
   for k, v in pairs(convert) do
     vim.keymap.set('l', k, handler(im, k, v), { expr = true, remap = true })
+  end
+  local toggle_key = user_config.toggle_key
+  if toggle_key then
+    vim.keymap.set('l', toggle_key, handler(im, toggle_key, KeyCode.Shift), { expr = true, remap = true })
   end
 end
 

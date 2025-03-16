@@ -4,8 +4,9 @@ vim.opt.statusline = [[%<%f %h%m%r%=[%{%v:lua.require'nvim-sime'.status()%}] %-1
 
 local map = vim.keymap.set
 map({"n"}, "<C-s>", require("nvim-sime").toggle)
-require"nvim-sime".setup{
+require"nvim-sime".setup {
   zh = {db_path = "db/zh.bin", db_mode="r"},
   en = {db_path = "db/en.bin", db_mode="r"},
   switches = {ignore_mismatch = true, ascii_mode = false},
+  toggle_key = '<C-s>',
 }
