@@ -117,6 +117,16 @@ local function handler(im, input, keycode)
   end
 end
 
+function M.status()
+  return M.im and M.im:getStatus() or ''
+end
+
+function M.toggle()
+  if M.im then M.im:toggle() end
+  -- TODO: 是否应该在此处刷新状态栏，状态栏配置在用户侧
+  vim.api.nvim__redraw({statusline = true})
+end
+
 function M.setup(user_config)
   config = vim.tbl_deep_extend('force', config, user_config or {})
   local im = Engine.new(config)
@@ -125,6 +135,7 @@ function M.setup(user_config)
     ['<C-n>'] = KeyCode.Down, ['<C-p>'] = KeyCode.Up,
   }
   vim.b.keymap_name = config.im_name
+  M.im = im
 
   vim.api.nvim_set_hl(0, "SimeSelected", {fg = "#66ccff"})
   for i = 33, 126 do -- keymap set: all puncs and letters

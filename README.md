@@ -43,9 +43,9 @@ A simple input method with datrie based on file IO, instead of loading into memo
 - [ ] Farray 的长度获取不应直接获取文件长度，考虑直接断言 length 必须存在，或从文件中读取长度信息（与 load 方法中的操作冗余）
 - menu.input 可以用一个栈维护
 
-提供 status 方法，提供 is_active 属性
-session 管理(one usage: for close method)
-添加光标移动功能（将现有 navigate 更名，光标移动为 navigate）
+- [x] 提供 status 方法，提供 is_active 属性
+- [ ] session 管理(one usage: for close method)
+- [ ] 添加光标移动功能（将现有 navigate 更名，光标移动为 navigate）
 
 在前端部分添加寄存器操作逻辑？
 添加去重过滤器

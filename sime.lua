@@ -1156,7 +1156,7 @@ local State = { get_processor = function(_, _) return nil end }
 State.__index = State
 
 function State:process(ctx, input)
-  local func = self:get_processor(input) or {}
+  local func = not ctx.switches.ascii_mode and self:get_processor(input) or {}
   local f = func[1] and self[func[1]] or self.normalProcess
   return f(self, ctx, func.params or input)
 end
@@ -1717,6 +1717,7 @@ function Context.new(user_config)
     use_space = true,
     ignore_mismatch = false,
     ascii_punct = false,
+    ascii_mode = true,
   }
   if user_config and user_config.switches then
     local user_switches = user_config.switches
@@ -1781,6 +1782,14 @@ end
 
 function Engine:getMenu()
   return self.context.menu
+end
+
+function Engine:toggle()
+  self.context.switches.ascii_mode = not self.context.switches.ascii_mode
+end
+
+function Engine:getStatus()
+  return self.context.switches.ascii_mode and "En" or "中"
 end
 
 function Engine.newWord(key, value)
