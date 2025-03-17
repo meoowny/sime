@@ -472,8 +472,8 @@ function Iterator:move(byte)
   return self
 end
 function Iterator:next()
-  while true do
-    if self.current_state == nil then return end
+  if self.current_state == nil then return end
+  repeat
     local next_state, new_byte = self.trie:getNextChild(self.current_state, true)
     if next_state and new_byte then
       table.insert(self.bytes, new_byte)
@@ -493,10 +493,8 @@ function Iterator:next()
         end
       end
     end
-    if self.current_state == nil or self.trie:isLeaf(self.current_state) then
-      return self.current_state
-    end
-  end
+  until self.current_state == nil or self.trie:isLeaf(self.current_state)
+  return self.current_state
 end
 function Iterator:skip(n)
   for _ = 1, n do
@@ -990,7 +988,7 @@ end
 function ChineseState:letter(ctx, input)
   local menu = ctx.menu
   if self.max_code_len > 0 and #menu.input >= self.max_code_len then
-    self:select(ctx, input)
+    self:select(ctx, { keep = true })
   end
   local is_new_input = menu.input == ''
   menu.page_offset = 0
@@ -1016,8 +1014,9 @@ end
 function ChineseState:select(ctx, input)
   local selected_cand = ctx.menu:getCandidate(input and input.id)
   if selected_cand == nil then
-    if not ctx.switches.ignore_mismatch then return ChineseState
-    else selected_cand = EmptyCandidate
+    if ctx.switches.ignore_mismatch then selected_cand = EmptyCandidate
+    elseif input and input.keep then return ChineseState
+    else selected_cand = NewCandidate(ctx.menu.input)
     end
   end
   ctx:appendOutput(selected_cand.text)
@@ -1049,8 +1048,7 @@ function MacroState:get_processor(input)
 end
 local function parseMacroCommand(input)
   local iter = input:gmatch("[^/]+")
-  local cmd = iter()
-  local args = {}
+  local cmd, args = iter(), {}
   while true do
     local arg = iter()
     if not arg then break end
@@ -1092,12 +1090,16 @@ function MacroState:letter(ctx, input)
 end
 function MacroState:confirm(ctx, input)
   local id = input and input.id or ctx.menu.selected_candidate
-  if self.command and self.command.macros[id] then
-    if self.command.macros[id]:trigger(ctx, self.command.args) then
+  local command = self.command and self.command.macros[id]
+  if command then
+    if command:trigger(ctx, self.command.args) then
       return self:clear(ctx, input)
     else
-      ctx.menu.display[id] = self.command.macros[id]:display(ctx, self.command.args)
+      ctx.menu.display[id] = command:display(ctx, self.command.args)
     end
+  elseif not ctx.switches.ignore_mismatch then
+    ctx:appendOutput(ctx.menu.input)
+    return self:clear(ctx, input)
   end
   return MacroState
 end
