@@ -56,6 +56,7 @@ local config = {
     show_candidates = true,
     preedit_type = nil,
     preedit_style = "inline",
+    show_preedit_info = true,
   },
 }
 local buf_config = { -- set height and width below
@@ -131,25 +132,27 @@ local function get_preedit_info(menu)
   end
 end
 
-local function set_preedit_extmark(menu, preedit_type, preedit_style)
+local function set_preedit_extmark(menu, opts)
   if menu.is_composing then
     local mode = vim.fn.mode()
     if mode ~= "c" and mode ~= "n" then
       local virt_text = {}
-      if preedit_type == "preview" then
+      if opts.preedit_type == "preview" then
         virt_text = {{get_virt_text(menu), "Comment"}}
-      elseif preedit_type == "preview_all" then -- TODO:
-      elseif preedit_type == "both" then
+      elseif opts.preedit_type == "preview_all" then -- TODO:
+      elseif opts.preedit_type == "both" then
         virt_text = {{menu.input, "Comment"}, {'(', "Comment"}, {get_virt_text(menu), "Comment"}, {')', "Comment"}}
-      elseif preedit_type == "composition" then
+      elseif opts.preedit_type == "composition" then
         virt_text = {{menu.input, "Comment"}}
       else -- if preedit_style == "none" --> virt_text = {}
       end
-      vim.list_extend(virt_text, get_preedit_info(menu))
       table.insert(virt_text, 1, {" ", "Normal"})
+      if opts.show_preedit_info then
+        vim.list_extend(virt_text, get_preedit_info(menu))
+      end
       local pos = vim.api.nvim_win_get_cursor(0)
       local ns = vim.api.nvim_create_namespace("sime")
-      M.ext_id = vim.api.nvim_buf_set_extmark(0, ns, pos[1] - 1, pos[2], {id = M.ext_id, virt_text = virt_text, virt_text_pos = preedit_style})
+      M.ext_id = vim.api.nvim_buf_set_extmark(0, ns, pos[1] - 1, pos[2], {id = M.ext_id, virt_text = virt_text, virt_text_pos = opts.preedit_style})
     end
   else
     vim.api.nvim_buf_del_extmark(0, vim.api.nvim_create_namespace("sime"), M.ext_id)
@@ -166,7 +169,7 @@ local function handler(im, input, keycode)
         set_candidates_win(menu)
       end
       if config.style.preedit_type then
-        set_preedit_extmark(menu, config.style.preedit_type, config.style.preedit_style)
+        set_preedit_extmark(menu, config.style)
       end
     end)
     if menu.confirm then
