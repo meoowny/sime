@@ -189,7 +189,7 @@ function M.toggle()
 end
 
 function M.setup(user_config)
-  for _, event in ipairs(user_config.toggle_event and config.toggle_event or {}) do
+  for _, event in ipairs(user_config and user_config.toggle_event and config.toggle_event or {}) do
     table.insert(user_config.toggle_event, event)
   end
   config = vim.tbl_deep_extend('force', config, user_config or {})
