@@ -25,5 +25,12 @@ require("gruvbox").setup({
 }).load()
 -- https://github.com/echasnovski/mini.statusline
 require("statusline").setup()
-require("sime").setup({ toggle_key = '<C-s>' })
+require("sime").setup({
+  toggle_key = '<C-s>',
+  style = {
+    show_candidates = false,
+    preedit_type = "preview",
+    preedit_style = "inline",
+  },
+})
 require("keymap")
