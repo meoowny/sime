@@ -1223,8 +1223,7 @@ function State:clear(ctx, _)
 end
 
 function State:toggle(ctx, input)
-  ctx.switches.ascii_mode = not ctx.switches.ascii_mode
-  for _, event in ipairs(ctx.toggle_event) do event() end
+  ctx:toggle()
   return self:clear(ctx, input)
 end
 
@@ -1252,17 +1251,17 @@ function EmptyState:english(ctx, input)
 end
 
 function EmptyState:punct(ctx, input)
-  local punct, menu = ctx.punct, ctx.menu
-  menu.confirm = true
+  local punct = ctx.punct
+  ctx.menu.confirm = true
 
   if ctx.switches.ascii_punct then
-    menu.output = menu.output .. input
+    ctx:appendOutput(input)
   elseif type(punct[input]) == 'table' then
     local state = ctx.punc_state[input] or 1
     ctx.punc_state[input] = state % #punct[input] + 1
-    menu.output = menu.output .. punct[input][state]
+    ctx:appendOutput(punct[input][state])
   else
-    menu.output = menu.output .. punct[input]
+    ctx:appendOutput(punct[input])
   end
   return EmptyState
 end
@@ -1322,7 +1321,7 @@ end
 
 function ChineseState:caps(ctx, input)
   self:select(ctx, input)
-  ctx.menu.output = ctx.menu.output .. (ctx.switches.use_space and ' ' or '')
+  ctx:appendOutput(ctx.switches.use_space and ' ' or '')
   return EmptyState:english(ctx, input)
 end
 
@@ -1339,7 +1338,7 @@ function ChineseState:select(ctx, input)
     else selected_cand = EmptyCandidate
     end
   end
-  ctx.menu.output = ctx.menu.output .. selected_cand.text
+  ctx:appendOutput(selected_cand.text)
   return self:clear(ctx, input)
 end
 
@@ -1443,7 +1442,6 @@ function MacroState:letter(ctx, input)
 end
 
 function MacroState:confirm(ctx, input)
-  ctx.menu.output = ''
   local id = input and input.id or ctx.menu.selected_candidate
   if self.command then
     if self.command.macros[id]:trigger(ctx, self.command.args) then
@@ -1556,13 +1554,13 @@ function EnglishState:select(ctx, input)
     else selected_cand = EmptyCandidate
     end
   end
-  ctx.menu.output = ctx.menu.output .. selected_cand.text
+  ctx:appendOutput(selected_cand.text)
   return self:clear(ctx, input)
 end
 
 function EnglishState:confirm(ctx, input)
   self:select(ctx, input)
-  ctx.menu.output = ctx.menu.output .. (ctx.switches.use_space and ' ' or '')
+  ctx:appendOutput(ctx.switches.use_space and ' ' or '')
   return EmptyState
 end
 
@@ -1769,6 +1767,21 @@ function Context:loadCandidate(dict)
     self.menu.display[i] = NewCandidate(id_set[id], comment)
   end
 end
+
+function Context:toggle()
+  self.switches.ascii_mode = not self.switches.ascii_mode
+  for _, event in ipairs(self.toggle_event) do event() end
+end
+
+function Context:appendOutput(output)
+  self.menu.output = self.menu.output .. output
+end
+-- TODO: help to simplify `clear` function of State
+-- function Context:commitText(output)
+--   self.menu.output = self.menu.output .. output
+--   self.menu.confirm = true
+--   self.menu:reset()
+-- end
 
 --- Interface --------------------------------------------------- {{{1
 
