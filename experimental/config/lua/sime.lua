@@ -202,23 +202,23 @@ local Marray = { type = "Marray", close = NoopOperator }
 function Marray.open(_, default, anchor, length, buf)
   local arr
   if length == nil or length ~= 0 then
-    arr = { trie = {}, buf = buf, anchor = anchor, buf_len = length }
-  else arr = { trie = default }
+    arr = { arr = {}, buf = buf, anchor = anchor, buf_len = length }
+  else arr = { arr = default }
   end
   return setmetatable(arr, { __index = Marray })
 end
 function Marray:get(key)
-  if self.buf and not self.trie[key] and key <= self.buf_len then
+  if self.buf and not self.arr[key] and key <= self.buf_len then
     local tail = 4 * (self.anchor + key + 1)
-    self.trie[key] = Bytes.parseInt(self.buf:sub(tail - 3, tail))
+    self.arr[key] = Bytes.parseInt(self.buf:sub(tail - 3, tail))
   end
-  return self.trie[key] or 0
+  return self.arr[key] or 0
 end
 function Marray:set(key, value)
-  self.trie[key] = value
+  self.arr[key] = value
 end
 function Marray:len()
-  local maxn = table.maxn(self.trie)
+  local maxn = table.maxn(self.arr)
   if self.buf_len and self.buf_len > maxn then
     maxn = self.buf_len
   end
@@ -229,16 +229,16 @@ function Marray:dump(file)
   file:write(Bytes.dumpInt(len))
   if self.buf then
     for i = 1, self.buf_len do
-      if not self.trie[i] then
+      if not self.arr[i] then
         local tail = 4 * (self.anchor + i + 1)
         file:write(self.buf:sub(tail - 3, tail))
-      else file:write(Bytes.dumpInt(self.trie[i]))
+      else file:write(Bytes.dumpInt(self.arr[i]))
       end
     end
     start = self.buf_len + 1
   end
   for i = start, len do
-    file:write(Bytes.dumpInt(self.trie[i] or 0))
+    file:write(Bytes.dumpInt(self.arr[i] or 0))
   end
 end
 local Sarray = { type = "Sarray", close = NoopOperator, set = NoopOperator }
@@ -915,8 +915,7 @@ function State:clear(ctx, _)
   return EmptyState
 end
 function State:toggle(ctx, input)
-  ctx.switches.ascii_mode = not ctx.switches.ascii_mode
-  for _, event in ipairs(ctx.toggle_event) do event() end
+  ctx:toggle()
   return self:clear(ctx, input)
 end
 function EmptyState:get_processor(input)
@@ -937,16 +936,16 @@ function EmptyState:english(ctx, input)
   return EnglishState:letter(ctx, input)
 end
 function EmptyState:punct(ctx, input)
-  local punct, menu = ctx.punct, ctx.menu
-  menu.confirm = true
+  local punct = ctx.punct
+  ctx.menu.confirm = true
   if ctx.switches.ascii_punct then
-    menu.output = menu.output .. input
+    ctx:appendOutput(input)
   elseif type(punct[input]) == 'table' then
     local state = ctx.punc_state[input] or 1
     ctx.punc_state[input] = state % #punct[input] + 1
-    menu.output = menu.output .. punct[input][state]
+    ctx:appendOutput(punct[input][state])
   else
-    menu.output = menu.output .. punct[input]
+    ctx:appendOutput(punct[input])
   end
   return EmptyState
 end
@@ -997,7 +996,7 @@ function ChineseState:letter(ctx, input)
 end
 function ChineseState:caps(ctx, input)
   self:select(ctx, input)
-  ctx.menu.output = ctx.menu.output .. (ctx.switches.use_space and ' ' or '')
+  ctx:appendOutput(ctx.switches.use_space and ' ' or '')
   return EmptyState:english(ctx, input)
 end
 function ChineseState:punct(ctx, input)
@@ -1011,7 +1010,7 @@ function ChineseState:select(ctx, input)
     else selected_cand = EmptyCandidate
     end
   end
-  ctx.menu.output = ctx.menu.output .. selected_cand.text
+  ctx:appendOutput(selected_cand.text)
   return self:clear(ctx, input)
 end
 function ChineseState:backspace(ctx, input)
@@ -1096,7 +1095,6 @@ function MacroState:letter(ctx, input)
   return MacroState
 end
 function MacroState:confirm(ctx, input)
-  ctx.menu.output = ''
   local id = input and input.id or ctx.menu.selected_candidate
   if self.command then
     if self.command.macros[id]:trigger(ctx, self.command.args) then
@@ -1192,12 +1190,12 @@ function EnglishState:select(ctx, input)
     else selected_cand = EmptyCandidate
     end
   end
-  ctx.menu.output = ctx.menu.output .. selected_cand.text
+  ctx:appendOutput(selected_cand.text)
   return self:clear(ctx, input)
 end
 function EnglishState:confirm(ctx, input)
   self:select(ctx, input)
-  ctx.menu.output = ctx.menu.output .. (ctx.switches.use_space and ' ' or '')
+  ctx:appendOutput(ctx.switches.use_space and ' ' or '')
   return EmptyState
 end
 function EnglishState:enter(ctx, input)
@@ -1353,6 +1351,13 @@ function Context:loadCandidate(dict)
     self.menu.display[i] = NewCandidate(id_set[id], comment)
   end
 end
+function Context:toggle()
+  self.switches.ascii_mode = not self.switches.ascii_mode
+  for _, event in ipairs(self.toggle_event) do event() end
+end
+function Context:appendOutput(output)
+  self.menu.output = self.menu.output .. output
+end
 local Engine = {}
 function Engine.new(user_config)
   return setmetatable({
@@ -1443,6 +1448,12 @@ local config = {
       end),
     },
   },
+  style = {
+    show_candidates = true,
+    preedit_type = nil,
+    preedit_style = "inline",
+    show_preedit_info = true,
+  },
 }
 local buf_config = { -- set height and width below
   relative = "cursor",
@@ -1489,13 +1500,64 @@ local function set_candidates_win(menu)
     M.win_id = 0
   end
 end
+local function get_virt_text(menu)
+  local selected_candidate = menu.selected_candidate > #menu.display and #menu.display or menu.selected_candidate
+  local cand = menu.display[selected_candidate]
+  local comment = cand and cand.comment and ("[" .. cand.comment .. "]") or ""
+  return cand and (cand.text .. comment) or ''
+end
+local function get_preedit_info(menu)
+  local block_icon = "■"
+  local selected_candidate = menu.selected_candidate > #menu.display and #menu.display or menu.selected_candidate
+  local len = #menu.display
+  if len < 1 then
+    return {{block_icon:rep(3), "DiagnosticVirtualTextError"}}
+  elseif len == 1 then
+    return {{block_icon, "DiagnosticVirtualTextOk"}}
+  else
+    return {{block_icon:rep(selected_candidate - 1), "DiagnosticVirtualTextWarn"},
+      {block_icon, "DiagnosticVirtualTextOk"},
+      {block_icon:rep(len - selected_candidate), "DiagnosticVirtualTextWarn"}}
+  end
+end
+local function set_preedit_extmark(menu, opts)
+  if menu.is_composing then
+    local mode = vim.fn.mode()
+    if mode ~= "c" and mode ~= "n" then
+      local virt_text = {}
+      if opts.preedit_type == "preview" then
+        virt_text = {{get_virt_text(menu), "Comment"}}
+      elseif opts.preedit_type == "preview_all" then -- TODO:
+      elseif opts.preedit_type == "both" then
+        virt_text = {{menu.input, "Comment"}, {'(', "Comment"}, {get_virt_text(menu), "Comment"}, {')', "Comment"}}
+      elseif opts.preedit_type == "composition" then
+        virt_text = {{menu.input, "Comment"}}
+      else -- if preedit_style == "none" --> virt_text = {}
+      end
+      table.insert(virt_text, 1, {" ", "Normal"})
+      if opts.show_preedit_info then
+        vim.list_extend(virt_text, get_preedit_info(menu))
+      end
+      local pos = vim.api.nvim_win_get_cursor(0)
+      local ns = vim.api.nvim_create_namespace("sime")
+      M.ext_id = vim.api.nvim_buf_set_extmark(0, ns, pos[1] - 1, pos[2], {id = M.ext_id, virt_text = virt_text, virt_text_pos = opts.preedit_style})
+    end
+  else
+    vim.api.nvim_buf_del_extmark(0, vim.api.nvim_create_namespace("sime"), M.ext_id)
+  end
+end
 local function handler(im, input, keycode)
   local ch = keycode or input
   return function()
     im:processKey(ch)
     local menu = im:getMenu()
     vim.schedule(function()
-      set_candidates_win(menu)
+      if config.style.show_candidates then
+        set_candidates_win(menu)
+      end
+      if config.style.preedit_type then
+        set_preedit_extmark(menu, config.style)
+      end
     end)
     if menu.confirm then
       local is_termcode = not menu.output and input:match("^<")
