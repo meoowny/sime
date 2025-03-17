@@ -155,7 +155,10 @@ local function set_preedit_extmark(menu, opts)
       M.ext_id = vim.api.nvim_buf_set_extmark(0, ns, pos[1] - 1, pos[2], {id = M.ext_id, virt_text = virt_text, virt_text_pos = opts.preedit_style})
     end
   else
-    vim.api.nvim_buf_del_extmark(0, vim.api.nvim_create_namespace("sime"), M.ext_id)
+    if M.ext_id then
+      vim.api.nvim_buf_del_extmark(0, vim.api.nvim_create_namespace("sime"), M.ext_id)
+      M.ext_id = nil
+    end
   end
 end
 
