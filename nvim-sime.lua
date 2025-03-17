@@ -193,10 +193,11 @@ function M.toggle()
 end
 
 function M.setup(user_config)
-  for _, event in ipairs(user_config and user_config.toggle_event and config.toggle_event or {}) do
+  user_config = user_config or {}
+  for _, event in ipairs(user_config.toggle_event and config.toggle_event or {}) do
     table.insert(user_config.toggle_event, event)
   end
-  config = vim.tbl_deep_extend('force', config, user_config or {})
+  config = vim.tbl_deep_extend('force', config, user_config)
   local im = Engine.new(config)
   local convert = {
     ['<ESC>'] = KeyCode.Esc, ['<CR>'] = KeyCode.Cr, ['<SPACE>'] = ' ', ['<TAB>'] = KeyCode.Tab, ['<BS>'] = KeyCode.Delete, ['<C-H>'] = KeyCode.Delete,
@@ -212,7 +213,7 @@ function M.setup(user_config)
   for k, v in pairs(convert) do
     vim.keymap.set('l', k, handler(im, k, v), { expr = true })
   end
-  local toggle_key = user_config and user_config.toggle_key
+  local toggle_key = user_config.toggle_key
   if toggle_key then
     vim.keymap.set('l', toggle_key, handler(im, toggle_key, KeyCode.Shift), { expr = true })
   end
