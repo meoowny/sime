@@ -8,6 +8,7 @@ local EvalMacro = Macro.EvalMacro
 
 local M = { buf_id = 0, win_id = 0, buildDict = DictTools.buildWith, newWord = Engine.newWord }
 local config = {
+  page_size = 5,
   zh = {
     db_path = vim.fn.stdpath('config') .. '/db/zh.bin',
     db_mode = 'r',

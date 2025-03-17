@@ -1735,14 +1735,15 @@ function Context.new(user_config)
       end
     end
   end
-  local toggle_event = user_config.toggle_event or {}
+  local toggle_event = user_config and user_config.toggle_event or {}
+  local page_size = user_config and user_config.page_size or 5
 
   return setmetatable({
     punct = punct,
     punc_state = {},
 
     menu = Menu.new(),
-    page_size = 5,
+    page_size = page_size,
     switches = switches,
     toggle_event = toggle_event,
   }, { __index = Context })
@@ -1828,6 +1829,7 @@ if arg[1] or not vim.fn then
     local im = Engine.new({
       zh = {db_path = arg[3] or "db/zh.bin", db_mode="f"},
       en = {db_path = arg[4] or "db/en.bin", db_mode="f"},
+      switches = {ascii_mode = false},
     })
     local menu, result = im:getMenu(), ""
     for ch in arg[2]:gmatch(".") do
