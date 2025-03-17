@@ -1311,7 +1311,7 @@ end
 function ChineseState:letter(ctx, input)
   local menu = ctx.menu
   if self.max_code_len > 0 and #menu.input >= self.max_code_len then
-    self:select(ctx, input)
+    self:select(ctx, { keep = true })
   end
 
   local is_new_input = menu.input == ''
@@ -1343,8 +1343,9 @@ function ChineseState:select(ctx, input)
   local selected_cand = ctx.menu:getCandidate(input and input.id)
   -- 无可选项时使键失效
   if selected_cand == nil then
-    if not ctx.switches.ignore_mismatch then return ChineseState
-    else selected_cand = EmptyCandidate
+    if ctx.switches.ignore_mismatch then selected_cand = EmptyCandidate
+    elseif input and input.keep then return ChineseState
+    else selected_cand = NewCandidate(ctx.menu.input)
     end
   end
   ctx:appendOutput(selected_cand.text)
