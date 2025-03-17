@@ -647,8 +647,8 @@ function Iterator:move(byte)
 end
 
 function Iterator:next()
-  while true do
-    if self.current_state == nil then return end
+  if self.current_state == nil then return end
+  repeat
     local next_state, new_byte = self.trie:getNextChild(self.current_state, true)
 
     if next_state and new_byte then
@@ -669,12 +669,9 @@ function Iterator:next()
         end
       end
     end
-
-    if self.current_state == nil or self.trie:isLeaf(self.current_state) then
-      simeDebug("next state:", self.current_state)
-      return self.current_state
-    end
-  end
+  until self.current_state == nil or self.trie:isLeaf(self.current_state)
+  simeDebug("next state:", self.current_state)
+  return self.current_state
 end
 
 function Iterator:skip(n)
@@ -1387,8 +1384,7 @@ end
 
 local function parseMacroCommand(input)
   local iter = input:gmatch("[^/]+")
-  local cmd = iter()
-  local args = {}
+  local cmd, args = iter(), {}
   while true do
     local arg = iter()
     if not arg then break end
