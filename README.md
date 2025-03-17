@@ -39,6 +39,7 @@ A simple input method with datrie based on file IO, instead of loading into memo
             - [x] rebase 遍历子节点的顺序需要倒置，否则靠后节点优先迁移可能会直接覆盖未迁移的靠前节点
             - 空间利用率高的情况下总节点应该约等于叶子节点数量
         - 空间利用率就是下不来，英文词库 70% 的空间未被利用
+            - 直接用数组存，用二分找
 - [ ] 文件头添加 XXHash 后可以作为词典管理的键值
 - [x] 词典转换为文本文件
 - [ ] Farray 的长度获取不应直接获取文件长度，考虑直接断言 length 必须存在，或从文件中读取长度信息（与 load 方法中的操作冗余）
