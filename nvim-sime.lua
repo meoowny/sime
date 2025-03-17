@@ -28,7 +28,7 @@ local config = {
       SwitchMacro.new("use_space"),
       SwitchMacro.new("ignore_mismatch"),
     },
-    i = {
+    a = {
       EvalMacro.new(function(args)
         return table.concat(args, ' ')
       end, true),
