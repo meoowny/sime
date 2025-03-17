@@ -174,7 +174,7 @@ function LRUCache:check(pos)
     else self.size = self.size + 1
     end
   end
-  return node.value:sub(anc, anc + 3)
+  return node.value and node.value:sub(anc, anc + 3)
 end
 local Farray = { type = "Farray", set = NoopOperator }
 function Farray.open(file, _, anchor, length, cache)
@@ -192,7 +192,8 @@ function Farray:get(key)
   return Bytes.parseInt(self.cache:check(self.anchor + key)) or 0
 end
 function Farray:len()
-  return self.length or self.file:seek('end') / 4
+  assert(self.length)
+  return self.length
 end
 function Farray:dump(file)
   self.file:seek("set", (self.anchor + 1) * 4)
@@ -889,6 +890,12 @@ State.__index = State
 function State:get_ascii_composer(ctx, input)
   if input == KeyCode.Shift then return { 'toggle' }
   elseif ctx.switches.ascii_mode then return { 'normalProcess' }
+  elseif not ctx.menu.is_composing then
+  elseif input == KeyCode.Esc then return { 'clear' }
+  elseif input == KeyCode.Delete then return { 'backspace' }
+  elseif input == KeyCode.Cr then return { 'enter' }
+  elseif input == KeyCode.Up then return { 'navigate', params = { is_forward = false } }
+  elseif input == KeyCode.Down then return { 'navigate', params = { is_forward = true } }
   end
 end
 function State:process(ctx, input)
@@ -916,6 +923,14 @@ function State:clear(ctx, _)
 end
 function State:toggle(ctx, input)
   ctx:toggle()
+  return self:clear(ctx, input)
+end
+function State:navigate(ctx, input)
+  ctx.menu:navigate(ctx, input and input.is_forward, self.db)
+  return self
+end
+function State:enter(ctx, input)
+  ctx.menu.output = ctx.menu.input
   return self:clear(ctx, input)
 end
 function EmptyState:get_processor(input)
@@ -967,14 +982,9 @@ function ChineseState:get_processor(input)
   elseif input == KeyCode.Tab then return { 'select', params = { id = 4 } }
   elseif input == '[' then return { 'page', params = { is_up = false } }
   elseif input == ']' then return { 'page', params = { is_up = true } }
-  elseif input == KeyCode.Cr then return { 'enter' }
-  elseif input == KeyCode.Esc then return { 'clear' }
-  elseif input == KeyCode.Delete then return { 'backspace' }
   elseif input >= 'a' and input <= 'z' then return { 'letter' }
   elseif input >= 'A' and input <= 'Z' then return { 'caps' }
   elseif input >= '!' and input <= '~' then return { 'punct' }
-  elseif input == KeyCode.Up then return { 'navigate', params = { is_forward = false } }
-  elseif input == KeyCode.Down then return { 'navigate', params = { is_forward = true } }
   end
 end
 function ChineseState:letter(ctx, input)
@@ -1015,22 +1025,13 @@ function ChineseState:select(ctx, input)
 end
 function ChineseState:backspace(ctx, input)
   if ctx.menu:backspace() then
-    ctx.menu.page_offset = 0
     self.db:renewCandidate(ctx)
     return ChineseState
   else return self:clear(ctx, input)
   end
 end
-function ChineseState:enter(ctx, input)
-  ctx.menu.output = ctx.menu.input
-  return self:clear(ctx, input)
-end
 function ChineseState:page(ctx, input)
   ctx.menu:page(self.db, ctx, not input or input.is_up)
-  return ChineseState
-end
-function ChineseState:navigate(ctx, input)
-  ctx.menu:navigate(ctx, input and input.is_forward, self.db)
   return ChineseState
 end
 function MacroState:init(macros_set)
@@ -1043,12 +1044,7 @@ function MacroState:get_processor(input)
   if input == '/' then return { 'slash' }
   elseif input == ' ' then return { 'confirm' }
   elseif self.command and not self.command.hijack and input >= '1' and input <= '9' then return { 'confirm', params = { id = input - '0' } }
-  elseif input == KeyCode.Cr then return { 'toEmpty' }
-  elseif input == KeyCode.Esc then return { 'clear' }
   elseif input >= '!' and input <= '~' then return { 'letter' }
-  elseif input == KeyCode.Delete then return { 'backspace' }
-  elseif input == KeyCode.Up then return { 'navigate', params = { is_forward = false } }
-  elseif input == KeyCode.Down then return { 'navigate', params = { is_forward = true } }
   end
 end
 local function parseMacroCommand(input)
@@ -1073,6 +1069,7 @@ function MacroState:slash(ctx, input)
   end
 end
 function MacroState:loadCandidate(ctx)
+  ctx.menu.display = {}
   local cmd, args = parseMacroCommand(ctx.menu.input:sub(2))
   local macros = self.macros[cmd]
   if type(macros) == "table" then
@@ -1088,7 +1085,6 @@ function MacroState:loadCandidate(ctx)
   end
 end
 function MacroState:letter(ctx, input)
-  ctx.menu.display = {}
   ctx.menu.input = ctx.menu.input .. input
   ctx.menu.is_composing = true
   self:loadCandidate(ctx)
@@ -1096,7 +1092,7 @@ function MacroState:letter(ctx, input)
 end
 function MacroState:confirm(ctx, input)
   local id = input and input.id or ctx.menu.selected_candidate
-  if self.command then
+  if self.command and self.command.macros[id] then
     if self.command.macros[id]:trigger(ctx, self.command.args) then
       return self:clear(ctx, input)
     else
@@ -1106,30 +1102,19 @@ function MacroState:confirm(ctx, input)
   return MacroState
 end
 function MacroState:punct(ctx, input)
-  self:toEmpty(ctx, input)
+  self:enter(ctx, input)
   return EmptyState:punct(ctx, input)
 end
-function MacroState:toEmpty(ctx, input)
-  ctx.menu.output = ctx.menu.input:sub(2):gsub('/', ' ')
-  return self:clear(ctx, input)
-end
 function MacroState:backspace(ctx, input)
-  ctx.menu.display = {}
   if ctx.menu:backspace() then
     self:loadCandidate(ctx)
     return MacroState
   else return self:clear(ctx, input)
   end
 end
-function MacroState:navigate(ctx, input)
-  ctx.menu:navigate(ctx, input and input.is_forward)
-  return MacroState
-end
 function NumberState:get_processor(input)
   if input >= '0' and input <= '9' or input == '.' or input == ':' then return { 'number' }
-  elseif input == KeyCode.Cr or input == ' ' then return { 'confirm' }
-  elseif input == KeyCode.Esc then return { 'clear' }
-  elseif input == KeyCode.Delete then return { 'backspace' }
+  elseif input == ' ' then return { 'enter' }
   end
 end
 function NumberState:number(ctx, input)
@@ -1137,17 +1122,13 @@ function NumberState:number(ctx, input)
   ctx.menu.is_composing = true
   return NumberState
 end
-function NumberState:confirm(ctx, input)
-  ctx.menu.output = ctx.menu.input
-  return self:clear(ctx, input)
-end
 function NumberState:backspace(ctx, input)
   if ctx.menu:backspace() then return NumberState
   else return self:clear(ctx, input)
   end
 end
 function NumberState:normalProcess(ctx, input)
-  self:confirm(ctx, input)
+  self:enter(ctx, input)
   return EmptyState:process(ctx, input)
 end
 function EnglishState:init(schema)
@@ -1160,13 +1141,9 @@ function EnglishState:get_processor(input)
     or input == '/' or input == '.' or input == '_' then return { 'letter' }
   elseif input == ' ' then return { 'confirm' }
   elseif input == ';' then return { 'confirm', params = { id = 2 } }
-  elseif input == KeyCode.Cr then return { 'enter' }
-  elseif input == KeyCode.Esc then return { 'clear' }
-  elseif input == KeyCode.Delete then return { 'backspace' }
-  elseif input == KeyCode.Up then return { 'navigate', params = { is_forward = false } }
-  elseif input == KeyCode.Down then return { 'navigate', params = { is_forward = true } }
   elseif input == '[' then return { 'page', params = { is_up = false } }
   elseif input == ']' then return { 'page', params = { is_up = true } }
+  elseif input >= '!' and input <= '~' then return { 'punct' }
   end
 end
 function EnglishState:letter(ctx, input)
@@ -1198,10 +1175,6 @@ function EnglishState:confirm(ctx, input)
   ctx:appendOutput(ctx.switches.use_space and ' ' or '')
   return EmptyState
 end
-function EnglishState:enter(ctx, input)
-  ctx.menu.output = ctx.menu.input
-  return self:clear(ctx, input)
-end
 function EnglishState:backspace(ctx, input)
   if ctx.menu:backspace() then
     self.db:renewCandidate(ctx, ctx.menu.input:lower())
@@ -1209,13 +1182,9 @@ function EnglishState:backspace(ctx, input)
   else return self:clear(ctx, input)
   end
 end
-function EnglishState:normalProcess(ctx, input)
+function EnglishState:punct(ctx, input)
   self:select(ctx, input)
-  return EmptyState:process(ctx, input)
-end
-function EnglishState:navigate(ctx, input)
-  ctx.menu:navigate(ctx, input and input.is_forward, self.db)
-  return EnglishState
+  return EmptyState:punct(ctx, input)
 end
 function EnglishState:page(ctx, input)
   ctx.menu:page(self.db, ctx, not input or input.is_up)
@@ -1250,6 +1219,7 @@ function Menu:getCandidate(idx)
 end
 function Menu:backspace()
   if #self.input > 1 then
+    self.page_offset = 0
     self.input = self.input:sub(1, -2)
     self.selected_candidate = 1
     return true
@@ -1325,12 +1295,13 @@ function Context.new(user_config)
       end
     end
   end
-  local toggle_event = user_config.toggle_event or {}
+  local toggle_event = user_config and user_config.toggle_event or {}
+  local page_size = user_config and user_config.page_size or 5
   return setmetatable({
     punct = punct,
     punc_state = {},
     menu = Menu.new(),
-    page_size = 5,
+    page_size = page_size,
     switches = switches,
     toggle_event = toggle_event,
   }, { __index = Context })
@@ -1387,6 +1358,7 @@ if arg[1] or not vim.fn then
     local im = Engine.new({
       zh = {db_path = arg[3] or "db/zh.bin", db_mode="f"},
       en = {db_path = arg[4] or "db/en.bin", db_mode="f"},
+      switches = {ascii_mode = false},
     })
     local menu, result = im:getMenu(), ""
     for ch in arg[2]:gmatch(".") do
@@ -1404,6 +1376,7 @@ if arg[1] or not vim.fn then
 end
 local M = { buf_id = 0, win_id = 0, buildDict = DictTools.buildWith, newWord = Engine.newWord }
 local config = {
+  page_size = 5,
   zh = {
     db_path = vim.fn.stdpath('config') .. '/db/zh.bin',
     db_mode = 'r',
@@ -1423,7 +1396,7 @@ local config = {
       SwitchMacro.new("use_space"),
       SwitchMacro.new("ignore_mismatch"),
     },
-    i = {
+    a = {
       EvalMacro.new(function(args)
         return table.concat(args, ' ')
       end, true),
@@ -1576,10 +1549,11 @@ function M.toggle()
   if M.im then M.im:processKey(KeyCode.Shift) end
 end
 function M.setup(user_config)
-  for _, event in ipairs(user_config and user_config.toggle_event and config.toggle_event or {}) do
+  user_config = user_config or {}
+  for _, event in ipairs(user_config.toggle_event and config.toggle_event or {}) do
     table.insert(user_config.toggle_event, event)
   end
-  config = vim.tbl_deep_extend('force', config, user_config or {})
+  config = vim.tbl_deep_extend('force', config, user_config)
   local im = Engine.new(config)
   local convert = {
     ['<ESC>'] = KeyCode.Esc, ['<CR>'] = KeyCode.Cr, ['<SPACE>'] = ' ', ['<TAB>'] = KeyCode.Tab, ['<BS>'] = KeyCode.Delete, ['<C-H>'] = KeyCode.Delete,
@@ -1594,7 +1568,7 @@ function M.setup(user_config)
   for k, v in pairs(convert) do
     vim.keymap.set('l', k, handler(im, k, v), { expr = true })
   end
-  local toggle_key = user_config and user_config.toggle_key
+  local toggle_key = user_config.toggle_key
   if toggle_key then
     vim.keymap.set('l', toggle_key, handler(im, toggle_key, KeyCode.Shift), { expr = true })
   end
