@@ -14,4 +14,8 @@ require"nvim-sime".setup {
       vim.api.nvim__redraw({ statusline = true })
     end,
   },
+  style = {
+    -- show_candidates = false,
+    preedit_type = "both",
+  },
 }

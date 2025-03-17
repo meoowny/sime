@@ -52,6 +52,10 @@ local config = {
       end),
     },
   },
+  style = {
+    show_candidates = true,
+    preedit_type = nil,
+  },
 }
 local buf_config = { -- set height and width below
   relative = "cursor",
@@ -65,11 +69,9 @@ local buf_config = { -- set height and width below
 local function set_candidates_win(menu)
   if menu.is_composing then
     buf_config.width = #menu.input
-    local preedit = ''
     local selected_candidate = menu.selected_candidate > #menu.display and #menu.display or menu.selected_candidate
     local lines = vim.iter(menu.display):enumerate():map(function (i, v)
       local text = selected_candidate == i and (i .. '. [' .. v.text .. ']') or (i .. '. ' .. v.text)
-      preedit = selected_candidate == i and v.text or preedit
       local comment = v.comment and (" <" .. v.comment .. ">") or ""
       local cand = text .. comment
       buf_config.width = math.max(buf_config.width, vim.fn.strdisplaywidth(cand) + 1)
@@ -93,8 +95,6 @@ local function set_candidates_win(menu)
       else
         vim.api.nvim_win_set_config(M.win_id, buf_config)
       end
-      local pos = vim.api.nvim_win_get_cursor(0)
-      M.ext_id = vim.api.nvim_buf_set_extmark(0, vim.api.nvim_create_namespace("sime"), pos[1] - 1, pos[2], {id = M.ext_id, virt_text = {{menu.input, "Comment"}, {' ', "Comment"}, {preedit, "Comment"}}, virt_text_pos = "inline"})
     else
       vim.notify_once(("%-4s| %s"):format(menu.input, table.concat(lines, ' ')))
     end
@@ -103,6 +103,34 @@ local function set_candidates_win(menu)
       vim.api.nvim_win_close(M.win_id, false)
     end
     M.win_id = 0
+  end
+end
+
+local function get_virt_text(menu)
+  local selected_candidate = menu.selected_candidate > #menu.display and #menu.display or menu.selected_candidate
+  local cand = menu.display[selected_candidate]
+  local comment = cand and cand.comment and ("[" .. cand.comment .. "]") or ""
+  return cand and (cand.text .. comment) or ''
+end
+
+local function set_preedit_extmark(menu, preedit_type)
+  if menu.is_composing then
+    local mode = vim.fn.mode()
+    if mode ~= "c" and mode ~= "n" then
+      local virt_text
+      if preedit_type == "preview" then
+        virt_text = {{get_virt_text(menu), "Comment"}}
+      elseif preedit_type == "preview_all" then -- TODO:
+      elseif preedit_type == "both" then
+        virt_text = {{menu.input, "Comment"}, {'(', "Comment"}, {get_virt_text(menu), "Comment"}, {')', "Comment"}}
+      else -- if preedit_type == "composition" then
+        virt_text = {{menu.input, "Comment"}}
+      end
+      local pos = vim.api.nvim_win_get_cursor(0)
+      local ns = vim.api.nvim_create_namespace("sime")
+      M.ext_id = vim.api.nvim_buf_set_extmark(0, ns, pos[1] - 1, pos[2], {id = M.ext_id, virt_text = virt_text, virt_text_pos = "inline"})
+    end
+  else
     vim.api.nvim_buf_del_extmark(0, vim.api.nvim_create_namespace("sime"), M.ext_id)
   end
 end
@@ -113,7 +141,12 @@ local function handler(im, input, keycode)
     im:processKey(ch)
     local menu = im:getMenu()
     vim.schedule(function()
-      set_candidates_win(menu)
+      if config.style.show_candidates then
+        set_candidates_win(menu)
+      end
+      if config.style.preedit_type then
+        set_preedit_extmark(menu, config.style.preedit_type)
+      end
     end)
     if menu.confirm then
       local is_termcode = not menu.output and input:match("^<")
