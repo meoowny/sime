@@ -114,19 +114,39 @@ local function get_virt_text(menu)
   return cand and (cand.text .. comment) or ''
 end
 
+local function get_preedit_info(menu)
+  local block_icon = "■"
+  local selected_candidate = menu.selected_candidate > #menu.display and #menu.display or menu.selected_candidate
+  local len = #menu.display
+  if len < 1 then
+    return {{block_icon:rep(3), "DiagnosticVirtualTextError"}}
+  elseif len == 1 then
+    return {{block_icon, "DiagnosticVirtualTextOk"}}
+  -- elseif len <= 4 then
+  --   return {{block_icon:rep(selected_candidate - 1), "DiagnosticVirtualTextInfo"}, {block_icon, "DiagnosticVirtualTextOk"}, {block_icon:rep(len - selected_candidate), "DiagnosticVirtualTextInfo"}}
+  else
+    return {{block_icon:rep(selected_candidate - 1), "DiagnosticVirtualTextWarn"},
+      {block_icon, "DiagnosticVirtualTextOk"},
+      {block_icon:rep(len - selected_candidate), "DiagnosticVirtualTextWarn"}}
+  end
+end
+
 local function set_preedit_extmark(menu, preedit_type, preedit_style)
   if menu.is_composing then
     local mode = vim.fn.mode()
     if mode ~= "c" and mode ~= "n" then
-      local virt_text
+      local virt_text = {}
       if preedit_type == "preview" then
         virt_text = {{get_virt_text(menu), "Comment"}}
       elseif preedit_type == "preview_all" then -- TODO:
       elseif preedit_type == "both" then
         virt_text = {{menu.input, "Comment"}, {'(', "Comment"}, {get_virt_text(menu), "Comment"}, {')', "Comment"}}
-      else -- if preedit_type == "composition" then
+      elseif preedit_type == "composition" then
         virt_text = {{menu.input, "Comment"}}
+      else -- if preedit_style == "none" --> virt_text = {}
       end
+      vim.list_extend(virt_text, get_preedit_info(menu))
+      table.insert(virt_text, 1, {" ", "Normal"})
       local pos = vim.api.nvim_win_get_cursor(0)
       local ns = vim.api.nvim_create_namespace("sime")
       M.ext_id = vim.api.nvim_buf_set_extmark(0, ns, pos[1] - 1, pos[2], {id = M.ext_id, virt_text = virt_text, virt_text_pos = preedit_style})
