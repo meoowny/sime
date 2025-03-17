@@ -65,9 +65,11 @@ local buf_config = { -- set height and width below
 local function set_candidates_win(menu)
   if menu.is_composing then
     buf_config.width = #menu.input
+    local preedit = ''
     local selected_candidate = menu.selected_candidate > #menu.display and #menu.display or menu.selected_candidate
     local lines = vim.iter(menu.display):enumerate():map(function (i, v)
       local text = selected_candidate == i and (i .. '. [' .. v.text .. ']') or (i .. '. ' .. v.text)
+      preedit = selected_candidate == i and v.text or preedit
       local comment = v.comment and (" <" .. v.comment .. ">") or ""
       local cand = text .. comment
       buf_config.width = math.max(buf_config.width, vim.fn.strdisplaywidth(cand) + 1)
@@ -91,6 +93,8 @@ local function set_candidates_win(menu)
       else
         vim.api.nvim_win_set_config(M.win_id, buf_config)
       end
+      local pos = vim.api.nvim_win_get_cursor(0)
+      M.ext_id = vim.api.nvim_buf_set_extmark(0, vim.api.nvim_create_namespace("sime"), pos[1] - 1, pos[2], {id = M.ext_id, virt_text = {{menu.input, "Comment"}, {' ', "Comment"}, {preedit, "Comment"}}, virt_text_pos = "inline"})
     else
       vim.notify_once(("%-4s| %s"):format(menu.input, table.concat(lines, ' ')))
     end
@@ -99,6 +103,7 @@ local function set_candidates_win(menu)
       vim.api.nvim_win_close(M.win_id, false)
     end
     M.win_id = 0
+    vim.api.nvim_buf_del_extmark(0, vim.api.nvim_create_namespace("sime"), M.ext_id)
   end
 end
 
