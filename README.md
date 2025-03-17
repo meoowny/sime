@@ -53,7 +53,7 @@ A simple input method with datrie based on file IO, instead of loading into memo
 在前端部分添加寄存器操作逻辑？
 添加去重过滤器
 
-nvim_buf_set_extmark
+- [x] nvim_buf_set_extmark
 
 （宏模式下可将摸鱼内容放在候选处，将 jk 等键映射为翻页键）
 
