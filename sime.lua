@@ -232,7 +232,7 @@ function LRUCache:check(pos)
     else self.size = self.size + 1
     end
   end
-  return node.value:sub(anc, anc + 3)
+  return node.value and node.value:sub(anc, anc + 3)
 end
 
 --- Arrays ------------------------------------------------------ {{{1
@@ -266,7 +266,8 @@ function Farray:get(key)
 end
 
 function Farray:len()
-  return self.length or self.file:seek('end') / 4
+  assert(self.length)
+  return self.length
 end
 
 function Farray:dump(file)

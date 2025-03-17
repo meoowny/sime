@@ -42,7 +42,7 @@ A simple input method with datrie based on file IO, instead of loading into memo
             - 直接用数组存，用二分找
 - [ ] 文件头添加 XXHash 后可以作为词典管理的键值
 - [x] 词典转换为文本文件
-- [ ] Farray 的长度获取不应直接获取文件长度，考虑直接断言 length 必须存在，或从文件中读取长度信息（与 load 方法中的操作冗余）
+- [x] Farray 的长度获取不应直接获取文件长度，考虑直接断言 length 必须存在，或从文件中读取长度信息（与 load 方法中的操作冗余）
 - menu.input 可以用一个栈维护
     - [ ] 提供批量处理接口，可以额外提供一个用户指令以支持 ctrl-r= 下以命令行同款方式进行输入（主要是应对命令模式下无法默认启用 lmap）
 
