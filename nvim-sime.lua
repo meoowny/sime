@@ -113,7 +113,7 @@ local function get_virt_text(menu)
   local selected_candidate = menu.selected_candidate > #menu.display and #menu.display or menu.selected_candidate
   local cand = menu.display[selected_candidate]
   local comment = cand and cand.comment and ("[" .. cand.comment .. "]") or ""
-  return cand and (cand.text .. comment) or ''
+  return cand and (cand.text .. comment)
 end
 
 local function get_preedit_info(menu)
@@ -139,10 +139,10 @@ local function set_preedit_extmark(menu, opts)
     if mode ~= "c" and mode ~= "n" then
       local virt_text = {}
       if opts.preedit_type == "preview" then
-        virt_text = {{get_virt_text(menu), "Comment"}}
+        virt_text = {{get_virt_text(menu) or menu.input, "Comment"}}
       elseif opts.preedit_type == "preview_all" then -- TODO:
       elseif opts.preedit_type == "both" then
-        virt_text = {{menu.input, "Comment"}, {'(', "Comment"}, {get_virt_text(menu), "Comment"}, {')', "Comment"}}
+        virt_text = {{menu.input, "Comment"}, {'(', "Comment"}, {get_virt_text(menu) or '', "Comment"}, {')', "Comment"}}
       elseif opts.preedit_type == "composition" then
         virt_text = {{menu.input, "Comment"}}
       else -- if preedit_style == "none" --> virt_text = {}
