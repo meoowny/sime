@@ -1543,7 +1543,10 @@ local function set_preedit_extmark(menu, opts)
       M.ext_id = vim.api.nvim_buf_set_extmark(0, ns, pos[1] - 1, pos[2], {id = M.ext_id, virt_text = virt_text, virt_text_pos = opts.preedit_style})
     end
   else
-    vim.api.nvim_buf_del_extmark(0, vim.api.nvim_create_namespace("sime"), M.ext_id)
+    if M.ext_id then
+      vim.api.nvim_buf_del_extmark(0, vim.api.nvim_create_namespace("sime"), M.ext_id)
+      M.ext_id = nil
+    end
   end
 end
 local function handler(im, input, keycode)
@@ -1573,7 +1576,7 @@ function M.toggle()
   if M.im then M.im:processKey(KeyCode.Shift) end
 end
 function M.setup(user_config)
-  for _, event in ipairs(user_config.toggle_event and config.toggle_event or {}) do
+  for _, event in ipairs(user_config and user_config.toggle_event and config.toggle_event or {}) do
     table.insert(user_config.toggle_event, event)
   end
   config = vim.tbl_deep_extend('force', config, user_config or {})
@@ -1591,7 +1594,7 @@ function M.setup(user_config)
   for k, v in pairs(convert) do
     vim.keymap.set('l', k, handler(im, k, v), { expr = true })
   end
-  local toggle_key = user_config.toggle_key
+  local toggle_key = user_config and user_config.toggle_key
   if toggle_key then
     vim.keymap.set('l', toggle_key, handler(im, toggle_key, KeyCode.Shift), { expr = true })
   end
