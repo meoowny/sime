@@ -208,7 +208,7 @@ function M.setup(user_config)
   for k, v in pairs(convert) do
     vim.keymap.set('l', k, handler(im, k, v), { expr = true })
   end
-  local toggle_key = user_config.toggle_key
+  local toggle_key = user_config and user_config.toggle_key
   if toggle_key then
     vim.keymap.set('l', toggle_key, handler(im, toggle_key, KeyCode.Shift), { expr = true })
   end
