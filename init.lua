@@ -17,5 +17,6 @@ require"nvim-sime".setup {
   style = {
     -- show_candidates = false,
     preedit_type = "both",
+    preedit_style = "overlay",
   },
 }

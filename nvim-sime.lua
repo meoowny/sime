@@ -55,6 +55,7 @@ local config = {
   style = {
     show_candidates = true,
     preedit_type = nil,
+    preedit_style = "inline",
   },
 }
 local buf_config = { -- set height and width below
@@ -113,7 +114,7 @@ local function get_virt_text(menu)
   return cand and (cand.text .. comment) or ''
 end
 
-local function set_preedit_extmark(menu, preedit_type)
+local function set_preedit_extmark(menu, preedit_type, preedit_style)
   if menu.is_composing then
     local mode = vim.fn.mode()
     if mode ~= "c" and mode ~= "n" then
@@ -128,7 +129,7 @@ local function set_preedit_extmark(menu, preedit_type)
       end
       local pos = vim.api.nvim_win_get_cursor(0)
       local ns = vim.api.nvim_create_namespace("sime")
-      M.ext_id = vim.api.nvim_buf_set_extmark(0, ns, pos[1] - 1, pos[2], {id = M.ext_id, virt_text = virt_text, virt_text_pos = "inline"})
+      M.ext_id = vim.api.nvim_buf_set_extmark(0, ns, pos[1] - 1, pos[2], {id = M.ext_id, virt_text = virt_text, virt_text_pos = preedit_style})
     end
   else
     vim.api.nvim_buf_del_extmark(0, vim.api.nvim_create_namespace("sime"), M.ext_id)
@@ -145,7 +146,7 @@ local function handler(im, input, keycode)
         set_candidates_win(menu)
       end
       if config.style.preedit_type then
-        set_preedit_extmark(menu, config.style.preedit_type)
+        set_preedit_extmark(menu, config.style.preedit_type, config.style.preedit_style)
       end
     end)
     if menu.confirm then
