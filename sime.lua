@@ -1435,12 +1435,16 @@ end
 
 function MacroState:confirm(ctx, input)
   local id = input and input.id or ctx.menu.selected_candidate
-  if self.command and self.command.macros[id] then
-    if self.command.macros[id]:trigger(ctx, self.command.args) then
+  local command = self.command and self.command.macros[id]
+  if command then
+    if command:trigger(ctx, self.command.args) then
       return self:clear(ctx, input)
     else
-      ctx.menu.display[id] = self.command.macros[id]:display(ctx, self.command.args)
+      ctx.menu.display[id] = command:display(ctx, self.command.args)
     end
+  elseif not ctx.switches.ignore_mismatch then
+    ctx:appendOutput(ctx.menu.input)
+    return self:clear(ctx, input)
   end
   return MacroState
 end
