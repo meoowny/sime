@@ -867,11 +867,9 @@ function Dict:load()
     file:close()
   else
     buffer_or_cache = LRUCache.new(file, 128)
-    file:seek("set", HEADER_SIZE * 4)
-    keys_len = Bytes.parseInt(file:read(4)) or 0
+    keys_len = Bytes.parseInt(buffer_or_cache:check(HEADER_SIZE)) or 0
     value_anchor = HEADER_SIZE + 2 * keys_len + 2
-    file:seek("set", value_anchor * 4)
-    values_len = Bytes.parseInt(file:read(4)) or 0
+    values_len = Bytes.parseInt(buffer_or_cache:check(value_anchor)) or 0
   end
   self.key = Datrie.open(file, self.dict_mode, HEADER_SIZE, keys_len, buffer_or_cache)
   self.value = Datrie.open(file, self.dict_mode, value_anchor, values_len, buffer_or_cache)
@@ -999,6 +997,11 @@ end
 function Dict:getValue(state)
   local id = self.key:getBase(state)
   return string.char(unpack(self.value:getValue(id)))
+end
+
+function Dict:getCurrentComment()
+  -- TODO: 一个不成熟的编码提示（封装性不好）
+  return #self.candidate.bytes > 2 and string.char(unpack(self.candidate.bytes)):sub(1, -3) or nil
 end
 
 --- Build Tools ------------------------------------------------- {{{2
@@ -1420,9 +1423,7 @@ function MacroState:loadCandidate(ctx)
   -- TODO: 抽象出一个新的 loadCandidate 函数，该模式下回删后无法刷新
   -- 如果可以的话可以再抽象出一个通用的迭代器，与原 loadCandidate 函数适配
   -- 还有一个通用的 dict 类，并将原 macros 字段替换为该类型
-  -- 但原 loadCandidate 函数还是需要调整，与现有的 dict 耦合过深
-  --   一个可能的方案是：为 Candidate 新增 get 函数，不在 load 阶段加载具体候选
-  -- 这样还可以节省无候选列表时的开销，但会多一些闭包
+  --   Candidate 已新增 get 函数
   ctx.menu.display = {}
   local cmd, args = parseMacroCommand(ctx.menu.input:sub(2))
   local macros = self.macros[cmd]
@@ -1692,18 +1693,17 @@ function Context.new(user_config)
 end
 
 function Context:loadCandidate(dict)
-  local candidate = dict.candidate
+  local getText = function(cand)
+    return dict:getValue(cand.text)
+  end
   self.menu.display = {}
   -- TODO: 去重逻辑待实现
   for i = 1, self.page_size do
-    local state = candidate:next()
+    local state = dict.candidate:next()
     if state == nil then break end
     simeDebug("load value state:", tostring(state))
-    -- TODO: 一个不成熟的编码提示
-    local comment = #candidate.bytes > 2 and string.char(unpack(candidate.bytes)):sub(1, -3) or nil
-    self.menu.display[i] = NewCandidate(state, comment, function(cand)
-      return dict:getValue(cand.text)
-    end)
+    local comment = dict:getCurrentComment()
+    self.menu.display[i] = NewCandidate(state, comment, getText)
   end
 end
 
