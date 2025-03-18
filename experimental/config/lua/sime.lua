@@ -647,11 +647,9 @@ function Dict:load()
     file:close()
   else
     buffer_or_cache = LRUCache.new(file, 128)
-    file:seek("set", HEADER_SIZE * 4)
-    keys_len = Bytes.parseInt(file:read(4)) or 0
+    keys_len = Bytes.parseInt(buffer_or_cache:check(HEADER_SIZE)) or 0
     value_anchor = HEADER_SIZE + 2 * keys_len + 2
-    file:seek("set", value_anchor * 4)
-    values_len = Bytes.parseInt(file:read(4)) or 0
+    values_len = Bytes.parseInt(buffer_or_cache:check(value_anchor)) or 0
   end
   self.key = Datrie.open(file, self.dict_mode, HEADER_SIZE, keys_len, buffer_or_cache)
   self.value = Datrie.open(file, self.dict_mode, value_anchor, values_len, buffer_or_cache)
@@ -739,9 +737,7 @@ function Dict:convert(filename)
     local state = iter:next()
     if not state then break end
     local key = string.char(unpack(self.key:getValue(state))):sub(1, -3)
-    local id = iter.trie:getBase(state)
-    assert(id)
-    local value = self:getValue(id)
+    local value = self:getValue(state)
     f:write(key .. '\t' .. value .. '\n')
   end
   f:close()
@@ -761,7 +757,11 @@ function Dict:refineCandidate(ctx, byte)
   ctx:loadCandidate(self)
 end
 function Dict:getValue(state)
-  return string.char(unpack(self.value:getValue(state)))
+  local id = self.key:getBase(state)
+  return string.char(unpack(self.value:getValue(id)))
+end
+function Dict:getCurrentComment()
+  return #self.candidate.bytes > 2 and string.char(unpack(self.candidate.bytes)):sub(1, -3) or nil
 end
 function DictTools.buildWith(filename, dicts, opts)
   local set = KeyValueSet.new(opts)
@@ -848,8 +848,14 @@ function DictTools.erase(pattern)
     return not code:match(pattern) and code or nil
   end)
 end
-local function NewCandidate(text, comment)
-  return {text = text or "", comment = comment}
+local function NewCandidate(text, comment, getTextFunc)
+  return {
+    text = text or "",
+    comment = comment,
+    getText = getTextFunc or function(self)
+      return self.text
+    end,
+  }
 end
 local EmptyCandidate = NewCandidate()
 local SwitchMacro = { catagory = "switch" }
@@ -1029,7 +1035,7 @@ function ChineseState:select(ctx, input)
     else selected_cand = NewCandidate(ctx.menu.input)
     end
   end
-  ctx:appendOutput(selected_cand.text)
+  ctx:appendOutput(selected_cand:getText())
   return self:clear(ctx, input)
 end
 function ChineseState:page(ctx, input)
@@ -1065,7 +1071,8 @@ function MacroState:clear(ctx, input)
 end
 function MacroState:slash(ctx, input)
   if ctx.menu.input == '/' or self.command and not self.command.hijack then
-    return self:punct(ctx, input)
+    self:clear(ctx, input)
+    return EmptyState:punct(ctx, input)
   else return self:letter(ctx, input)
   end
 end
@@ -1105,10 +1112,6 @@ function MacroState:confirm(ctx, input)
     return self:clear(ctx, input)
   end
   return MacroState
-end
-function MacroState:punct(ctx, input)
-  self:enter(ctx, input)
-  return EmptyState:punct(ctx, input)
 end
 function NumberState:getProcessor(input)
   if input >= '0' and input <= '9' or input == '.' or input == ':' then return { 'number' }
@@ -1185,12 +1188,11 @@ end
 function Menu:pushInput(input)
   self.input = self.input .. input
 end
+function Menu:getSelectedCandidateId()
+  return self.selected_candidate > #self.display and #self.display or self.selected_candidate
+end
 function Menu:getCandidate(idx)
-  if idx then
-    return self.display[idx]
-  else
-    return self.display[self.selected_candidate] or self.display[#self.display]
-  end
+  return not idx and self.display[self:getSelectedCandidateId()] or self.display[idx]
 end
 function Menu:backspace()
   if #self.input > 1 then
@@ -1282,19 +1284,15 @@ function Context.new(user_config)
   }, { __index = Context })
 end
 function Context:loadCandidate(dict)
-  local candidate = dict.candidate
+  local getText = function(cand)
+    return dict:getValue(cand.text)
+  end
   self.menu.display = {}
-  local id_set = {}
   for i = 1, self.page_size do
-    local state = candidate:next()
+    local state = dict.candidate:next()
     if state == nil then break end
-    local id = candidate.trie:getBase(state)
-    local comment = "--" ---@type string?
-    if id and not id_set[id] then
-      id_set[id] = dict:getValue(id)
-      comment = #candidate.bytes > 2 and string.char(unpack(candidate.bytes)):sub(1, -3) or nil
-    end
-    self.menu.display[i] = NewCandidate(id_set[id], comment)
+    local comment = dict:getCurrentComment()
+    self.menu.display[i] = NewCandidate(state, comment, getText)
   end
 end
 function Context:toggle()
@@ -1331,7 +1329,7 @@ if arg[1] or not vim.fn then
     DictTools.buildWith(arg[2], arg[3])
   elseif arg[2] and ("translate"):match(arg[1]) then
     local im = Engine.new({
-      zh = {db_path = arg[3] or "db/zh.bin", db_mode="f"},
+      zh = {db_path = arg[3] or "db/zh.bin", db_mode="f", max_code_len = 4},
       en = {db_path = arg[4] or "db/en.bin", db_mode="f"},
       switches = {ascii_mode = false},
     })
@@ -1345,7 +1343,7 @@ if arg[1] or not vim.fn then
     local display = menu.display
     if #display == 0 then print(result) end
     for _, cand in ipairs(display) do
-      print(result .. cand.text)
+      print(result .. cand:getText())
     end
   end
 end
@@ -1405,42 +1403,57 @@ local config = {
   },
 }
 local buf_config = { -- set height and width below
-  relative = "cursor",
   style = "minimal",
   border = "rounded",
-  row = 1,
-  col = 0,
   zindex = 1100,
 }
+local function isInNormalOrCommand()
+  local mode = vim.fn.mode()
+  return mode == "c" or mode == "n"
+end
+local function get_cmdline_pos()
+  local cmdline = vim.fn.getcmdline()
+  local columns = vim.api.nvim_get_option_value("columns", {scope = "global"})
+  local cmdline_width = vim.fn.strdisplaywidth(cmdline) + 1
+  return math.ceil(cmdline_width / columns), cmdline_width % columns
+end
 local function set_candidates_win(menu)
   if menu.is_composing then
     buf_config.width = #menu.input
-    local selected_candidate = menu.selected_candidate > #menu.display and #menu.display or menu.selected_candidate
+    local selected_candidate = menu:getSelectedCandidateId()
     local lines = vim.iter(menu.display):enumerate():map(function (i, v)
-      local text = selected_candidate == i and (i .. '. [' .. v.text .. ']') or (i .. '. ' .. v.text)
-      local comment = v.comment and (" <" .. v.comment .. ">") or ""
+      local text = (selected_candidate == i and "%d. [%s]" or "%d. %s"):format(i, v:getText())
+      local comment = v.comment and (" <%s>"):format(v.comment) or ""
       local cand = text .. comment
       buf_config.width = math.max(buf_config.width, vim.fn.strdisplaywidth(cand) + 1)
       return cand
     end):totable()
-    local mode = vim.fn.mode()
-    if mode ~= "c" and mode ~= "n" then
-      if M.buf_id == 0 or not vim.api.nvim_buf_is_valid(M.buf_id) then
-        M.buf_id = vim.api.nvim_create_buf(false, true)
-      end
-      vim.api.nvim_buf_set_lines(M.buf_id, 0, -1, false, lines)
-      buf_config.title = menu.input
-      buf_config.height = math.max(#lines, 1)
-      if selected_candidate > 0 then
-        vim.api.nvim_buf_add_highlight(M.buf_id, -1, "SimeSelected", selected_candidate - 1, 3, -1)
-      end
-      if M.win_id == 0 or not vim.api.nvim_win_is_valid(M.win_id) then
-        M.win_id = vim.api.nvim_open_win(M.buf_id, false, buf_config)
-      else
-        vim.api.nvim_win_set_config(M.win_id, buf_config)
-      end
+    local need_to_redraw = isInNormalOrCommand()
+    if M.buf_id == 0 or not vim.api.nvim_buf_is_valid(M.buf_id) then
+      M.buf_id = vim.api.nvim_create_buf(false, true)
+    end
+    vim.api.nvim_buf_set_lines(M.buf_id, 0, -1, false, lines)
+    buf_config.title = menu.input
+    buf_config.height = math.max(#lines, 1)
+    if need_to_redraw then
+      buf_config.relative = "editor"
+      buf_config.row, buf_config.col = get_cmdline_pos()
+      buf_config.row = vim.api.nvim_get_option_value("lines", {scope = "global"}) - buf_config.row - (buf_config.height + 2) - 1
     else
-      vim.notify_once(("%-4s| %s"):format(menu.input, table.concat(lines, ' ')))
+      buf_config.relative = "cursor"
+      buf_config.row = 1
+      buf_config.col = 0
+    end
+    if selected_candidate > 0 then
+      vim.api.nvim_buf_add_highlight(M.buf_id, -1, "SimeSelected", selected_candidate - 1, 3, -1)
+    end
+    if M.win_id == 0 or not vim.api.nvim_win_is_valid(M.win_id) then
+      M.win_id = vim.api.nvim_open_win(M.buf_id, false, buf_config)
+    else
+      vim.api.nvim_win_set_config(M.win_id, buf_config)
+    end
+    if need_to_redraw then
+      vim.cmd.redraw()
     end
   else
     if M.win_id ~= 0 and vim.api.nvim_win_is_valid(M.win_id) then
@@ -1450,20 +1463,18 @@ local function set_candidates_win(menu)
   end
 end
 local function get_virt_text(menu)
-  local selected_candidate = menu.selected_candidate > #menu.display and #menu.display or menu.selected_candidate
-  local cand = menu.display[selected_candidate]
-  local comment = cand and cand.comment and ("[" .. cand.comment .. "]") or ""
-  return cand and (cand.text .. comment)
+  local cand = menu:getCandidate()
+  return cand and (cand:getText() .. (cand.comment and ("[%s]"):format(cand.comment) or ""))
 end
 local function get_preedit_info(menu)
   local block_icon = "■"
-  local selected_candidate = menu.selected_candidate > #menu.display and #menu.display or menu.selected_candidate
   local len = #menu.display
   if len < 1 then
     return {{block_icon:rep(3), "DiagnosticVirtualTextError"}}
   elseif len == 1 then
     return {{block_icon, "DiagnosticVirtualTextOk"}}
   else
+    local selected_candidate = menu:getSelectedCandidateId()
     return {{block_icon:rep(selected_candidate - 1), "DiagnosticVirtualTextWarn"},
       {block_icon, "DiagnosticVirtualTextOk"},
       {block_icon:rep(len - selected_candidate), "DiagnosticVirtualTextWarn"}}
@@ -1471,31 +1482,29 @@ local function get_preedit_info(menu)
 end
 local function set_preedit_extmark(menu, opts)
   if menu.is_composing then
-    local mode = vim.fn.mode()
-    if mode ~= "c" and mode ~= "n" then
-      local virt_text = {}
-      if opts.preedit_type == "preview" then
-        virt_text = {{get_virt_text(menu) or menu.input, "Comment"}}
-      elseif opts.preedit_type == "preview_all" then -- TODO:
-      elseif opts.preedit_type == "both" then
-        virt_text = {{menu.input, "Comment"}, {'(', "Comment"}, {get_virt_text(menu) or '', "Comment"}, {')', "Comment"}}
-      elseif opts.preedit_type == "composition" then
-        virt_text = {{menu.input, "Comment"}}
-      else -- if preedit_style == "none" --> virt_text = {}
-      end
-      table.insert(virt_text, 1, {" ", "Normal"})
-      if opts.show_preedit_info then
-        vim.list_extend(virt_text, get_preedit_info(menu))
-      end
-      local pos = vim.api.nvim_win_get_cursor(0)
-      local ns = vim.api.nvim_create_namespace("sime")
-      M.ext_id = vim.api.nvim_buf_set_extmark(0, ns, pos[1] - 1, pos[2], {id = M.ext_id, virt_text = virt_text, virt_text_pos = opts.preedit_style})
+    local virt_text = {}
+    if opts.preedit_type == "preview" then
+      virt_text = {{get_virt_text(menu) or menu.input, "Comment"}}
+    elseif opts.preedit_type == "preview_all" then -- TODO:
+    elseif opts.preedit_type == "both" then
+      virt_text = {{menu.input, "Comment"}, {'(', "Comment"}, {get_virt_text(menu) or '', "Comment"}, {')', "Comment"}}
+    elseif opts.preedit_type == "composition" then
+      virt_text = {{menu.input, "Comment"}}
+    else -- if preedit_style == "none" --> virt_text = {}
     end
-  else
-    if M.ext_id then
-      vim.api.nvim_buf_del_extmark(0, vim.api.nvim_create_namespace("sime"), M.ext_id)
-      M.ext_id = nil
+    table.insert(virt_text, 1, {" ", "Normal"})
+    if opts.show_preedit_info then
+      vim.list_extend(virt_text, get_preedit_info(menu))
     end
+    local pos = vim.api.nvim_win_get_cursor(0)
+    local ns = vim.api.nvim_create_namespace("sime")
+    M.ext_id = vim.api.nvim_buf_set_extmark(0, ns, pos[1] - 1, pos[2], {id = M.ext_id, virt_text = virt_text, virt_text_pos = opts.preedit_style})
+  elseif M.ext_id then
+    vim.api.nvim_buf_del_extmark(0, vim.api.nvim_create_namespace("sime"), M.ext_id)
+    M.ext_id = nil
+  end
+  if isInNormalOrCommand() then
+    vim.cmd.redraw()
   end
 end
 local function handler(im, input, keycode)
@@ -1532,9 +1541,15 @@ function M.setup(user_config)
   config = vim.tbl_deep_extend('force', config, user_config)
   local im = Engine.new(config)
   local convert = {
-    ['<ESC>'] = KeyCode.Esc, ['<CR>'] = KeyCode.Cr, ['<SPACE>'] = ' ', ['<TAB>'] = KeyCode.Tab, ['<BS>'] = KeyCode.Delete, ['<C-H>'] = KeyCode.Delete,
-    ['<C-n>'] = KeyCode.Down, ['<C-p>'] = KeyCode.Up,
+    ['<SPACE>'] = ' ',
+    ['<ESC>'] = KeyCode.Esc, ['<C-u>'] = KeyCode.Esc, ['<CR>'] = KeyCode.Cr, ['<C-j>'] = KeyCode.Cr,
+    ['<TAB>'] = KeyCode.Tab, ['<C-i>'] = KeyCode.Tab, ['<BS>'] = KeyCode.Delete, ['<C-H>'] = KeyCode.Delete,
+    ['<C-n>'] = KeyCode.Down, ['<C-p>'] = KeyCode.Up, ['<Down>'] = KeyCode.Down, ['<Up>'] = KeyCode.Up,
+    ['<C-b>'] = KeyCode.Left, ['<C-f>'] = KeyCode.Right, ['<Left>'] = KeyCode.Left, ['<Right>'] = KeyCode.Right,
   }
+  if user_config.toggle_key then
+    convert[user_config.toggle_key] = KeyCode.Shift
+  end
   vim.b.keymap_name = config.im_name
   M.im = im
   vim.api.nvim_set_hl(0, "SimeSelected", {fg = "#66ccff"})
@@ -1543,10 +1558,6 @@ function M.setup(user_config)
   end
   for k, v in pairs(convert) do
     vim.keymap.set('l', k, handler(im, k, v), { expr = true })
-  end
-  local toggle_key = user_config.toggle_key
-  if toggle_key then
-    vim.keymap.set('l', toggle_key, handler(im, toggle_key, KeyCode.Shift), { expr = true })
   end
 end
 vim.api.nvim_create_user_command("SimeDump", function(opts)

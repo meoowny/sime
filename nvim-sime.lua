@@ -150,6 +150,7 @@ end
 local function set_preedit_extmark(menu, opts)
   if menu.is_composing then
     local virt_text = {}
+    -- 对于无编码显示的情况可以添加一个当前码长提示，用什么符号表示还没想好
     if opts.preedit_type == "preview" then
       virt_text = {{get_virt_text(menu) or menu.input, "Comment"}}
     elseif opts.preedit_type == "preview_all" then -- TODO:
