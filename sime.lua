@@ -1295,7 +1295,7 @@ function EmptyState:punct(ctx, input)
 end
 
 function EmptyState:toMacro(ctx, input)
-  ctx.menu.input = ctx.menu.input .. input
+  ctx.menu:pushInput(input)
   ctx.menu.is_composing = true
   return MacroState
 end
@@ -1331,8 +1331,7 @@ function ChineseState:letter(ctx, input)
   local is_new_input = menu.input == ''
   menu.page_offset = 0
   menu.selected_candidate = 1
-  menu.input = menu.input .. input
-
+  menu:pushInput(input)
   menu.is_composing = true
   if is_new_input then
     self.db:renewCandidate(ctx, ctx.menu.input)
@@ -1434,7 +1433,7 @@ function MacroState:loadCandidate(ctx)
 end
 
 function MacroState:letter(ctx, input)
-  ctx.menu.input = ctx.menu.input .. input
+  ctx.menu:pushInput(input)
   ctx.menu.is_composing = true
   self:loadCandidate(ctx)
   return MacroState
@@ -1470,7 +1469,7 @@ function NumberState:getProcessor(input)
 end
 
 function NumberState:number(ctx, input)
-  ctx.menu.input = ctx.menu.input .. input
+  ctx.menu:pushInput(input)
   ctx.menu.is_composing = true
   return NumberState
 end
@@ -1506,7 +1505,7 @@ end
 function EnglishState:letter(ctx, input)
   local menu = ctx.menu
   local is_new_input = menu.input == ''
-  menu.input = menu.input .. input
+  menu:pushInput(input)
   menu.is_composing = true
   menu.selected_candidate = 1
   menu.page_offset = 0
@@ -1577,6 +1576,10 @@ function Menu:reset()
   self.input, self.is_composing, self.selected_candidate = '', false, 1
   self.page_offset = 0
   for k = 1, #self.display do self.display[k] = nil end
+end
+
+function Menu:pushInput(input)
+  self.input = self.input .. input
 end
 
 ---@param idx integer
