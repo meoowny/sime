@@ -12,6 +12,7 @@ local config = {
   zh = {
     db_path = vim.fn.stdpath('config') .. '/db/zh.bin',
     db_mode = 'r',
+    max_code_len = 4,
   },
   en = {
     db_path = vim.fn.stdpath('config') .. '/db/en.bin',

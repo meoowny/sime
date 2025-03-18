@@ -1305,7 +1305,7 @@ end
 function ChineseState:init(schema)
   local db = Dict.new(schema.db_mode, schema.db_path)
   self.db = db
-  self.max_code_len = 4
+  self.max_code_len = schema.max_code_len or 0
 end
 
 function ChineseState:getProcessor(input)
@@ -1479,10 +1479,10 @@ end
 
 --- English State ----------------------------------------------- {{{2
 
-function EnglishState:init(schema)
-  local db = Dict.new(schema.db_mode, schema.db_path)
-  self.db = db
-end
+-- TODO: 复用更多函数
+EnglishState.init = ChineseState.init
+EnglishState.select = ChineseState.select
+EnglishState.punct = ChineseState.punct
 
 function EnglishState:getProcessor(input)
   if input >= '0' and input <= '9' or input >= 'a' and input <= 'z'
@@ -1513,26 +1513,10 @@ function EnglishState:letter(ctx, input)
   return EnglishState
 end
 
-function EnglishState:select(ctx, input)
-  local selected_cand = ctx.menu:getCandidate(input and input.id)
-  if selected_cand == nil then
-    if not ctx.switches.ignore_mismatch then selected_cand = NewCandidate(ctx.menu.input)
-    else selected_cand = EmptyCandidate
-    end
-  end
-  ctx:appendOutput(selected_cand.text)
-  return self:clear(ctx, input)
-end
-
 function EnglishState:confirm(ctx, input)
   self:select(ctx, input)
   ctx:appendOutput(ctx.switches.use_space and ' ' or '')
   return EmptyState
-end
-
-function EnglishState:punct(ctx, input)
-  self:select(ctx, input)
-  return EmptyState:punct(ctx, input)
 end
 
 function EnglishState:page(ctx, input)
