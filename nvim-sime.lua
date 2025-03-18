@@ -82,9 +82,9 @@ end
 local function set_candidates_win(menu)
   if menu.is_composing then
     buf_config.width = #menu.input
-    local selected_candidate = menu.selected_candidate > #menu.display and #menu.display or menu.selected_candidate
+    local selected_candidate = menu:getSelectedCandidateId()
     local lines = vim.iter(menu.display):enumerate():map(function (i, v)
-      local text = (selected_candidate == i and "%d. [%s]" or "%d. %s"):format(i, v.text)
+      local text = (selected_candidate == i and "%d. [%s]" or "%d. %s"):format(i, v:getText())
       local comment = v.comment and (" <%s>"):format(v.comment) or ""
       local cand = text .. comment
       buf_config.width = math.max(buf_config.width, vim.fn.strdisplaywidth(cand) + 1)
@@ -128,22 +128,19 @@ local function set_candidates_win(menu)
 end
 
 local function get_virt_text(menu)
-  local selected_candidate = menu.selected_candidate > #menu.display and #menu.display or menu.selected_candidate
-  local cand = menu.display[selected_candidate]
-  return cand and (cand.text .. (cand.comment and ("[%s]"):format(cand.comment) or ""))
+  local cand = menu:getCandidate()
+  return cand and (cand:getText() .. (cand.comment and ("[%s]"):format(cand.comment) or ""))
 end
 
 local function get_preedit_info(menu)
   local block_icon = "■"
-  local selected_candidate = menu.selected_candidate > #menu.display and #menu.display or menu.selected_candidate
   local len = #menu.display
   if len < 1 then
     return {{block_icon:rep(3), "DiagnosticVirtualTextError"}}
   elseif len == 1 then
     return {{block_icon, "DiagnosticVirtualTextOk"}}
-  -- elseif len <= 4 then
-  --   return {{block_icon:rep(selected_candidate - 1), "DiagnosticVirtualTextInfo"}, {block_icon, "DiagnosticVirtualTextOk"}, {block_icon:rep(len - selected_candidate), "DiagnosticVirtualTextInfo"}}
   else
+    local selected_candidate = menu:getSelectedCandidateId()
     return {{block_icon:rep(selected_candidate - 1), "DiagnosticVirtualTextWarn"},
       {block_icon, "DiagnosticVirtualTextOk"},
       {block_icon:rep(len - selected_candidate), "DiagnosticVirtualTextWarn"}}

@@ -969,9 +969,7 @@ function Dict:convert(filename)
     local state = iter:next()
     if not state then break end
     local key = string.char(unpack(self.key:getValue(state))):sub(1, -3)
-    local id = iter.trie:getBase(state)
-    assert(id)
-    local value = self:getValue(id)
+    local value = self:getValue(state)
     f:write(key .. '\t' .. value .. '\n')
   end
   f:close()
@@ -999,7 +997,8 @@ function Dict:refineCandidate(ctx, byte)
 end
 
 function Dict:getValue(state)
-  return string.char(unpack(self.value:getValue(state)))
+  local id = self.key:getBase(state)
+  return string.char(unpack(self.value:getValue(id)))
 end
 
 --- Build Tools ------------------------------------------------- {{{2
@@ -1112,8 +1111,14 @@ end
 ---@param text string?
 ---@param comment string?
 ---@return Candidate
-local function NewCandidate(text, comment)
-  return {text = text or "", comment = comment}
+local function NewCandidate(text, comment, getTextFunc)
+  return {
+    text = text or "",
+    comment = comment,
+    getText = getTextFunc or function(self)
+      return self.text
+    end,
+  }
 end
 local EmptyCandidate = NewCandidate()
 
@@ -1359,7 +1364,7 @@ function ChineseState:select(ctx, input)
     else selected_cand = NewCandidate(ctx.menu.input)
     end
   end
-  ctx:appendOutput(selected_cand.text)
+  ctx:appendOutput(selected_cand:getText())
   return self:clear(ctx, input)
 end
 
@@ -1562,14 +1567,14 @@ function Menu:pushInput(input)
   self.input = self.input .. input
 end
 
+function Menu:getSelectedCandidateId()
+  return self.selected_candidate > #self.display and #self.display or self.selected_candidate
+end
+
 ---@param idx integer
 ---@return Candidate?
 function Menu:getCandidate(idx)
-  if idx then
-    return self.display[idx]
-  else
-    return self.display[self.selected_candidate] or self.display[#self.display]
-  end
+  return not idx and self.display[self:getSelectedCandidateId()] or self.display[idx]
 end
 
 function Menu:backspace()
@@ -1689,20 +1694,16 @@ end
 function Context:loadCandidate(dict)
   local candidate = dict.candidate
   self.menu.display = {}
-  -- TODO: 优化去重逻辑
-  local id_set = {}
+  -- TODO: 去重逻辑待实现
   for i = 1, self.page_size do
     local state = candidate:next()
     if state == nil then break end
-    local id = candidate.trie:getBase(state)
-    local comment = "--" ---@type string?
-    if id and not id_set[id] then
-      id_set[id] = dict:getValue(id)
-      simeDebug("load value:", id_set[id])
-      -- TODO: 一个不成熟的编码提示
-      comment = #candidate.bytes > 2 and string.char(unpack(candidate.bytes)):sub(1, -3) or nil
-    end
-    self.menu.display[i] = NewCandidate(id_set[id], comment)
+    simeDebug("load value state:", tostring(state))
+    -- TODO: 一个不成熟的编码提示
+    local comment = #candidate.bytes > 2 and string.char(unpack(candidate.bytes)):sub(1, -3) or nil
+    self.menu.display[i] = NewCandidate(state, comment, function(cand)
+      return dict:getValue(cand.text)
+    end)
   end
 end
 
@@ -1779,7 +1780,7 @@ if arg[1] or not vim.fn then
     local display = menu.display
     if #display == 0 then print(result) end
     for _, cand in ipairs(display) do
-      print(result .. cand.text)
+      print(result .. cand:getText())
     end
   end
 end
