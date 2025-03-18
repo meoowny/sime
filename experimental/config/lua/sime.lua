@@ -209,7 +209,7 @@ function Marray.open(_, default, anchor, length, buf)
   return setmetatable(arr, { __index = Marray })
 end
 function Marray:get(key)
-  if self.buf and not self.arr[key] and key <= self.buf_len then
+  if not self.arr[key] and self.buf and key <= self.buf_len then
     local tail = 4 * (self.anchor + key + 1)
     self.arr[key] = Bytes.parseInt(self.buf:sub(tail - 3, tail))
   end
@@ -751,7 +751,7 @@ function Dict:reset()
 end
 function Dict:renewCandidate(ctx, input)
   if not (self.key and self.value) then self:load() end
-  local state = self.key:walk(input or ctx.menu.input)
+  local state = self.key:walk(input)
   if state == nil then return end
   self.candidate:reroot(state)
   ctx:loadCandidate(self)
@@ -897,7 +897,7 @@ function State:get_ascii_composer(ctx, input)
   end
 end
 function State:process(ctx, input)
-  local func = State:get_ascii_composer(ctx, input) or self:get_processor(input) or {}
+  local func = State:get_ascii_composer(ctx, input) or self:getProcessor(input) or {}
   local f = func[1] and self[func[1]] or self.normalProcess
   return f(self, ctx, func.params or input)
 end
@@ -906,6 +906,11 @@ local ChineseState = setmetatable({}, State)
 local MacroState = setmetatable({}, State)
 local NumberState = setmetatable({}, State)
 local EnglishState = setmetatable({}, State)
+function State:loadCandidate(ctx)
+  if self.db then
+    self.db:renewCandidate(ctx, ctx.menu.input)
+  end
+end
 function State:normalProcess(ctx, _)
   ctx.menu.output = nil
   ctx.menu.confirm = true
@@ -923,6 +928,13 @@ function State:toggle(ctx, input)
   ctx:toggle()
   return self:clear(ctx, input)
 end
+function State:backspace(ctx, input)
+  if ctx.menu:backspace() then
+    self:loadCandidate(ctx)
+    return self
+  else return self:clear(ctx, input)
+  end
+end
 function State:navigate(ctx, input)
   ctx.menu:navigate(ctx, input and input.is_forward, self.db)
   return self
@@ -931,7 +943,7 @@ function State:enter(ctx, input)
   ctx.menu.output = ctx.menu.input
   return self:clear(ctx, input)
 end
-function EmptyState:get_processor(input)
+function EmptyState:getProcessor(input)
   if input >= '0' and input <= '9' then return { 'number' }
   elseif input >= 'a' and input <= 'z' then return { 'letter' }
   elseif input >= 'A' and input <= 'Z' then return { 'english' }
@@ -963,16 +975,16 @@ function EmptyState:punct(ctx, input)
   return EmptyState
 end
 function EmptyState:toMacro(ctx, input)
-  ctx.menu.input = ctx.menu.input .. input
+  ctx.menu:pushInput(input)
   ctx.menu.is_composing = true
   return MacroState
 end
 function ChineseState:init(schema)
   local db = Dict.new(schema.db_mode, schema.db_path)
   self.db = db
-  self.max_code_len = 4
+  self.max_code_len = schema.max_code_len or 0
 end
-function ChineseState:get_processor(input)
+function ChineseState:getProcessor(input)
   if input >= '0' and input <= '9' then return { 'select', params = { id = input - '0' } }
   elseif input == ' ' then return { 'select' }
   elseif input == ';' then return { 'select', params = { id = 2 } }
@@ -990,16 +1002,14 @@ function ChineseState:letter(ctx, input)
   if self.max_code_len > 0 and #menu.input >= self.max_code_len then
     self:select(ctx, { keep = true })
   end
-  local is_new_input = menu.input == ''
   menu.page_offset = 0
   menu.selected_candidate = 1
-  menu.input = menu.input .. input
-  menu.is_composing = true
-  if is_new_input then
-    self.db:renewCandidate(ctx)
-  else
+  menu:pushInput(input)
+  if menu.is_composing then
     self.db:refineCandidate(ctx, input:byte(1))
+  else self:loadCandidate(ctx)
   end
+  menu.is_composing = true
   return ChineseState
 end
 function ChineseState:caps(ctx, input)
@@ -1022,13 +1032,6 @@ function ChineseState:select(ctx, input)
   ctx:appendOutput(selected_cand.text)
   return self:clear(ctx, input)
 end
-function ChineseState:backspace(ctx, input)
-  if ctx.menu:backspace() then
-    self.db:renewCandidate(ctx)
-    return ChineseState
-  else return self:clear(ctx, input)
-  end
-end
 function ChineseState:page(ctx, input)
   ctx.menu:page(self.db, ctx, not input or input.is_up)
   return ChineseState
@@ -1039,7 +1042,7 @@ function MacroState:init(macros_set)
     self.macros[cmd] = macros
   end
 end
-function MacroState:get_processor(input)
+function MacroState:getProcessor(input)
   if input == '/' then return { 'slash' }
   elseif input == ' ' then return { 'confirm' }
   elseif self.command and not self.command.hijack and input >= '1' and input <= '9' then return { 'confirm', params = { id = input - '0' } }
@@ -1058,7 +1061,7 @@ local function parseMacroCommand(input)
 end
 function MacroState:clear(ctx, input)
   self.command = nil
-  return State:clear(ctx, input)
+  return State.clear(self, ctx, input)
 end
 function MacroState:slash(ctx, input)
   if ctx.menu.input == '/' or self.command and not self.command.hijack then
@@ -1083,7 +1086,7 @@ function MacroState:loadCandidate(ctx)
   end
 end
 function MacroState:letter(ctx, input)
-  ctx.menu.input = ctx.menu.input .. input
+  ctx.menu:pushInput(input)
   ctx.menu.is_composing = true
   self:loadCandidate(ctx)
   return MacroState
@@ -1107,37 +1110,24 @@ function MacroState:punct(ctx, input)
   self:enter(ctx, input)
   return EmptyState:punct(ctx, input)
 end
-function MacroState:backspace(ctx, input)
-  if ctx.menu:backspace() then
-    self:loadCandidate(ctx)
-    return MacroState
-  else return self:clear(ctx, input)
-  end
-end
-function NumberState:get_processor(input)
+function NumberState:getProcessor(input)
   if input >= '0' and input <= '9' or input == '.' or input == ':' then return { 'number' }
   elseif input == ' ' then return { 'enter' }
   end
 end
 function NumberState:number(ctx, input)
-  ctx.menu.input = ctx.menu.input .. input
+  ctx.menu:pushInput(input)
   ctx.menu.is_composing = true
   return NumberState
-end
-function NumberState:backspace(ctx, input)
-  if ctx.menu:backspace() then return NumberState
-  else return self:clear(ctx, input)
-  end
 end
 function NumberState:normalProcess(ctx, input)
   self:enter(ctx, input)
   return EmptyState:process(ctx, input)
 end
-function EnglishState:init(schema)
-  local db = Dict.new(schema.db_mode, schema.db_path)
-  self.db = db
-end
-function EnglishState:get_processor(input)
+EnglishState.init = ChineseState.init
+EnglishState.select = ChineseState.select
+EnglishState.punct = ChineseState.punct
+function EnglishState:getProcessor(input)
   if input >= '0' and input <= '9' or input >= 'a' and input <= 'z'
     or input >= 'A' and input <= 'Z' or input == '\'' or input == '-'
     or input == '/' or input == '.' or input == '_' then return { 'letter' }
@@ -1148,45 +1138,25 @@ function EnglishState:get_processor(input)
   elseif input >= '!' and input <= '~' then return { 'punct' }
   end
 end
+function EnglishState:loadCandidate(ctx)
+  self.db:renewCandidate(ctx, ctx.menu.input:lower())
+end
 function EnglishState:letter(ctx, input)
   local menu = ctx.menu
-  local is_new_input = menu.input == ''
-  menu.input = menu.input .. input
-  menu.is_composing = true
+  menu:pushInput(input)
   menu.selected_candidate = 1
   menu.page_offset = 0
-  if is_new_input then
-    self.db:renewCandidate(ctx, menu.input:lower())
-  else
+  if menu.is_composing then
     self.db:refineCandidate(ctx, input:lower():byte(1))
+  else self:loadCandidate(ctx)
   end
+  menu.is_composing = true
   return EnglishState
-end
-function EnglishState:select(ctx, input)
-  local selected_cand = ctx.menu:getCandidate(input and input.id)
-  if selected_cand == nil then
-    if not ctx.switches.ignore_mismatch then selected_cand = NewCandidate(ctx.menu.input)
-    else selected_cand = EmptyCandidate
-    end
-  end
-  ctx:appendOutput(selected_cand.text)
-  return self:clear(ctx, input)
 end
 function EnglishState:confirm(ctx, input)
   self:select(ctx, input)
   ctx:appendOutput(ctx.switches.use_space and ' ' or '')
   return EmptyState
-end
-function EnglishState:backspace(ctx, input)
-  if ctx.menu:backspace() then
-    self.db:renewCandidate(ctx, ctx.menu.input:lower())
-    return EnglishState
-  else return self:clear(ctx, input)
-  end
-end
-function EnglishState:punct(ctx, input)
-  self:select(ctx, input)
-  return EmptyState:punct(ctx, input)
 end
 function EnglishState:page(ctx, input)
   ctx.menu:page(self.db, ctx, not input or input.is_up)
@@ -1211,6 +1181,9 @@ function Menu:reset()
   self.input, self.is_composing, self.selected_candidate = '', false, 1
   self.page_offset = 0
   for k = 1, #self.display do self.display[k] = nil end
+end
+function Menu:pushInput(input)
+  self.input = self.input .. input
 end
 function Menu:getCandidate(idx)
   if idx then
@@ -1382,6 +1355,7 @@ local config = {
   zh = {
     db_path = vim.fn.stdpath('config') .. '/db/zh.bin',
     db_mode = 'r',
+    max_code_len = 4,
   },
   en = {
     db_path = vim.fn.stdpath('config') .. '/db/en.bin',
