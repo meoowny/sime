@@ -1456,7 +1456,8 @@ function MacroState:confirm(ctx, input)
 end
 
 function MacroState:punct(ctx, input)
-  self:enter(ctx, input)
+  -- self:enter(ctx, input)
+  self:clear(ctx, input)
   return EmptyState:punct(ctx, input)
 end
 
