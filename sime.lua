@@ -1414,6 +1414,8 @@ function MacroState:loadCandidate(ctx)
   -- 如果可以的话可以再抽象出一个通用的迭代器，与原 loadCandidate 函数适配
   -- 还有一个通用的 dict 类，并将原 macros 字段替换为该类型
   -- 但原 loadCandidate 函数还是需要调整，与现有的 dict 耦合过深
+  --   一个可能的方案是：为 Candidate 新增 get 函数，不在 load 阶段加载具体候选
+  -- 这样还可以节省无候选列表时的开销，但会多一些闭包
   ctx.menu.display = {}
   local cmd, args = parseMacroCommand(ctx.menu.input:sub(2))
   local macros = self.macros[cmd]
