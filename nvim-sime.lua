@@ -84,8 +84,8 @@ local function set_candidates_win(menu)
     buf_config.width = #menu.input
     local selected_candidate = menu.selected_candidate > #menu.display and #menu.display or menu.selected_candidate
     local lines = vim.iter(menu.display):enumerate():map(function (i, v)
-      local text = selected_candidate == i and (i .. '. [' .. v.text .. ']') or (i .. '. ' .. v.text)
-      local comment = v.comment and (" <" .. v.comment .. ">") or ""
+      local text = (selected_candidate == i and "%d. [%s]" or "%d. %s"):format(i, v.text)
+      local comment = v.comment and (" <%s>"):format(v.comment) or ""
       local cand = text .. comment
       buf_config.width = math.max(buf_config.width, vim.fn.strdisplaywidth(cand) + 1)
       return cand
@@ -130,8 +130,7 @@ end
 local function get_virt_text(menu)
   local selected_candidate = menu.selected_candidate > #menu.display and #menu.display or menu.selected_candidate
   local cand = menu.display[selected_candidate]
-  local comment = cand and cand.comment and ("[" .. cand.comment .. "]") or ""
-  return cand and (cand.text .. comment)
+  return cand and (cand.text .. (cand.comment and ("[%s]"):format(cand.comment) or ""))
 end
 
 local function get_preedit_info(menu)
@@ -170,11 +169,9 @@ local function set_preedit_extmark(menu, opts)
     local pos = vim.api.nvim_win_get_cursor(0)
     local ns = vim.api.nvim_create_namespace("sime")
     M.ext_id = vim.api.nvim_buf_set_extmark(0, ns, pos[1] - 1, pos[2], {id = M.ext_id, virt_text = virt_text, virt_text_pos = opts.preedit_style})
-  else
-    if M.ext_id then
-      vim.api.nvim_buf_del_extmark(0, vim.api.nvim_create_namespace("sime"), M.ext_id)
-      M.ext_id = nil
-    end
+  elseif M.ext_id then
+    vim.api.nvim_buf_del_extmark(0, vim.api.nvim_create_namespace("sime"), M.ext_id)
+    M.ext_id = nil
   end
   if isInNormalOrCommand() then
     vim.cmd.redraw()
