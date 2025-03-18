@@ -296,7 +296,7 @@ function Marray.open(_, default, anchor, length, buf)
 end
 
 function Marray:get(key)
-  if self.buf and not self.arr[key] and key <= self.buf_len then
+  if not self.arr[key] and self.buf and key <= self.buf_len then
     local tail = 4 * (self.anchor + key + 1)
     self.arr[key] = Bytes.parseInt(self.buf:sub(tail - 3, tail))
   end
@@ -1328,16 +1328,14 @@ function ChineseState:letter(ctx, input)
     self:select(ctx, { keep = true })
   end
 
-  local is_new_input = menu.input == ''
   menu.page_offset = 0
   menu.selected_candidate = 1
   menu:pushInput(input)
-  menu.is_composing = true
-  if is_new_input then
-    self.db:renewCandidate(ctx, ctx.menu.input)
-  else
+  if menu.is_composing then
     self.db:refineCandidate(ctx, input:byte(1))
+  else self:loadCandidate(ctx)
   end
+  menu.is_composing = true
   return ChineseState
 end
 
@@ -1504,16 +1502,14 @@ end
 
 function EnglishState:letter(ctx, input)
   local menu = ctx.menu
-  local is_new_input = menu.input == ''
   menu:pushInput(input)
-  menu.is_composing = true
   menu.selected_candidate = 1
   menu.page_offset = 0
-  if is_new_input then
-    self.db:renewCandidate(ctx, menu.input:lower())
-  else
+  if menu.is_composing then
     self.db:refineCandidate(ctx, input:lower():byte(1))
+  else self:loadCandidate(ctx)
   end
+  menu.is_composing = true
   return EnglishState
 end
 
@@ -1547,7 +1543,8 @@ end
 --- Context & Output -------------------------------------------- {{{1
 
 ---@class Menu
----@field input string
+---@field input string: 与 is_composing 相关联，在 state 外 input 空则 is_composing 为假
+---                     但 state 内部处理时并不保持同步修改，如中英模式的 letter 中
 ---@field selected_candidate integer
 ---@field display Candidate[]: items to be displayed, include items to be selected and input chars.
 ---@field is_composing boolean
