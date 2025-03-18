@@ -520,16 +520,17 @@ local CTRL_V = vim.api.nvim_replace_termcodes('<C-V>', true, true, true)
 
 -- stylua: ignore start
 H.modes = setmetatable({
-  ['n']    = { long = 'Normal',   short = 'N',   hl = 'MiniStatuslineModeNormal' },
-  ['v']    = { long = 'Visual',   short = 'V',   hl = 'MiniStatuslineModeVisual' },
-  ['V']    = { long = 'V-Line',   short = 'V-L', hl = 'MiniStatuslineModeVisual' },
-  [CTRL_V] = { long = 'V-Block',  short = 'V-B', hl = 'MiniStatuslineModeVisual' },
+	-- vim.uv.os_uname()
+  ['n']    = { long = 'Normal',   short = '',   hl = 'MiniStatuslineModeNormal' },
+  ['v']    = { long = 'Visual',   short = '_',   hl = 'MiniStatuslineModeVisual' },
+  ['V']    = { long = 'V-Line',   short = '=', hl = 'MiniStatuslineModeVisual' },
+  [CTRL_V] = { long = 'V-Block',  short = '#', hl = 'MiniStatuslineModeVisual' },
   ['s']    = { long = 'Select',   short = 'S',   hl = 'MiniStatuslineModeVisual' },
   ['S']    = { long = 'S-Line',   short = 'S-L', hl = 'MiniStatuslineModeVisual' },
   [CTRL_S] = { long = 'S-Block',  short = 'S-B', hl = 'MiniStatuslineModeVisual' },
-  ['i']    = { long = 'Insert',   short = 'I',   hl = 'MiniStatuslineModeInsert' },
-  ['R']    = { long = 'Replace',  short = 'R',   hl = 'MiniStatuslineModeReplace' },
-  ['c']    = { long = 'Command',  short = 'C',   hl = 'MiniStatuslineModeCommand' },
+  ['i']    = { long = 'Insert',   short = '|',   hl = 'MiniStatuslineModeInsert' },
+  ['R']    = { long = 'Replace',  short = '>',   hl = 'MiniStatuslineModeReplace' },
+  ['c']    = { long = 'Command',  short = ':',   hl = 'MiniStatuslineModeCommand' },
   ['r']    = { long = 'Prompt',   short = 'P',   hl = 'MiniStatuslineModeOther' },
   ['!']    = { long = 'Shell',    short = 'Sh',  hl = 'MiniStatuslineModeOther' },
   ['t']    = { long = 'Terminal', short = 'T',   hl = 'MiniStatuslineModeOther' },
@@ -552,6 +553,7 @@ H.default_content_active = function()
   local fileinfo      = MiniStatusline.section_fileinfo({ trunc_width = 120 })
   local location      = MiniStatusline.section_location({ trunc_width = 75 })
   local search        = MiniStatusline.section_searchcount({ trunc_width = 75 })
+  local imstatus      = "{" .. require("sime").status() .. "}"
   H.use_icons = nil
 
   -- Usage of `MiniStatusline.combine_groups()` ensures highlighting and
@@ -561,8 +563,9 @@ H.default_content_active = function()
     { hl = mode_hl,                  strings = { mode } },
     { hl = 'MiniStatuslineDevinfo',  strings = { diagnostics, lsp } },
     '%<', -- Mark general truncate point
-    { hl = 'MiniStatuslineFilename', strings = { filename, "%k" } },
+    { hl = 'MiniStatuslineFilename', strings = { filename } },
     '%=', -- End left alignment
+    { hl = 'MiniStatuslineFilename', strings = { imstatus } },
     { hl = 'MiniStatuslineFileinfo', strings = { fileinfo } },
     { hl = mode_hl,                  strings = { search, location } },
   })
