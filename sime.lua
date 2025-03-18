@@ -1404,7 +1404,9 @@ end
 
 function MacroState:slash(ctx, input)
   if ctx.menu.input == '/' or self.command and not self.command.hijack then
-    return self:punct(ctx, input)
+    -- self:enter(ctx, input)
+    self:clear(ctx, input)
+    return EmptyState:punct(ctx, input)
   else return self:letter(ctx, input)
   end
 end
@@ -1453,12 +1455,6 @@ function MacroState:confirm(ctx, input)
     return self:clear(ctx, input)
   end
   return MacroState
-end
-
-function MacroState:punct(ctx, input)
-  -- self:enter(ctx, input)
-  self:clear(ctx, input)
-  return EmptyState:punct(ctx, input)
 end
 
 --- Number State ------------------------------------------------ {{{2
