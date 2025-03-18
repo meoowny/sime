@@ -986,8 +986,8 @@ end
 function Dict:renewCandidate(ctx, input)
   -- lazy loading
   if not (self.key and self.value) then self:load() end
-  simeDebug("walk to:", input or ctx.menu.input)
-  local state = self.key:walk(input or ctx.menu.input)
+  simeDebug("walk to:", input)
+  local state = self.key:walk(input)
   if state == nil then return end
   self.candidate:reroot(state)
   ctx:loadCandidate(self)
@@ -1321,7 +1321,7 @@ function ChineseState:letter(ctx, input)
 
   menu.is_composing = true
   if is_new_input then
-    self.db:renewCandidate(ctx)
+    self.db:renewCandidate(ctx, ctx.menu.input)
   else
     self.db:refineCandidate(ctx, input:byte(1))
   end
@@ -1354,7 +1354,7 @@ end
 
 function ChineseState:backspace(ctx, input)
   if ctx.menu:backspace() then
-    self.db:renewCandidate(ctx)
+    self.db:renewCandidate(ctx, ctx.menu.input)
     return ChineseState
   else return self:clear(ctx, input)
   end
@@ -1396,7 +1396,7 @@ end
 
 function MacroState:clear(ctx, input)
   self.command = nil
-  return State:clear(ctx, input)
+  return State.clear(self, ctx, input)
 end
 
 function MacroState:slash(ctx, input)
