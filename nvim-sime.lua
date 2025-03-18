@@ -62,13 +62,22 @@ local config = {
   },
 }
 local buf_config = { -- set height and width below
-  relative = "cursor",
   style = "minimal",
   border = "rounded",
-  row = 1,
-  col = 0,
   zindex = 1100,
 }
+
+local function isInNormalOrCommand()
+  local mode = vim.fn.mode()
+  return mode == "c" or mode == "n"
+end
+
+local function get_cmdline_pos()
+  local cmdline = vim.fn.getcmdline()
+  local columns = vim.api.nvim_get_option_value("columns", {scope = "global"})
+  local cmdline_width = vim.fn.strdisplaywidth(cmdline) + 1
+  return math.ceil(cmdline_width / columns), cmdline_width % columns
+end
 
 local function set_candidates_win(menu)
   if menu.is_composing then
@@ -82,25 +91,33 @@ local function set_candidates_win(menu)
       return cand
     end):totable()
 
-    local mode = vim.fn.mode()
-    if mode ~= "c" and mode ~= "n" then
-      if M.buf_id == 0 or not vim.api.nvim_buf_is_valid(M.buf_id) then
-        M.buf_id = vim.api.nvim_create_buf(false, true)
-      end
-      vim.api.nvim_buf_set_lines(M.buf_id, 0, -1, false, lines)
-      buf_config.title = menu.input
-      buf_config.height = math.max(#lines, 1)
-      if selected_candidate > 0 then
-        vim.api.nvim_buf_add_highlight(M.buf_id, -1, "SimeSelected", selected_candidate - 1, 3, -1)
-      end
-      -- vim.highlight.range(M.buf_id, 1, "SimeSelected", {selected_candidate - 1, 3}, {selected_candidate - 1, buf_config.width + 3}, {}) -- 1 的 ns_id 不合适
-      if M.win_id == 0 or not vim.api.nvim_win_is_valid(M.win_id) then
-        M.win_id = vim.api.nvim_open_win(M.buf_id, false, buf_config)
-      else
-        vim.api.nvim_win_set_config(M.win_id, buf_config)
-      end
+    local need_to_redraw = isInNormalOrCommand()
+    if M.buf_id == 0 or not vim.api.nvim_buf_is_valid(M.buf_id) then
+      M.buf_id = vim.api.nvim_create_buf(false, true)
+    end
+    vim.api.nvim_buf_set_lines(M.buf_id, 0, -1, false, lines)
+    buf_config.title = menu.input
+    buf_config.height = math.max(#lines, 1)
+    if need_to_redraw then
+      buf_config.relative = "editor"
+      buf_config.row, buf_config.col = get_cmdline_pos()
+      buf_config.row = vim.api.nvim_get_option_value("lines", {scope = "global"}) - buf_config.row - (buf_config.height + 2) - 1
     else
-      vim.notify_once(("%-4s| %s"):format(menu.input, table.concat(lines, ' ')))
+      buf_config.relative = "cursor"
+      buf_config.row = 1
+      buf_config.col = 0
+    end
+    if selected_candidate > 0 then
+      vim.api.nvim_buf_add_highlight(M.buf_id, -1, "SimeSelected", selected_candidate - 1, 3, -1)
+    end
+    -- vim.highlight.range(M.buf_id, 1, "SimeSelected", {selected_candidate - 1, 3}, {selected_candidate - 1, buf_config.width + 3}, {}) -- 1 的 ns_id 不合适
+    if M.win_id == 0 or not vim.api.nvim_win_is_valid(M.win_id) then
+      M.win_id = vim.api.nvim_open_win(M.buf_id, false, buf_config)
+    else
+      vim.api.nvim_win_set_config(M.win_id, buf_config)
+    end
+    if need_to_redraw then
+      vim.cmd.redraw()
     end
   else
     if M.win_id ~= 0 and vim.api.nvim_win_is_valid(M.win_id) then
@@ -136,31 +153,31 @@ end
 
 local function set_preedit_extmark(menu, opts)
   if menu.is_composing then
-    local mode = vim.fn.mode()
-    if mode ~= "c" and mode ~= "n" then
-      local virt_text = {}
-      if opts.preedit_type == "preview" then
-        virt_text = {{get_virt_text(menu) or menu.input, "Comment"}}
-      elseif opts.preedit_type == "preview_all" then -- TODO:
-      elseif opts.preedit_type == "both" then
-        virt_text = {{menu.input, "Comment"}, {'(', "Comment"}, {get_virt_text(menu) or '', "Comment"}, {')', "Comment"}}
-      elseif opts.preedit_type == "composition" then
-        virt_text = {{menu.input, "Comment"}}
-      else -- if preedit_style == "none" --> virt_text = {}
-      end
-      table.insert(virt_text, 1, {" ", "Normal"})
-      if opts.show_preedit_info then
-        vim.list_extend(virt_text, get_preedit_info(menu))
-      end
-      local pos = vim.api.nvim_win_get_cursor(0)
-      local ns = vim.api.nvim_create_namespace("sime")
-      M.ext_id = vim.api.nvim_buf_set_extmark(0, ns, pos[1] - 1, pos[2], {id = M.ext_id, virt_text = virt_text, virt_text_pos = opts.preedit_style})
+    local virt_text = {}
+    if opts.preedit_type == "preview" then
+      virt_text = {{get_virt_text(menu) or menu.input, "Comment"}}
+    elseif opts.preedit_type == "preview_all" then -- TODO:
+    elseif opts.preedit_type == "both" then
+      virt_text = {{menu.input, "Comment"}, {'(', "Comment"}, {get_virt_text(menu) or '', "Comment"}, {')', "Comment"}}
+    elseif opts.preedit_type == "composition" then
+      virt_text = {{menu.input, "Comment"}}
+    else -- if preedit_style == "none" --> virt_text = {}
     end
+    table.insert(virt_text, 1, {" ", "Normal"})
+    if opts.show_preedit_info then
+      vim.list_extend(virt_text, get_preedit_info(menu))
+    end
+    local pos = vim.api.nvim_win_get_cursor(0)
+    local ns = vim.api.nvim_create_namespace("sime")
+    M.ext_id = vim.api.nvim_buf_set_extmark(0, ns, pos[1] - 1, pos[2], {id = M.ext_id, virt_text = virt_text, virt_text_pos = opts.preedit_style})
   else
     if M.ext_id then
       vim.api.nvim_buf_del_extmark(0, vim.api.nvim_create_namespace("sime"), M.ext_id)
       M.ext_id = nil
     end
+  end
+  if isInNormalOrCommand() then
+    vim.cmd.redraw()
   end
 end
 
