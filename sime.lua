@@ -1108,6 +1108,54 @@ function DictTools.erase(pattern)
   end)
 end
 
+--- Macro Dict -------------------------------------------------- {{{1
+
+local function parseMacroCommand(input)
+  local iter = input:gmatch("[^/]+")
+  local cmd, args = iter(), {}
+  while true do
+    local arg = iter()
+    if not arg then break end
+    table.insert(args, arg)
+  end
+  return cmd, args
+end
+
+---@class MacroDict
+---@field private anchor integer
+---@field private macros table<string, Macro[]>
+---@field command table<string, any>
+---@field hijack boolean
+MacroDict = {}
+MacroDict.__index = MacroDict
+
+function MacroDict.new(macros)
+  return setmetatable({macros = macros or {}, anchor = 1, hijack = true}, MacroDict)
+end
+
+function MacroDict:renewCandidate(ctx, input)
+  ctx.menu.display = {}
+  local cmd, args = parseMacroCommand(input)
+
+  local macros = self.macros[cmd]
+  if macros then
+    -- TODO: 待调整为复用 Context 的逻辑
+    self.hijack = false
+    for i, macro in ipairs(macros) do
+      ctx.menu.display[i] = macro:display(ctx, args)
+      self.hijack = macro.hijack or self.hijack
+    end
+    self.command = { macros = macros, args = args }
+  else self.command = nil
+  end
+end
+
+function MacroDict:reset()
+  self.hijack = true
+  self.anchor = 1
+  self.command = nil
+end
+
 --- 2. Simple FSM Implements ------------------------------------ {{{1
 --- Utils ------------------------------------------------------- {{{2
 
@@ -1146,7 +1194,9 @@ end
 
 function SwitchMacro:display(ctx, _)
   if ctx.switches[self.switch] ~= nil then
-    return NewCandidate(self.switch, tostring(ctx.switches[self.switch]))
+    return NewCandidate(self, tostring(ctx.switches[self.switch]), function (cand)
+      return cand.text.switch
+    end)
   else
     return NewCandidate("")
   end
@@ -1172,7 +1222,9 @@ function EvalMacro.new(expr, hijack)
 end
 
 function EvalMacro:display(_, args)
-  return NewCandidate(self.expr(args), self.catagory)
+  return NewCandidate(self, self.catagory, function(cand)
+    return cand.text.expr(args)
+  end)
 end
 
 function EvalMacro:trigger(ctx, args)
@@ -1221,7 +1273,7 @@ local EmptyState = setmetatable({}, State)
 ---@field private max_code_len integer
 local ChineseState = setmetatable({}, State)
 ---@class MacroState: State
----@field private macros table<string, Macro[]>
+---@field private db MacroDict
 local MacroState = setmetatable({}, State)
 ---@class NumberState: State
 local NumberState = setmetatable({}, State)
@@ -1380,60 +1432,23 @@ end
 
 function MacroState:init(macros_set)
   -- TODO: 添加 substate 用于处理宏中的中文输入
-  self.macros = macros_set or {}
+  self.db = MacroDict.new(macros_set)
 end
 
 function MacroState:getProcessor(input)
   if input == '/' then return { 'slash' }
   elseif input == ' ' then return { 'confirm' }
-  elseif self.command and not self.command.hijack and input >= '1' and input <= '9' then return { 'confirm', params = { id = input - '0' } }
+  elseif not self.db.hijack and input >= '1' and input <= '9' then return { 'confirm', params = { id = input - '0' } }
   elseif input >= '!' and input <= '~' then return { 'letter' }
   end
 end
 
-local function parseMacroCommand(input)
-  local iter = input:gmatch("[^/]+")
-  local cmd, args = iter(), {}
-  while true do
-    local arg = iter()
-    if not arg then break end
-    table.insert(args, arg)
-  end
-  return cmd, args
-end
-
-function MacroState:clear(ctx, input)
-  self.command = nil
-  return State.clear(self, ctx, input)
-end
-
 function MacroState:slash(ctx, input)
-  if ctx.menu.input == '/' or self.command and not self.command.hijack then
+  if ctx.menu.input == '/' or not self.db.hijack then
     -- self:enter(ctx, input)
     self:clear(ctx, input)
     return State:punct(ctx, input)
   else return self:letter(ctx, input) -- 含初始输入的情况，即输入为空
-  end
-end
-
-function MacroState:loadCandidate(ctx)
-  -- TODO: 抽象出一个新的 loadCandidate 函数，该模式下回删后无法刷新
-  -- 如果可以的话可以再抽象出一个通用的迭代器，与原 loadCandidate 函数适配
-  -- 还有一个通用的 dict 类，并将原 macros 字段替换为该类型
-  --   Candidate 已新增 get 函数
-  ctx.menu.display = {}
-  local cmd, args = parseMacroCommand(ctx.menu.input:sub(2))
-  local macros = self.macros[cmd]
-  if type(macros) == "table" then
-    local hijack = false
-    for i, macro in ipairs(macros) do
-      ctx.menu.display[i] = macro:display(ctx, args)
-      if macro.hijack then
-        hijack = true
-      end
-    end
-    self.command = { macros = macros, args = args, hijack = hijack }
-  else self.command = nil
   end
 end
 
@@ -1446,12 +1461,14 @@ end
 
 function MacroState:confirm(ctx, input)
   local id = input and input.id or ctx.menu.selected_candidate
-  local command = self.command and self.command.macros[id]
+  local command = ctx.menu:getCandidate(input and input.id)
   if command then
-    if command:trigger(ctx, self.command.args) then
+    command = command.text
+    if command:trigger(ctx, self.db.command.args) then
       return self:clear(ctx, input)
     else
-      ctx.menu.display[id] = command:display(ctx, self.command.args)
+      -- TODO: 为 candidate 添加 getComment 方法
+      ctx.menu.display[id] = command:display(ctx, self.db.command.args)
     end
   elseif not ctx.switches.ignore_mismatch then
     ctx:appendOutput(ctx.menu.input)
