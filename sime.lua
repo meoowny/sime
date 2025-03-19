@@ -994,6 +994,10 @@ function Dict:refineCandidate(ctx, byte)
   ctx:loadCandidate(self)
 end
 
+function Dict:getNextCandidate()
+  return self.candidate:next()
+end
+
 function Dict:getValue(state)
   local id = self.key:getBase(state)
   return string.char(unpack(self.value:getValue(id)))
@@ -1380,10 +1384,7 @@ end
 
 function MacroState:init(macros_set)
   -- TODO: 添加 substate 用于处理宏中的中文输入
-  self.macros = {}
-  for cmd, macros in pairs(macros_set) do
-    self.macros[cmd] = macros
-  end
+  self.macros = macros_set or {}
 end
 
 function MacroState:getProcessor(input)
@@ -1699,7 +1700,7 @@ function Context:loadCandidate(dict)
   self.menu.display = {}
   -- TODO: 去重逻辑待实现
   for i = 1, self.page_size do
-    local state = dict.candidate:next()
+    local state = dict:getNextCandidate()
     if state == nil then break end
     simeDebug("load value state:", tostring(state))
     local comment = dict:getCurrentComment()
