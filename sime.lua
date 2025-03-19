@@ -1193,6 +1193,13 @@ function State:get_ascii_composer(ctx, input)
   if input == KeyCode.Shift then return { 'toggle' }
   elseif ctx.switches.ascii_mode then return { 'normalProcess' }
   elseif not ctx.menu.is_composing then
+    -- INFO: 必为空状态
+    if input >= '0' and input <= '9' then return { 'number' }
+    elseif input >= 'a' and input <= 'z' then return { 'letter' }
+    elseif input >= 'A' and input <= 'Z' then return { 'english' }
+    elseif input == '/' then return { 'toMacro' }
+    elseif input >= '!' and input <= '~' then return { 'punct' }
+    end
   elseif input == KeyCode.Esc then return { 'clear' }
   elseif input == KeyCode.Delete then return { 'backspace' }
   elseif input == KeyCode.Cr then return { 'enter' }
@@ -1265,30 +1272,7 @@ function State:enter(ctx, input)
   return self:clear(ctx, input)
 end
 
---- Empty State ------------------------------------------------- {{{2
-
-function EmptyState:getProcessor(input)
-  if input >= '0' and input <= '9' then return { 'number' }
-  elseif input >= 'a' and input <= 'z' then return { 'letter' }
-  elseif input >= 'A' and input <= 'Z' then return { 'english' }
-  elseif input == '/' then return { 'toMacro' }
-  elseif input >= '!' and input <= '~' then return { 'punct' }
-  end
-end
-
-function EmptyState:letter(ctx, input)
-  return ChineseState:letter(ctx, input)
-end
-
-function EmptyState:number(ctx, input)
-  return NumberState:number(ctx, input)
-end
-
-function EmptyState:english(ctx, input)
-  return EnglishState:letter(ctx, input)
-end
-
-function EmptyState:punct(ctx, input)
+function State:punct(ctx, input)
   local punct = ctx.punct
   ctx.menu.confirm = true
 
@@ -1304,10 +1288,21 @@ function EmptyState:punct(ctx, input)
   return EmptyState
 end
 
+--- Empty State ------------------------------------------------- {{{2
+
+function EmptyState:getProcessor(input) end
+
+function EmptyState:letter(ctx, input)
+  return ChineseState:letter(ctx, input)
+end
+function EmptyState:number(ctx, input)
+  return NumberState:number(ctx, input)
+end
+function EmptyState:english(ctx, input)
+  return EnglishState:letter(ctx, input)
+end
 function EmptyState:toMacro(ctx, input)
-  ctx.menu:pushInput(input)
-  ctx.menu.is_composing = true
-  return MacroState
+  return MacroState:slash(ctx, input)
 end
 
 --- Chinese State ----------------------------------------------- {{{2
@@ -1360,7 +1355,7 @@ end
 
 function ChineseState:punct(ctx, input)
   self:select(ctx, input)
-  return EmptyState:punct(ctx, input)
+  return State:punct(ctx, input)
 end
 
 function ChineseState:select(ctx, input)
@@ -1416,8 +1411,8 @@ function MacroState:slash(ctx, input)
   if ctx.menu.input == '/' or self.command and not self.command.hijack then
     -- self:enter(ctx, input)
     self:clear(ctx, input)
-    return EmptyState:punct(ctx, input)
-  else return self:letter(ctx, input)
+    return State:punct(ctx, input)
+  else return self:letter(ctx, input) -- 含初始输入的情况，即输入为空
   end
 end
 
