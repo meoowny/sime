@@ -1229,11 +1229,9 @@ function State:loadCandidate(ctx)
 end
 
 -- For output the original input chars
-function State:normalProcess(ctx, _)
+function State:normalProcess(ctx, input)
   ctx.menu.output = nil
-  ctx.menu.confirm = true
-  ctx.menu:reset()
-  if self.db then self.db:reset() end
+  self:clear(ctx, input)
   return self
 end
 
@@ -1334,6 +1332,10 @@ function ChineseState:getProcessor(input)
   end
 end
 
+function ChineseState:refineCandidate(ctx, input)
+  self.db:refineCandidate(ctx, input:byte(1))
+end
+
 function ChineseState:letter(ctx, input)
   local menu = ctx.menu
   if self.max_code_len > 0 and #menu.input >= self.max_code_len then
@@ -1343,12 +1345,11 @@ function ChineseState:letter(ctx, input)
   menu.page_offset = 0
   menu.selected_candidate = 1
   menu:pushInput(input)
-  if menu.is_composing then
-    self.db:refineCandidate(ctx, input:byte(1))
+  if menu.is_composing then self:refineCandidate(ctx, input)
   else self:loadCandidate(ctx)
   end
   menu.is_composing = true
-  return ChineseState
+  return self
 end
 
 function ChineseState:caps(ctx, input)
@@ -1367,7 +1368,7 @@ function ChineseState:select(ctx, input)
   -- 无可选项时使键失效
   if selected_cand == nil then
     if ctx.switches.ignore_mismatch then selected_cand = EmptyCandidate
-    elseif input and input.keep then return ChineseState
+    elseif input and input.keep then return self
     else selected_cand = NewCandidate(ctx.menu.input)
     end
   end
@@ -1377,7 +1378,7 @@ end
 
 function ChineseState:page(ctx, input)
   ctx.menu:page(self.db, ctx, not input or input.is_up)
-  return ChineseState
+  return self
 end
 
 --- Macro State ------------------------------------------------- {{{2
@@ -1487,8 +1488,10 @@ end
 
 -- TODO: 复用更多函数
 EnglishState.init = ChineseState.init
+EnglishState.letter = ChineseState.letter
 EnglishState.select = ChineseState.select
 EnglishState.punct = ChineseState.punct
+EnglishState.page = ChineseState.page
 
 function EnglishState:getProcessor(input)
   if input >= '0' and input <= '9' or input >= 'a' and input <= 'z'
@@ -1502,32 +1505,18 @@ function EnglishState:getProcessor(input)
   end
 end
 
-function EnglishState:loadCandidate(ctx)
-  self.db:renewCandidate(ctx, ctx.menu.input:lower())
+function EnglishState:refineCandidate(ctx, input)
+  self.db:refineCandidate(ctx, input:lower():byte(1))
 end
 
-function EnglishState:letter(ctx, input)
-  local menu = ctx.menu
-  menu:pushInput(input)
-  menu.selected_candidate = 1
-  menu.page_offset = 0
-  if menu.is_composing then
-    self.db:refineCandidate(ctx, input:lower():byte(1))
-  else self:loadCandidate(ctx)
-  end
-  menu.is_composing = true
-  return EnglishState
+function EnglishState:loadCandidate(ctx)
+  self.db:renewCandidate(ctx, ctx.menu.input:lower())
 end
 
 function EnglishState:confirm(ctx, input)
   self:select(ctx, input)
   ctx:appendOutput(ctx.switches.use_space and ' ' or '')
   return EmptyState
-end
-
-function EnglishState:page(ctx, input)
-  ctx.menu:page(self.db, ctx, not input or input.is_up)
-  return EnglishState
 end
 
 --- Context & Output -------------------------------------------- {{{1
