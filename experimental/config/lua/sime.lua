@@ -479,6 +479,7 @@ function Iterator:next()
       table.insert(self.bytes, new_byte)
       self.current_state = next_state
     else
+      if not self.bytes[1] then self.current_state = nil end
       while self.bytes[1] do
         local current_byte = table.remove(self.bytes)
         local parent_state = self.trie:getCheck(self.current_state)
@@ -502,6 +503,9 @@ function Iterator:skip(n)
   end
   return self
 end
+function Iterator:peek()
+  return self.current_state
+end
 function Iterator:isConsumed()
   return self.current_state == nil
 end
@@ -512,33 +516,36 @@ function Iterator:reset()
 end
 local Dict = {}
 local DictTools = {}
-function Dict.new(db_mode, dict_path)
+function Dict.new(db_mode, dict_path, origin_dict)
   return setmetatable({
     dict_path = dict_path,
     dict_mode = db_mode,
+    origin_dict = origin_dict,
   }, { __index = Dict })
 end
 local KeyValueSet = {}
-function KeyValueSet.new(opts)
+function KeyValueSet.new(opts, origin_set)
   return setmetatable({
     keys = {},
     values = {},
     map = {},
+    encoder_map = {},
     reverse_map = {},
     opts = opts or {},
+    origin_set = origin_set,
   }, { __index = KeyValueSet })
 end
 function KeyValueSet:updateReverse(key, value)
   local key_len = #key
   if Utf8.strLen(value) == 1 and key_len >= 3
-    and (not self.reverse_map[value] or #self.reverse_map[value] < key_len) then
-      self.reverse_map[value] = key
+    and (not self.encoder_map[value] or #self.encoder_map[value] < key_len) then
+      self.encoder_map[value] = key
   end
 end
 function KeyValueSet:encode(word)
   local codes = {}
   for _, ch in Utf8.readStr(word) do
-    local code = self.reverse_map[ch]
+    local code = self.encoder_map[ch]
     if code == nil then return nil end
     table.insert(codes, code)
   end
@@ -612,12 +619,19 @@ function KeyValueSet:asyncLoadStep(filename, opts, timer, callback)
   return run_step
 end
 function KeyValueSet:push(key, value)
+  table.insert(self.keys, key)
   if not self.map[key] then
     self.map[key] = {}
   end
-  table.insert(self.map[key], value)
-  table.insert(self.keys, key)
-  table.insert(self.values, value)
+  if not self.origin_set then
+    table.insert(self.map[key], value)
+    table.insert(self.values, value)
+  else
+    local reverse_keys = self.origin_set.reverse_map[value]
+    for _, reverse_key in ipairs(reverse_keys or {}) do
+      table.insert(self.map[key], reverse_key)
+    end
+  end
   return self
 end
 function KeyValueSet:build()
@@ -632,10 +646,21 @@ function KeyValueSet:build()
       postponeUncommonWord(tbl, set)
     end
   end
+  if not self.origin_set then
+    for key, map in pairs(self.map) do
+      for i, value in ipairs(map) do
+        if not self.reverse_map[value] then self.reverse_map[value] = {} end
+        table.insert(self.reverse_map[value], ("%s %s"):format(key, string.char(i)))
+      end
+    end
+  end
   return self
 end
 local HEADER_SIZE = 4
 function Dict:load()
+  if self.origin_dict and not (self.origin_dict.key and self.origin_dict.value) then
+    self.origin_dict:load()
+  end
   local file = io.open(self.dict_path or "trie.bin", "rb") or io.tmpfile()
   assert(file, "Cannot open file and tmpfile")
   local buffer_or_cache, keys_len, values_len, value_anchor
@@ -652,7 +677,7 @@ function Dict:load()
     values_len = Bytes.parseInt(buffer_or_cache:check(value_anchor)) or 0
   end
   self.key = Datrie.open(file, self.dict_mode, HEADER_SIZE, keys_len, buffer_or_cache)
-  self.value = Datrie.open(file, self.dict_mode, value_anchor, values_len, buffer_or_cache)
+  self.value = self.origin_dict and self.origin_dict.value or Datrie.open(file, self.dict_mode, value_anchor, values_len, buffer_or_cache)
   assert(self.key and self.value, "Lookup table open failed.")
   self.candidate = Iterator.new(self.key)
 end
@@ -663,9 +688,11 @@ function Dict:close()
 end
 function Dict:build(key_value)
   if not (self.key and self.value) then self:load() end
-  print("building values...")
-  for _, value in ipairs(key_value.values) do
-    self.value:insert(Datrie.INITIAL_STATE, {value:byte(1, -1)})
+  if not self.origin_dict then
+    print("building values...")
+    for _, value in ipairs(key_value.values) do
+      self.value:insert(Datrie.INITIAL_STATE, {value:byte(1, -1)})
+    end
   end
   print("building keys...")
   for _, key in ipairs(key_value.keys) do
@@ -685,10 +712,11 @@ function Dict:asyncBuildStep(key_value, timer, callback)
   end)
 end
 function Dict:buildMap(map, key)
+  if not map then return end
   local key_state = self.key:insert(Datrie.INITIAL_STATE, { (key .. ' '):byte(1, -1) })
   local value_set = {}
   for i, value in ipairs(map) do
-    local value_state = self.value:walk(value)
+    local value_state = not self.origin_dict and self.value:walk(value) or self.origin_dict.key:walk(value)
     if value_state and not value_set[value_state] then
       value_set[value_state] = true
       local state = self.key:insertByte(key_state, i)--#self.key:getChildBytes(key_state))
@@ -721,10 +749,13 @@ function Dict:dump(filename)
   assert(#header == HEADER_SIZE * 4, "Invalid header!")
   file:write(header)
   self.key:dump(file)
-  self.value:dump(file)
+  if not self.origin_dict then
+    self.value:dump(file)
+  end
   file:write("END") -- replace with checksum or CRC code
   file:close()
   print(("Dumped to %s!"):format(filename))
+  return self
 end
 function Dict:convert(filename)
   if not (self.key and self.value) then self:load() end
@@ -756,15 +787,28 @@ function Dict:refineCandidate(ctx, byte)
   self.candidate:reset():move(byte)
   ctx:loadCandidate(self)
 end
+function Dict:getNextCandidate()
+  return self.candidate:next()
+end
 function Dict:getValue(state)
   local id = self.key:getBase(state)
+  if self.origin_dict then
+    id = self.origin_dict.key:getBase(id)
+  end
   return string.char(unpack(self.value:getValue(id)))
 end
 function Dict:getCurrentComment()
-  return #self.candidate.bytes > 2 and string.char(unpack(self.candidate.bytes)):sub(1, -3) or nil
+  if not self.origin_dict then
+    return #self.candidate.bytes > 2 and string.char(unpack(self.candidate.bytes)):sub(1, -3) or nil
+  else
+    local state = self.key:getBase(self.candidate:peek())
+    local origin_key = self.origin_dict.key:getValue(state)
+    assert(#origin_key > 2)
+    return string.char(unpack(origin_key)):sub(1, -3)
+  end
 end
-function DictTools.buildWith(filename, dicts, opts)
-  local set = KeyValueSet.new(opts)
+function DictTools.loadSet(dicts, opts, origin_set)
+  local set = KeyValueSet.new(opts, origin_set)
   if type(dicts) == "string" then
     set:load(dicts)
   elseif type(dicts) == "table" then
@@ -776,7 +820,15 @@ function DictTools.buildWith(filename, dicts, opts)
       end
     end
   end
-  Dict.new("w"):build(set:build()):dump(filename)
+  return set
+end
+function DictTools.buildWith(filename, dicts, opts, reverse_opts)
+  local set = DictTools.loadSet(dicts, opts)
+  local origin_dict = Dict.new("w"):build(set:build()):dump(filename)
+  if not reverse_opts then return end
+  print("Building Reverse Lookup Dict...")
+  local reverse_set = DictTools.loadSet(reverse_opts.dicts, reverse_opts.opts, set)
+  Dict.new("w", nil, origin_dict):build(reverse_set:build()):dump(reverse_opts.filename)
 end
 function DictTools.asyncBuildWith(filename, dicts, opts, timer)
   local set = KeyValueSet.new(opts)
@@ -801,52 +853,82 @@ function DictTools.getColumns(iter, order)
   end
   return columns.text, columns.code, columns.weight, columns.stem, columns.other
 end
-local function generateOnceAlgebra(handler)
+local function generateOnceAlgebra(handlers)
   return function(code)
-    local not_consumed = true
+    local i = 0
     return function()
-      if not_consumed then
-        not_consumed = false
-        return handler(code)
+      i = i + 1
+      if handlers[i] then
+        return handlers[i](code)
       end
     end
   end
 end
 function DictTools.xform(pattern, repl)
-  return generateOnceAlgebra(function(code)
+  return generateOnceAlgebra({function(code)
     return code:gsub(pattern, repl)
-  end)
+  end})
 end
 function DictTools.derive(pattern, repl)
-  return function(code)
-    local i = 0
-    return function()
-      i = i + 1
-      if i == 1 then
-        return code
-      elseif i == 2 then
-        local new_code = code:gsub(pattern, repl)
-        return new_code ~= code and new_code or nil
-      end
+  return generateOnceAlgebra({
+    function(code)
+      return code
+    end, function(code)
+      local new_code = code:gsub(pattern, repl)
+      return new_code ~= code and new_code or nil
     end
-  end
+  })
 end
 function DictTools.xlit(pattern, repl)
   local map, repl_iter = {}, repl:gmatch(".")
   for char in pattern:gmatch(".") do
     map[char] = repl_iter()
   end
-  return generateOnceAlgebra(function(code)
+  return generateOnceAlgebra({function(code)
     for p, r in pairs(map) do
       code = code:gsub(p, r)
     end
     return code
-  end)
+  end})
 end
 function DictTools.erase(pattern)
-  return generateOnceAlgebra(function(code)
+  return generateOnceAlgebra({function(code)
     return not code:match(pattern) and code or nil
-  end)
+  end})
+end
+local function parseMacroCommand(input)
+  local iter = input:gmatch("[^/]+")
+  local cmd, args = iter(), {}
+  while true do
+    local arg = iter()
+    if not arg then break end
+    table.insert(args, arg)
+  end
+  return cmd, args
+end
+MacroDict = {}
+MacroDict.__index = MacroDict
+function MacroDict.new(macros)
+  return setmetatable({macros = macros or {}, anchor = 1, hijack = true}, MacroDict)
+end
+function MacroDict:renewCandidate(ctx, input)
+  ctx.menu.display = {}
+  local cmd, args = parseMacroCommand(input)
+  local macros = self.macros[cmd]
+  if macros then
+    self.hijack = false
+    for i, macro in ipairs(macros) do
+      ctx.menu.display[i] = macro:display(ctx, args)
+      self.hijack = macro.hijack or self.hijack
+    end
+    self.command = { macros = macros, args = args }
+  else self.command = nil
+  end
+end
+function MacroDict:reset()
+  self.hijack = true
+  self.anchor = 1
+  self.command = nil
 end
 local function NewCandidate(text, comment, getTextFunc)
   return {
@@ -865,7 +947,9 @@ function SwitchMacro.new(switch)
 end
 function SwitchMacro:display(ctx, _)
   if ctx.switches[self.switch] ~= nil then
-    return NewCandidate(self.switch, tostring(ctx.switches[self.switch]))
+    return NewCandidate(self, tostring(ctx.switches[self.switch]), function (cand)
+      return cand.text.switch
+    end)
   else
     return NewCandidate("")
   end
@@ -883,7 +967,9 @@ function EvalMacro.new(expr, hijack)
   return setmetatable({ expr = expr, hijack = hijack }, EvalMacro)
 end
 function EvalMacro:display(_, args)
-  return NewCandidate(self.expr(args), self.catagory)
+  return NewCandidate(self, self.catagory, function(cand)
+    return cand.text.expr(args)
+  end)
 end
 function EvalMacro:trigger(ctx, args)
   ctx.menu.output = tostring(self.expr(args))
@@ -895,6 +981,13 @@ function State:get_ascii_composer(ctx, input)
   if input == KeyCode.Shift then return { 'toggle' }
   elseif ctx.switches.ascii_mode then return { 'normalProcess' }
   elseif not ctx.menu.is_composing then
+    if input >= '0' and input <= '9' then return { 'number' }
+    elseif input == 'z' then return { 'lookup' }
+    elseif input >= 'a' and input <= 'z' then return { 'letter' }
+    elseif input >= 'A' and input <= 'Z' then return { 'english' }
+    elseif input == '/' then return { 'toMacro' }
+    elseif input >= '!' and input <= '~' then return { 'punct' }
+    end
   elseif input == KeyCode.Esc then return { 'clear' }
   elseif input == KeyCode.Delete then return { 'backspace' }
   elseif input == KeyCode.Cr then return { 'enter' }
@@ -909,20 +1002,19 @@ function State:process(ctx, input)
 end
 local EmptyState = setmetatable({}, State)
 local ChineseState = setmetatable({}, State)
+ChineseState.__index = ChineseState
 local MacroState = setmetatable({}, State)
 local NumberState = setmetatable({}, State)
-local EnglishState = setmetatable({}, State)
+local EnglishState = setmetatable({}, ChineseState)
+local ReverseLookupState = setmetatable({}, ChineseState)
 function State:loadCandidate(ctx)
   if self.db then
     self.db:renewCandidate(ctx, ctx.menu.input)
   end
 end
-function State:normalProcess(ctx, _)
+function State:normalProcess(ctx, input)
   ctx.menu.output = nil
-  ctx.menu.confirm = true
-  ctx.menu:reset()
-  if self.db then self.db:reset() end
-  return self
+  return self:clear(ctx, input)
 end
 function State:clear(ctx, _)
   ctx.menu.confirm = true
@@ -949,24 +1041,7 @@ function State:enter(ctx, input)
   ctx.menu.output = ctx.menu.input
   return self:clear(ctx, input)
 end
-function EmptyState:getProcessor(input)
-  if input >= '0' and input <= '9' then return { 'number' }
-  elseif input >= 'a' and input <= 'z' then return { 'letter' }
-  elseif input >= 'A' and input <= 'Z' then return { 'english' }
-  elseif input == '/' then return { 'toMacro' }
-  elseif input >= '!' and input <= '~' then return { 'punct' }
-  end
-end
-function EmptyState:letter(ctx, input)
-  return ChineseState:letter(ctx, input)
-end
-function EmptyState:number(ctx, input)
-  return NumberState:number(ctx, input)
-end
-function EmptyState:english(ctx, input)
-  return EnglishState:letter(ctx, input)
-end
-function EmptyState:punct(ctx, input)
+function State:punct(ctx, input)
   local punct = ctx.punct
   ctx.menu.confirm = true
   if ctx.switches.ascii_punct then
@@ -980,14 +1055,24 @@ function EmptyState:punct(ctx, input)
   end
   return EmptyState
 end
-function EmptyState:toMacro(ctx, input)
-  ctx.menu:pushInput(input)
-  ctx.menu.is_composing = true
-  return MacroState
+function EmptyState:getProcessor(input) end
+function EmptyState:letter(ctx, input)
+  return ChineseState:letter(ctx, input)
 end
-function ChineseState:init(schema)
-  local db = Dict.new(schema.db_mode, schema.db_path)
-  self.db = db
+function EmptyState:number(ctx, input)
+  return NumberState:number(ctx, input)
+end
+function EmptyState:english(ctx, input)
+  return EnglishState:letter(ctx, input)
+end
+function EmptyState:toMacro(ctx, input)
+  return MacroState:slash(ctx, input)
+end
+function EmptyState:lookup(ctx, input)
+  return ReverseLookupState:letter(ctx, input)
+end
+function ChineseState:init(schema, db)
+  self.db = Dict.new(schema.db_mode, schema.db_path, db)
   self.max_code_len = schema.max_code_len or 0
 end
 function ChineseState:getProcessor(input)
@@ -1003,6 +1088,9 @@ function ChineseState:getProcessor(input)
   elseif input >= '!' and input <= '~' then return { 'punct' }
   end
 end
+function ChineseState:refineCandidate(ctx, input)
+  self.db:refineCandidate(ctx, input:byte(1))
+end
 function ChineseState:letter(ctx, input)
   local menu = ctx.menu
   if self.max_code_len > 0 and #menu.input >= self.max_code_len then
@@ -1011,27 +1099,25 @@ function ChineseState:letter(ctx, input)
   menu.page_offset = 0
   menu.selected_candidate = 1
   menu:pushInput(input)
-  if menu.is_composing then
-    self.db:refineCandidate(ctx, input:byte(1))
+  if menu.is_composing then self:refineCandidate(ctx, input)
   else self:loadCandidate(ctx)
   end
   menu.is_composing = true
-  return ChineseState
+  return self
 end
 function ChineseState:caps(ctx, input)
   self:select(ctx, input)
-  ctx:appendOutput(ctx.switches.use_space and ' ' or '')
   return EmptyState:english(ctx, input)
 end
 function ChineseState:punct(ctx, input)
   self:select(ctx, input)
-  return EmptyState:punct(ctx, input)
+  return State:punct(ctx, input)
 end
 function ChineseState:select(ctx, input)
   local selected_cand = ctx.menu:getCandidate(input and input.id)
   if selected_cand == nil then
     if ctx.switches.ignore_mismatch then selected_cand = EmptyCandidate
-    elseif input and input.keep then return ChineseState
+    elseif input and input.keep then return self
     else selected_cand = NewCandidate(ctx.menu.input)
     end
   end
@@ -1040,56 +1126,23 @@ function ChineseState:select(ctx, input)
 end
 function ChineseState:page(ctx, input)
   ctx.menu:page(self.db, ctx, not input or input.is_up)
-  return ChineseState
+  return self
 end
 function MacroState:init(macros_set)
-  self.macros = {}
-  for cmd, macros in pairs(macros_set) do
-    self.macros[cmd] = macros
-  end
+  self.db = MacroDict.new(macros_set)
 end
 function MacroState:getProcessor(input)
   if input == '/' then return { 'slash' }
   elseif input == ' ' then return { 'confirm' }
-  elseif self.command and not self.command.hijack and input >= '1' and input <= '9' then return { 'confirm', params = { id = input - '0' } }
+  elseif not self.db.hijack and input >= '1' and input <= '9' then return { 'confirm', params = { id = input - '0' } }
   elseif input >= '!' and input <= '~' then return { 'letter' }
   end
 end
-local function parseMacroCommand(input)
-  local iter = input:gmatch("[^/]+")
-  local cmd, args = iter(), {}
-  while true do
-    local arg = iter()
-    if not arg then break end
-    table.insert(args, arg)
-  end
-  return cmd, args
-end
-function MacroState:clear(ctx, input)
-  self.command = nil
-  return State.clear(self, ctx, input)
-end
 function MacroState:slash(ctx, input)
-  if ctx.menu.input == '/' or self.command and not self.command.hijack then
+  if ctx.menu.input == '/' or not self.db.hijack then
     self:clear(ctx, input)
-    return EmptyState:punct(ctx, input)
-  else return self:letter(ctx, input)
-  end
-end
-function MacroState:loadCandidate(ctx)
-  ctx.menu.display = {}
-  local cmd, args = parseMacroCommand(ctx.menu.input:sub(2))
-  local macros = self.macros[cmd]
-  if type(macros) == "table" then
-    local hijack = false
-    for i, macro in ipairs(macros) do
-      ctx.menu.display[i] = macro:display(ctx, args)
-      if macro.hijack then
-        hijack = true
-      end
-    end
-    self.command = { macros = macros, args = args, hijack = hijack }
-  else self.command = nil
+    return State:punct(ctx, input)
+  else return self:letter(ctx, input) -- 含初始输入的情况，即输入为空
   end
 end
 function MacroState:letter(ctx, input)
@@ -1100,12 +1153,13 @@ function MacroState:letter(ctx, input)
 end
 function MacroState:confirm(ctx, input)
   local id = input and input.id or ctx.menu.selected_candidate
-  local command = self.command and self.command.macros[id]
+  local command = ctx.menu:getCandidate(input and input.id)
   if command then
-    if command:trigger(ctx, self.command.args) then
+    command = command.text
+    if command:trigger(ctx, self.db.command.args) then
       return self:clear(ctx, input)
     else
-      ctx.menu.display[id] = command:display(ctx, self.command.args)
+      ctx.menu.display[id] = command:display(ctx, self.db.command.args)
     end
   elseif not ctx.switches.ignore_mismatch then
     ctx:appendOutput(ctx.menu.input)
@@ -1127,43 +1181,25 @@ function NumberState:normalProcess(ctx, input)
   self:enter(ctx, input)
   return EmptyState:process(ctx, input)
 end
-EnglishState.init = ChineseState.init
-EnglishState.select = ChineseState.select
-EnglishState.punct = ChineseState.punct
 function EnglishState:getProcessor(input)
   if input >= '0' and input <= '9' or input >= 'a' and input <= 'z'
     or input >= 'A' and input <= 'Z' or input == '\'' or input == '-'
     or input == '/' or input == '.' or input == '_' then return { 'letter' }
-  elseif input == ' ' then return { 'confirm' }
-  elseif input == ';' then return { 'confirm', params = { id = 2 } }
+  elseif input == ' ' then return { 'select' }
+  elseif input == ';' then return { 'select', params = { id = 2 } }
   elseif input == '[' then return { 'page', params = { is_up = false } }
   elseif input == ']' then return { 'page', params = { is_up = true } }
   elseif input >= '!' and input <= '~' then return { 'punct' }
   end
 end
+function EnglishState:refineCandidate(ctx, input)
+  self.db:refineCandidate(ctx, input:lower():byte(1))
+end
 function EnglishState:loadCandidate(ctx)
   self.db:renewCandidate(ctx, ctx.menu.input:lower())
 end
-function EnglishState:letter(ctx, input)
-  local menu = ctx.menu
-  menu:pushInput(input)
-  menu.selected_candidate = 1
-  menu.page_offset = 0
-  if menu.is_composing then
-    self.db:refineCandidate(ctx, input:lower():byte(1))
-  else self:loadCandidate(ctx)
-  end
-  menu.is_composing = true
-  return EnglishState
-end
-function EnglishState:confirm(ctx, input)
-  self:select(ctx, input)
-  ctx:appendOutput(ctx.switches.use_space and ' ' or '')
-  return EmptyState
-end
-function EnglishState:page(ctx, input)
-  ctx.menu:page(self.db, ctx, not input or input.is_up)
-  return EnglishState
+function ReverseLookupState:loadCandidate(ctx)
+  self.db:renewCandidate(ctx, ctx.menu.input:sub(2))
 end
 local Menu = {}
 function Menu.new()
@@ -1243,6 +1279,7 @@ function Context.new(user_config)
   ChineseState:init(user_config.zh or {})
   EnglishState:init(user_config.en or {})
   MacroState:init(user_config.macros or {})
+  ReverseLookupState:init(user_config.reverse_lookup or {}, ChineseState.db)
   local punct = {  -- punct should include as much as keys
     [' '] = ' ', ['\t'] = '\t', ['`'] = '`', ['~'] = '·',
     ['.'] = '。', [','] = '，', ['/'] = '/', [';'] = '；', ['\''] = { '‘', '’' },
@@ -1259,7 +1296,6 @@ function Context.new(user_config)
     end
   end
   local switches = {
-    use_space = true,
     ignore_mismatch = false,
     ascii_punct = false,
     ascii_mode = true,
@@ -1289,7 +1325,7 @@ function Context:loadCandidate(dict)
   end
   self.menu.display = {}
   for i = 1, self.page_size do
-    local state = dict.candidate:next()
+    local state = dict:getNextCandidate()
     if state == nil then break end
     local comment = dict:getCurrentComment()
     self.menu.display[i] = NewCandidate(state, comment, getText)
@@ -1359,15 +1395,17 @@ local config = {
     db_path = vim.fn.stdpath('config') .. '/db/en.bin',
     db_mode = 'r',
   },
+  reverse_lookup = {
+    db_path = vim.fn.stdpath('config') .. '/db/py.bin',
+    db_mode = 'r',
+  },
   switches = {
     ignore_mismatch = true,
-    use_space = true,
   },
   im_name = "sime", punct = {},
   macros = {
     set = {
       SwitchMacro.new("ascii_punct"),
-      SwitchMacro.new("use_space"),
       SwitchMacro.new("ignore_mismatch"),
     },
     a = {
