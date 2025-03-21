@@ -1288,10 +1288,11 @@ function State:loadCandidate(ctx)
 end
 
 -- For output the original input chars
+-- 可见字符（不含空格）除了数字模式可能不处理，其他模式都会处理掉
+-- 因此该函数仅用于处理不可见字符，但本意是用于处理输入法不处理的按键的
 function State:normalProcess(ctx, input)
   ctx.menu.output = nil
-  self:clear(ctx, input)
-  return self
+  return self:clear(ctx, input)
 end
 
 function State:clear(ctx, _)
@@ -1401,7 +1402,6 @@ end
 
 function ChineseState:caps(ctx, input)
   self:select(ctx, input)
-  ctx:appendOutput(ctx.switches.use_space and ' ' or '')
   return EmptyState:english(ctx, input)
 end
 
@@ -1509,8 +1509,8 @@ function EnglishState:getProcessor(input)
   if input >= '0' and input <= '9' or input >= 'a' and input <= 'z'
     or input >= 'A' and input <= 'Z' or input == '\'' or input == '-'
     or input == '/' or input == '.' or input == '_' then return { 'letter' }
-  elseif input == ' ' then return { 'confirm' }
-  elseif input == ';' then return { 'confirm', params = { id = 2 } }
+  elseif input == ' ' then return { 'select' }
+  elseif input == ';' then return { 'select', params = { id = 2 } }
   elseif input == '[' then return { 'page', params = { is_up = false } }
   elseif input == ']' then return { 'page', params = { is_up = true } }
   elseif input >= '!' and input <= '~' then return { 'punct' }
@@ -1523,12 +1523,6 @@ end
 
 function EnglishState:loadCandidate(ctx)
   self.db:renewCandidate(ctx, ctx.menu.input:lower())
-end
-
-function EnglishState:confirm(ctx, input)
-  self:select(ctx, input)
-  ctx:appendOutput(ctx.switches.use_space and ' ' or '')
-  return EmptyState
 end
 
 --- Context & Output -------------------------------------------- {{{1
@@ -1667,7 +1661,6 @@ function Context.new(user_config)
   end
 
   local switches = {
-    use_space = true,
     ignore_mismatch = false,
     ascii_punct = false,
     ascii_mode = true,
