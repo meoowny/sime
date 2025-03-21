@@ -721,7 +721,7 @@ end
 ---@field keys string[]
 ---@field values string[]
 ---@field map table<string, string[]>
----@field reverse_map table<string, string>
+---@field encoder_map table<string, string>
 ---@field opts table<string, any>
 local KeyValueSet = {}
 
@@ -730,6 +730,7 @@ function KeyValueSet.new(opts)
     keys = {},
     values = {},
     map = {},
+    encoder_map = {},
     reverse_map = {},
     opts = opts or {},
   }, { __index = KeyValueSet })
@@ -738,15 +739,15 @@ end
 function KeyValueSet:updateReverse(key, value)
   local key_len = #key
   if Utf8.strLen(value) == 1 and key_len >= 3
-    and (not self.reverse_map[value] or #self.reverse_map[value] < key_len) then
-      self.reverse_map[value] = key
+    and (not self.encoder_map[value] or #self.encoder_map[value] < key_len) then
+      self.encoder_map[value] = key
   end
 end
 
 function KeyValueSet:encode(word)
   local codes = {}
   for _, ch in Utf8.readStr(word) do
-    local code = self.reverse_map[ch]
+    local code = self.encoder_map[ch]
     if code == nil then return nil end
     table.insert(codes, code)
   end
