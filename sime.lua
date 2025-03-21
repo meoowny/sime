@@ -655,6 +655,7 @@ function Iterator:next()
       table.insert(self.bytes, new_byte)
       self.current_state = next_state
     else
+      if not self.bytes[1] then self.current_state = nil end
       while self.bytes[1] do
         local current_byte = table.remove(self.bytes)
         local parent_state = self.trie:getCheck(self.current_state)
