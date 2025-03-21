@@ -681,6 +681,10 @@ function Iterator:skip(n)
   return self
 end
 
+function Iterator:peek()
+  return self.current_state
+end
+
 function Iterator:isConsumed()
   return self.current_state == nil
 end
@@ -698,6 +702,7 @@ end
 ---@field private value Datrie?
 ---@field private dict_path string
 ---@field private dict_mode "f"|"r"|"w"
+---@field private origin_dict Dict
 ---@field candidate DatrieIterator?: all output items
 local Dict = {}
 
@@ -707,11 +712,12 @@ local DictTools = {}
 ---@param db_mode "f"|"r"|"w"
 ---@param dict_path string?
 ---@return Dict
-function Dict.new(db_mode, dict_path)
+function Dict.new(db_mode, dict_path, origin_dict)
   -- lazy loading
   return setmetatable({
     dict_path = dict_path,
     dict_mode = db_mode,
+    origin_dict = origin_dict,
   }, { __index = Dict })
 end
 
@@ -722,10 +728,12 @@ end
 ---@field values string[]
 ---@field map table<string, string[]>
 ---@field encoder_map table<string, string>
+---@field reverse_map table<string, string[]>
 ---@field opts table<string, any>
+---@field origin_set KeyValueSet
 local KeyValueSet = {}
 
-function KeyValueSet.new(opts)
+function KeyValueSet.new(opts, origin_set)
   return setmetatable({
     keys = {},
     values = {},
@@ -733,6 +741,7 @@ function KeyValueSet.new(opts)
     encoder_map = {},
     reverse_map = {},
     opts = opts or {},
+    origin_set = origin_set,
   }, { __index = KeyValueSet })
 end
 
@@ -827,12 +836,19 @@ function KeyValueSet:asyncLoadStep(filename, opts, timer, callback)
 end
 
 function KeyValueSet:push(key, value)
+  table.insert(self.keys, key)
   if not self.map[key] then
     self.map[key] = {}
   end
-  table.insert(self.map[key], value)
-  table.insert(self.keys, key)
-  table.insert(self.values, value)
+  if not self.origin_set then
+    table.insert(self.map[key], value)
+    table.insert(self.values, value)
+  else
+    local reverse_keys = self.origin_set.reverse_map[value]
+    for _, reverse_key in ipairs(reverse_keys or {}) do
+      table.insert(self.map[key], reverse_key)
+    end
+  end
   return self
 end
 
@@ -848,6 +864,14 @@ function KeyValueSet:build()
       postponeUncommonWord(tbl, set)
     end
   end
+  if not self.origin_set then
+    for key, map in pairs(self.map) do
+      for i, value in ipairs(map) do
+        if not self.reverse_map[value] then self.reverse_map[value] = {} end
+        table.insert(self.reverse_map[value], ("%s %s"):format(key, string.char(i)))
+      end
+    end
+  end
   return self
 end
 
@@ -857,6 +881,9 @@ local HEADER_SIZE = 4
 
 ---@private
 function Dict:load()
+  if self.origin_dict and not (self.origin_dict.key and self.origin_dict.value) then
+    self.origin_dict:load()
+  end
   local file = io.open(self.dict_path or "trie.bin", "rb") or io.tmpfile()
   assert(file, "Cannot open file and tmpfile")
   local buffer_or_cache, keys_len, values_len, value_anchor
@@ -873,7 +900,7 @@ function Dict:load()
     values_len = Bytes.parseInt(buffer_or_cache:check(value_anchor)) or 0
   end
   self.key = Datrie.open(file, self.dict_mode, HEADER_SIZE, keys_len, buffer_or_cache)
-  self.value = Datrie.open(file, self.dict_mode, value_anchor, values_len, buffer_or_cache)
+  self.value = self.origin_dict and self.origin_dict.value or Datrie.open(file, self.dict_mode, value_anchor, values_len, buffer_or_cache)
   assert(self.key and self.value, "Lookup table open failed.")
   self.candidate = Iterator.new(self.key)
 end
@@ -886,9 +913,11 @@ end
 
 function Dict:build(key_value)
   if not (self.key and self.value) then self:load() end
-  print("building values...")
-  for _, value in ipairs(key_value.values) do
-    self.value:insert(Datrie.INITIAL_STATE, {value:byte(1, -1)})
+  if not self.origin_dict then
+    print("building values...")
+    for _, value in ipairs(key_value.values) do
+      self.value:insert(Datrie.INITIAL_STATE, {value:byte(1, -1)})
+    end
   end
   print("building keys...")
   for _, key in ipairs(key_value.keys) do
@@ -910,10 +939,11 @@ function Dict:asyncBuildStep(key_value, timer, callback)
 end
 
 function Dict:buildMap(map, key)
+  if not map then return end
   local key_state = self.key:insert(Datrie.INITIAL_STATE, { (key .. ' '):byte(1, -1) })
   local value_set = {}
   for i, value in ipairs(map) do
-    local value_state = self.value:walk(value)
+    local value_state = not self.origin_dict and self.value:walk(value) or self.origin_dict.key:walk(value)
     if value_state and not value_set[value_state] then
       value_set[value_state] = true
       -- 不能用注释内容，循环疑似被优化展开了
@@ -950,10 +980,13 @@ function Dict:dump(filename)
   assert(#header == HEADER_SIZE * 4, "Invalid header!")
   file:write(header)
   self.key:dump(file)
-  self.value:dump(file)
+  if not self.origin_dict then
+    self.value:dump(file)
+  end
   file:write("END") -- replace with checksum or CRC code
   file:close()
   print(("Dumped to %s!"):format(filename))
+  return self
 end
 
 -- TODO: 待优化，未被调用
@@ -1001,18 +1034,28 @@ end
 
 function Dict:getValue(state)
   local id = self.key:getBase(state)
+  if self.origin_dict then
+    id = self.origin_dict.key:getBase(id)
+  end
   return string.char(unpack(self.value:getValue(id)))
 end
 
 function Dict:getCurrentComment()
   -- TODO: 一个不成熟的编码提示（封装性不好）
-  return #self.candidate.bytes > 2 and string.char(unpack(self.candidate.bytes)):sub(1, -3) or nil
+  if not self.origin_dict then
+    return #self.candidate.bytes > 2 and string.char(unpack(self.candidate.bytes)):sub(1, -3) or nil
+  else
+    local state = self.key:getBase(self.candidate:peek())
+    local origin_key = self.origin_dict.key:getValue(state)
+    assert(#origin_key > 2)
+    return string.char(unpack(origin_key)):sub(1, -3)
+  end
 end
 
 --- Build Tools ------------------------------------------------- {{{2
 
-function DictTools.buildWith(filename, dicts, opts)
-  local set = KeyValueSet.new(opts)
+function DictTools.loadSet(dicts, opts, origin_set)
+  local set = KeyValueSet.new(opts, origin_set)
   if type(dicts) == "string" then
     set:load(dicts)
   elseif type(dicts) == "table" then
@@ -1024,7 +1067,17 @@ function DictTools.buildWith(filename, dicts, opts)
       end
     end
   end
-  Dict.new("w"):build(set:build()):dump(filename)
+  return set
+end
+
+function DictTools.buildWith(filename, dicts, opts, reverse_opts)
+  local set = DictTools.loadSet(dicts, opts)
+  local origin_dict = Dict.new("w"):build(set:build()):dump(filename)
+  if not reverse_opts then return end
+  print("Building Reverse Lookup Dict...")
+  -- TODO: 反查表用标志位标明
+  local reverse_set = DictTools.loadSet(reverse_opts.dicts, reverse_opts.opts, set)
+  Dict.new("w", nil, origin_dict):build(reverse_set:build()):dump(reverse_opts.filename)
 end
 
 -- TODO: 不完善，直接从 Nvim 侧复制过来，未完整支持配置化构建功能
@@ -1248,6 +1301,7 @@ function State:get_ascii_composer(ctx, input)
   elseif not ctx.menu.is_composing then
     -- INFO: 必为空状态
     if input >= '0' and input <= '9' then return { 'number' }
+    elseif input == 'z' then return { 'lookup' }
     elseif input >= 'a' and input <= 'z' then return { 'letter' }
     elseif input >= 'A' and input <= 'Z' then return { 'english' }
     elseif input == '/' then return { 'toMacro' }
@@ -1273,6 +1327,7 @@ local EmptyState = setmetatable({}, State)
 ---@field private db Dict
 ---@field private max_code_len integer
 local ChineseState = setmetatable({}, State)
+ChineseState.__index = ChineseState
 ---@class MacroState: State
 ---@field private db MacroDict
 local MacroState = setmetatable({}, State)
@@ -1281,6 +1336,9 @@ local NumberState = setmetatable({}, State)
 ---@class EnglishState: State
 ---@field private db Dict
 local EnglishState = setmetatable({}, State)
+---@class ReverseLookupState: State
+---@field private db Dict
+local ReverseLookupState = setmetatable({}, ChineseState)
 
 function State:loadCandidate(ctx)
   if self.db then
@@ -1358,12 +1416,14 @@ end
 function EmptyState:toMacro(ctx, input)
   return MacroState:slash(ctx, input)
 end
+function EmptyState:lookup(ctx, input)
+  return ReverseLookupState:letter(ctx, input)
+end
 
 --- Chinese State ----------------------------------------------- {{{2
 
-function ChineseState:init(schema)
-  local db = Dict.new(schema.db_mode, schema.db_path)
-  self.db = db
+function ChineseState:init(schema, db)
+  self.db = Dict.new(schema.db_mode, schema.db_path, db)
   self.max_code_len = schema.max_code_len or 0
 end
 
@@ -1499,7 +1559,6 @@ end
 
 --- English State ----------------------------------------------- {{{2
 
--- TODO: 复用更多函数
 EnglishState.init = ChineseState.init
 EnglishState.letter = ChineseState.letter
 EnglishState.select = ChineseState.select
@@ -1524,6 +1583,12 @@ end
 
 function EnglishState:loadCandidate(ctx)
   self.db:renewCandidate(ctx, ctx.menu.input:lower())
+end
+
+--- Reverse Lookup State ---------------------------------------- {{{2
+
+function ReverseLookupState:loadCandidate(ctx)
+  self.db:renewCandidate(ctx, ctx.menu.input:sub(2))
 end
 
 --- Context & Output -------------------------------------------- {{{1
@@ -1644,6 +1709,8 @@ function Context.new(user_config)
   ChineseState:init(user_config.zh or {})
   EnglishState:init(user_config.en or {})
   MacroState:init(user_config.macros or {})
+  -- TODO: 别扭的初始化
+  ReverseLookupState:init(user_config.reverse_lookup or {}, ChineseState.db)
 
   local punct = {  -- punct should include as much as keys
     [' '] = ' ', ['\t'] = '\t', ['`'] = '`', ['~'] = '·',

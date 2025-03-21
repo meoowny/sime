@@ -18,6 +18,10 @@ local config = {
     db_path = vim.fn.stdpath('config') .. '/db/en.bin',
     db_mode = 'r',
   },
+  reverse_lookup = {
+    db_path = vim.fn.stdpath('config') .. '/db/py.bin',
+    db_mode = 'r',
+  },
   switches = {
     ignore_mismatch = true,
   },
