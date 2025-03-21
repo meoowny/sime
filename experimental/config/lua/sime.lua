@@ -564,6 +564,9 @@ function KeyValueSet:pushLine(line, skipped_head, opts)
   end
   local text, code, weight, stem, other = DictTools.getColumns(line:gmatch("[^\t]+"), opts.columns)
   _, _ = weight, other -- TODO: 权重、其他
+  if self.origin_set and not self.origin_set.reverse_map[text] then
+    return true
+  end
   if text == nil or code == nil then
     if text ~= nil and opts.auto_encode then
       self:push(self:encode(text), text)
