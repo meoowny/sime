@@ -840,19 +840,19 @@ function KeyValueSet:asyncLoadStep(filename, opts, timer, callback)
 end
 
 function KeyValueSet:push(key, value)
-  table.insert(self.keys, key)
-  if not self.map[key] then
-    self.map[key] = {}
-  end
   if not self.origin_set then
+    self.map[key] = self.map[key] or {}
     table.insert(self.map[key], value)
     table.insert(self.values, value)
   else
     local reverse_keys = self.origin_set.reverse_map[value]
-    for _, reverse_key in ipairs(reverse_keys or {}) do
+    if not reverse_keys then return self end
+    self.map[key] = self.map[key] or {}
+    for _, reverse_key in ipairs(reverse_keys) do
       table.insert(self.map[key], reverse_key)
     end
   end
+  table.insert(self.keys, key)
   return self
 end
 
@@ -871,7 +871,7 @@ function KeyValueSet:build()
   if not self.origin_set then
     for key, map in pairs(self.map) do
       for i, value in ipairs(map) do
-        if not self.reverse_map[value] then self.reverse_map[value] = {} end
+        self.reverse_map[value] = self.reverse_map[value] or {}
         table.insert(self.reverse_map[value], ("%s %s"):format(key, string.char(i)))
       end
     end
@@ -947,7 +947,7 @@ function Dict:buildMap(map, key)
   local key_state = self.key:insert(Datrie.INITIAL_STATE, { (key .. ' '):byte(1, -1) })
   local value_set = {}
   for i, value in ipairs(map) do
-    local value_state = not self.origin_dict and self.value:walk(value) or self.origin_dict.key:walk(value)
+    local value_state = self.origin_dict and self.origin_dict.key:walk(value) or self.value:walk(value)
     if value_state and not value_set[value_state] then
       value_set[value_state] = true
       -- 不能用注释内容，循环疑似被优化展开了
@@ -979,8 +979,8 @@ end
 function Dict:dump(filename)
   if not (self.key and self.value) then self:load() end
   local file = io.open(filename or "trie.bin", "wb")
-  if file == nil then return end
-  local header = "DA\x00\x01U8\x42\x00ssssssss"
+  if file == nil then return self end
+  local header = self.origin_dict and "DA\x00\x02U8\x41\x00ssssssss" or "DA\x00\x02U8\x42\x00ssssssss"
   assert(#header == HEADER_SIZE * 4, "Invalid header!")
   file:write(header)
   self.key:dump(file)
