@@ -1335,7 +1335,7 @@ local MacroState = setmetatable({}, State)
 local NumberState = setmetatable({}, State)
 ---@class EnglishState: State
 ---@field private db Dict
-local EnglishState = setmetatable({}, State)
+local EnglishState = setmetatable({}, ChineseState)
 ---@class ReverseLookupState: State
 ---@field private db Dict
 local ReverseLookupState = setmetatable({}, ChineseState)
@@ -1403,7 +1403,6 @@ end
 --- Empty State ------------------------------------------------- {{{2
 
 function EmptyState:getProcessor(input) end
-
 function EmptyState:letter(ctx, input)
   return ChineseState:letter(ctx, input)
 end
@@ -1559,12 +1558,7 @@ end
 
 --- English State ----------------------------------------------- {{{2
 
-EnglishState.init = ChineseState.init
-EnglishState.letter = ChineseState.letter
-EnglishState.select = ChineseState.select
-EnglishState.punct = ChineseState.punct
-EnglishState.page = ChineseState.page
-
+-- 复用 init letter select punct page
 function EnglishState:getProcessor(input)
   if input >= '0' and input <= '9' or input >= 'a' and input <= 'z'
     or input >= 'A' and input <= 'Z' or input == '\'' or input == '-'
