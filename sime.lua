@@ -940,7 +940,7 @@ function Dict:asyncBuildStep(key_value, timer, callback)
 end
 
 function Dict:buildMap(map, key)
-  if not map then return end
+  if not map or not map[1] then return end
   local key_state = self.key:insert(Datrie.INITIAL_STATE, { (key .. ' '):byte(1, -1) })
   local value_set = {}
   for i, value in ipairs(map) do

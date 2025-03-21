@@ -50,7 +50,16 @@ dt.buildWith("db/zh.bin", {
   { columns = { "text", "code" }, read_from = "...", common_charset = "dicts/charsets.txt", auto_encode = true },
   {
     filename = "db/py.bin",
-    dicts = "dicts/yuhao_pinyin.dict.yaml",
+    dicts = {
+      "dicts/custom_simple.dict.yaml",
+      "dicts/rime_ice.8105.dict.yaml",
+      "dicts/rime_ice.41448.dict.yaml",
+      "dicts/rime_ice.base.dict.yaml",
+      "dicts/rime_ice.ext.dict.yaml",
+      "dicts/other_kaomoji.dict.yaml",
+      "dicts/rime_ice.others.dict.yaml",
+      "dicts/yuhao_pinyin.dict.yaml",
+    },
     opts = {
       columns = { "text", "code" },
       algebra = {
