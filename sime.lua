@@ -1111,37 +1111,33 @@ end
 
 -- 处理码表中的码，code(pattern) -> new code(repl)
 -- fuzz 和 abbrev 不予实现
-local function generateOnceAlgebra(handler)
+local function generateOnceAlgebra(handlers)
   return function(code)
-    local not_consumed = true
+    local i = 0
     return function()
-      if not_consumed then
-        not_consumed = false
-        return handler(code)
+      i = i + 1
+      if handlers[i] then
+        return handlers[i](code)
       end
     end
   end
 end
 
 function DictTools.xform(pattern, repl)
-  return generateOnceAlgebra(function(code)
+  return generateOnceAlgebra({function(code)
     return code:gsub(pattern, repl)
-  end)
+  end})
 end
 
 function DictTools.derive(pattern, repl)
-  return function(code)
-    local i = 0
-    return function()
-      i = i + 1
-      if i == 1 then
-        return code
-      elseif i == 2 then
-        local new_code = code:gsub(pattern, repl)
-        return new_code ~= code and new_code or nil
-      end
+  return generateOnceAlgebra({
+    function(code)
+      return code
+    end, function(code)
+      local new_code = code:gsub(pattern, repl)
+      return new_code ~= code and new_code or nil
     end
-  end
+  })
 end
 
 function DictTools.xlit(pattern, repl)
@@ -1149,18 +1145,18 @@ function DictTools.xlit(pattern, repl)
   for char in pattern:gmatch(".") do
     map[char] = repl_iter()
   end
-  return generateOnceAlgebra(function(code)
+  return generateOnceAlgebra({function(code)
     for p, r in pairs(map) do
       code = code:gsub(p, r)
     end
     return code
-  end)
+  end})
 end
 
 function DictTools.erase(pattern)
-  return generateOnceAlgebra(function(code)
+  return generateOnceAlgebra({function(code)
     return not code:match(pattern) and code or nil
-  end)
+  end})
 end
 
 --- Macro Dict -------------------------------------------------- {{{1
