@@ -27,6 +27,9 @@ require("gruvbox").setup({
 require("statusline").setup()
 require("sime").setup({
   toggle_key = '<C-s>',
+  toggle_event = {function()
+    vim.api.nvim__redraw({ statusline = true })
+  end},
   style = {
     show_candidates = false,
     preedit_type = "preview",

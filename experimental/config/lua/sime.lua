@@ -1342,12 +1342,20 @@ end
 function Context:appendOutput(output)
   self.menu.output = self.menu.output .. output
 end
+function Context:close()
+  ReverseLookupState.db:close()
+  EnglishState.db:close()
+  ChineseState.db:close()
+end
 local Engine = {}
 function Engine.new(user_config)
   return setmetatable({
     state = EmptyState,
     context = Context.new(user_config)
   }, { __index = Engine })
+end
+function Engine:close()
+  self.context:close()
 end
 function Engine:processKey(input)
   self.context.menu:resetOutput()
@@ -1607,4 +1615,10 @@ vim.api.nvim_create_user_command("SimeDump", function(opts)
   assert(timer)
   DictTools.asyncBuildWith(opts.fargs[2], opts.fargs[1], nil, timer)
 end, { nargs = "+", complete = "file" })
+vim.api.nvim_create_autocmd("VimLeavePre", {
+  pattern = "*",
+  callback = function()
+    M.im:close()
+  end
+})
 return M
