@@ -13,7 +13,7 @@ A simple input method with datrie based on file IO, instead of loading into memo
 - [ ] 表情转换
     - [x] 可基于码表进行转换
     - [ ] OpenCC
-- [ ] 斜杠宏
+- [-] 斜杠宏
     - [x] 已大体实现，需进一步完善使用场景，否则无法发挥全部价值
 - [x] 词组自动编码
     - [x] 扩展词表
@@ -22,7 +22,7 @@ A simple input method with datrie based on file IO, instead of loading into memo
     - [x] UTF-8 码长计算与字符拆分
     - [x] 临时反查（仅为部分字设计）
 - [x] 数字输入
-- [ ] 词库支持权重或其他顺序调整方式
+- [ ] 词库支持权重或其他顺序调整方式（暂时不考虑支持，相同编码内支持按权重调整意义不大）
     - [x] 常用字前置（原排序会有不常用字在前置候选位，比如“会有”“常用”“前置”“候选”“设置”“选项”“后置”“字根”，宇浩方案将这个设置为常用字前置的开关，所有含不常用字的选项后置）
     - [ ] 权重排序
 
@@ -40,12 +40,13 @@ A simple input method with datrie based on file IO, instead of loading into memo
             - [x] rebase 遍历子节点的顺序需要倒置，否则靠后节点优先迁移可能会直接覆盖未迁移的靠前节点
             - 空间利用率高的情况下总节点应该约等于叶子节点数量
         - 空间利用率就是下不来，英文词库 70% 的空间未被利用
-            - 直接用数组存，用二分找
+            - [ ] 直接用数组存，用二分找
 - [ ] 文件头添加 XXHash 后可以作为词典管理的键值
 - [x] 词典转换为文本文件
 - [x] Farray 的长度获取不应直接获取文件长度，考虑直接断言 length 必须存在，或从文件中读取长度信息（与 load 方法中的操作冗余）
 - menu.input 可以用一个栈维护
     - [ ] 提供批量处理接口，可以额外提供一个用户指令以支持 ctrl-r= 下以命令行同款方式进行输入（主要是应对命令模式下无法默认启用 lmap）
+- [ ] 使用 vim.re 改善当前 algebra 的性能（作为可选项）
 
 - [x] 提供 status 方法，提供 is_active 属性
 - [ ] session 管理(one usage: for close method)
