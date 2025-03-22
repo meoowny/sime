@@ -1618,7 +1618,7 @@ end, { nargs = "+", complete = "file" })
 vim.api.nvim_create_autocmd("VimLeavePre", {
   pattern = "*",
   callback = function()
-    M.im:close()
+    if M.im then M.im:close() end
   end
 })
 return M
