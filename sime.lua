@@ -981,7 +981,7 @@ function Dict:dump(filename)
   if not (self.key and self.value) then self:load() end
   local file = io.open(filename or "trie.bin", "wb")
   if file == nil then return self end
-  local header = self.origin_dict and "DA\x00\x02U8\x41\x00ssssssss" or "DA\x00\x02U8\x42\x00ssssssss"
+  local header = self.origin_dict and "DA\x00\x02U8\x41\x02ssssssss" or "DA\x00\x02U8\x42\x00ssssssss"
   assert(#header == HEADER_SIZE * 4, "Invalid header!")
   file:write(header)
   self.key:dump(file)
@@ -1080,7 +1080,6 @@ function DictTools.buildWith(filename, dicts, opts, reverse_opts)
   local origin_dict = Dict.new("w"):build(set:build()):dump(filename)
   if not reverse_opts then return end
   print("Building Reverse Lookup Dict...")
-  -- TODO: 反查表用标志位标明
   local reverse_set = DictTools.loadSet(reverse_opts.dicts, reverse_opts.opts, set)
   Dict.new("w", nil, origin_dict):build(reverse_set:build()):dump(reverse_opts.filename)
 end

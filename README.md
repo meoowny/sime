@@ -26,7 +26,7 @@ A simple input method with datrie based on file IO, instead of loading into memo
     - [x] 常用字前置（原排序会有不常用字在前置候选位，比如“会有”“常用”“前置”“候选”“设置”“选项”“后置”“字根”，宇浩方案将这个设置为常用字前置的开关，所有含不常用字的选项后置）
     - [ ] 权重排序
 
-- [ ] 由于未知原因，反查码表的生成具有随机性
+- [x] 由于未知原因，反查码表的生成具有随机性（Lua 的 pairs 遍历顺序不固定）
 存储历史数据，以在加载词库时提前加载部分缓存区
 为子节点的存储提供缓存（这个比较有用，要节省空间可以使用位图）
 - [x] 为什么不用读时加载的方法，节省 parse 的时间
@@ -57,6 +57,7 @@ A simple input method with datrie based on file IO, instead of loading into memo
 - [x] nvim_buf_set_extmark
 
 （宏模式下可将摸鱼内容放在候选处，将 jk 等键映射为翻页键）
+哈希表： https://zhuanlan.zhihu.com/p/29978566167
 
 ## 一些输入法的碎碎念
 
@@ -94,7 +95,7 @@ A simple input method with datrie based on file IO, instead of loading into memo
 - 数据类型大小|Trie 数量：1 字节
 - 标志位：1 字节
     - 大端序还是小端序
-    - 是否加载/存在反查码表
+    - 是否是反查码表（反查码表仅有一个树，base 指向原码表 key 树的叶子结点。后续可以为反查码表添加一个原码表哈希，用于确认传入的原码表是否合法）
     - 是否检查校验和
     - 是否做 DATrie 的合法性检查
     - 是否压缩（不打算做压缩）
