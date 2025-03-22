@@ -1779,6 +1779,12 @@ end
 --   self.menu:reset()
 -- end
 
+function Context:close()
+  ReverseLookupState.db:close()
+  EnglishState.db:close()
+  ChineseState.db:close()
+end
+
 --- Interface --------------------------------------------------- {{{1
 
 ---@class Engine
@@ -1793,6 +1799,11 @@ function Engine.new(user_config)
     state = EmptyState,
     context = Context.new(user_config)
   }, { __index = Engine })
+end
+
+function Engine:close()
+  self.context:close()
+  simeDebug("Close engine.")
 end
 
 ---@param input string

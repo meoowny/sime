@@ -242,5 +242,12 @@ vim.api.nvim_create_user_command("SimeDump", function(opts)
   DictTools.asyncBuildWith(opts.fargs[2], opts.fargs[1], nil, timer)
 end, { nargs = "+", complete = "file" })
 
+vim.api.nvim_create_autocmd("VimLeavePre", {
+  pattern = "*",
+  callback = function()
+    M.im:close()
+  end
+})
+
 return M
 -- vim: set tw=75 ts=2 sw=2 et nu nuw=4 list lcs=eol\:$ fdm=marker:
