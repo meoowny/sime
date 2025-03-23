@@ -930,9 +930,7 @@ function MacroDict:renewCandidate(ctx, input)
   end
 end
 function MacroDict:reset()
-  self.hijack = true
-  self.anchor = 1
-  self.command = nil
+  self.hijack, self.anchor, self.command = true, 1, nil
 end
 local function NewCandidate(text, comment, getTextFunc)
   return {
