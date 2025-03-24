@@ -1227,7 +1227,6 @@ local function NewCandidate(text, comment, getTextFunc)
     end,
   }
 end
-local EmptyCandidate = NewCandidate()
 
 ---@class Macro
 ---@field name string
@@ -1472,7 +1471,7 @@ function ChineseState:select(ctx, input)
   local selected_cand = ctx.menu:getCandidate(input and input.id)
   -- 无可选项时使键失效
   if selected_cand == nil then
-    if ctx.switches.ignore_mismatch then selected_cand = EmptyCandidate
+    if ctx.switches.ignore_mismatch then selected_cand = NewCandidate("")
     elseif input and input.keep then return self
     else selected_cand = NewCandidate(ctx.menu.input)
     end
