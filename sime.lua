@@ -1832,7 +1832,7 @@ if arg[1] or not vim.fn then
     local im = Engine.new({
       zh = {db_path = arg[3] or "db/zh.bin", db_mode="f", max_code_len = 4},
       en = {db_path = arg[4] or "db/en.bin", db_mode="f"},
-      reverse_map = {db_path = arg[5] or "db/py.bin", db_mode="f"},
+      reverse_lookup = {db_path = arg[5] or "db/py.bin", db_mode="f"},
       switches = {ascii_mode = false},
     })
     local menu, result = im:getMenu(), ""
