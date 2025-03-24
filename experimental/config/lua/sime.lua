@@ -941,7 +941,6 @@ local function NewCandidate(text, comment, getTextFunc)
     end,
   }
 end
-local EmptyCandidate = NewCandidate()
 local SwitchMacro = { catagory = "switch" }
 SwitchMacro.__index = SwitchMacro
 function SwitchMacro.new(switch)
@@ -1118,7 +1117,7 @@ end
 function ChineseState:select(ctx, input)
   local selected_cand = ctx.menu:getCandidate(input and input.id)
   if selected_cand == nil then
-    if ctx.switches.ignore_mismatch then selected_cand = EmptyCandidate
+    if ctx.switches.ignore_mismatch then selected_cand = NewCandidate("")
     elseif input and input.keep then return self
     else selected_cand = NewCandidate(ctx.menu.input)
     end
@@ -1377,6 +1376,7 @@ if arg[1] or not vim.fn then
     local im = Engine.new({
       zh = {db_path = arg[3] or "db/zh.bin", db_mode="f", max_code_len = 4},
       en = {db_path = arg[4] or "db/en.bin", db_mode="f"},
+      reverse_lookup = {db_path = arg[5] or "db/py.bin", db_mode="f"},
       switches = {ascii_mode = false},
     })
     local menu, result = im:getMenu(), ""
