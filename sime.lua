@@ -6,6 +6,298 @@ local bit = require "bit" -- used for signed 32 bit numbers
 local Bytes = {}
 local Utf8 = {}
 
+--- XXH64 Implements -------------------------------------------- {{{2
+
+local bnot, band, bor, bxor = bit.bnot, bit.band, bit.bor, bit.bxor
+
+-- 原生 bit 库会先将 n 取余
+local function llshift(x, n)
+  return n >= 32 and 0 or bit.lshift(x, n)
+end
+local function lrshift(x, n)
+  return n >= 32 and 0 or bit.rshift(x, n)
+end
+
+local Num64MT = {}
+---@class Num64
+---@field private hi integer
+---@field private lo integer
+local Num64 = setmetatable({}, Num64MT)
+Num64.__index = Num64
+
+---@param hi integer
+---@param lo integer
+---@return Num64
+function Num64MT:__call(hi, lo)
+  return setmetatable({ hi = hi, lo = lo }, Num64)
+end
+
+function Num64:clone()
+  return setmetatable({ hi = self.hi, lo = self.lo }, Num64)
+end
+
+function Num64:__tostring()
+  return ("%08X"):format(self.hi):sub(-8, -1) .. ("%08X"):format(self.lo):sub(-8, -1)
+end
+
+function Num64:hexBE()
+  return Bytes.dumpInt(self.hi) .. Bytes.dumpInt(self.lo)
+end
+
+---@private
+function Num64:standarlize()
+  self.hi = band(self.hi, 0xffffffff)
+  self.lo = band(self.lo, 0xffffffff)
+  return self
+end
+
+---@private
+function Num64.carry(n)
+  return n > 0xffffffff and 1 or 0
+end
+
+---@private
+function Num64.positive(n)
+  return n % 0x100000000 -- Lua 的取模运算会直接将负数处理为正数
+end
+
+---@private
+---@param n integer
+---@return boolean
+function Num64:hasBit(n)
+  if n < 32 then return band(self.lo, llshift(1, n)) ~= 0
+  else return band(self.hi, llshift(1, n - 32)) ~= 0 -- n >= 64 时 lshift 结果为零
+  end
+end
+
+---@param other Num64
+---@return Num64
+function Num64:add(other)
+  self:standarlize()
+  other:standarlize()
+  local lo = self.positive(self.lo) + self.positive(other.lo)
+  local hi = self.hi + other.hi + self.carry(lo)
+  self.hi, self.lo = hi, lo
+  return self
+end
+
+function Num64:neg()
+  self:standarlize()
+  local lo = self.positive(bnot(self.lo)) + 1
+  local hi = bnot(self.hi) + self.carry(lo)
+  return Num64(hi, lo)
+end
+
+---@param other Num64
+---@return Num64
+function Num64:mul(other)
+  local multiplicand = self:clone()
+  self.hi, self.lo = 0, 0
+  for offset = 0, 63 do
+    if other:hasBit(offset) then
+      self:add(multiplicand:lshift(offset))
+    end
+  end
+  return self
+end
+
+---@param other Num64
+---@return Num64
+function Num64:xor(other)
+  self.hi, self.lo = bxor(self.hi, other.hi), bxor(self.lo, other.lo)
+  return self
+end
+
+---@param other Num64
+---@return boolean
+function Num64:__lt(other)
+  self:standarlize()
+  other:standarlize()
+  return self.positive(self.hi) < self.positive(other.hi)
+      or self.hi == other.hi
+      and self.positive(self.lo) < self.positive(other.lo)
+end
+
+---@param hi integer
+---@param lo integer
+---@return Num64
+function Num64:bareBorInSitu(hi, lo)
+  self.hi = bor(self.hi, hi)
+  self.lo = bor(self.lo, lo)
+  return self
+end
+
+---@param n integer
+---@return Num64
+function Num64:lshift(n)
+  self:standarlize()
+  if n < 32 then
+    return Num64(bor(llshift(self.hi, n), lrshift(self.lo, 32 - n)), llshift(self.lo, n))
+  else
+    return Num64(llshift(self.lo, n - 32), 0)
+  end
+end
+
+---@param n integer
+---@return Num64
+function Num64:rshift(n)
+  self:standarlize()
+  if n < 32 then
+    return Num64(lrshift(self.hi, n), bor(lrshift(self.lo, n), llshift(self.hi, 32 - n)))
+  else
+    return Num64(0, lrshift(self.hi, n - 32))
+  end
+end
+
+---@param n integer
+---@return Num64
+function Num64:rotl(n)
+  local a = self:lshift(n)
+  local b = self:rshift(64 - n)
+  self.hi, self.lo = bor(a.hi, b.hi), bor(a.lo, b.lo)
+  return self
+end
+
+---@param data integer[16]
+---@param pos integer
+---@return Num64
+function Num64.readU32LE(data, pos)
+  return Num64(0, data[pos + 0])
+      :bareBorInSitu(0, llshift(data[pos + 1], 8))
+      :bareBorInSitu(0, llshift(data[pos + 2], 16))
+      :bareBorInSitu(0, llshift(data[pos + 3], 24))
+end
+
+---@param data integer[32]
+---@param pos integer
+---@return Num64
+function Num64.readU64LE(data, pos)
+  return Num64.readU32LE(data, pos)
+      :bareBorInSitu(llshift(data[pos + 4], 0), 0)
+      :bareBorInSitu(llshift(data[pos + 5], 8), 0)
+      :bareBorInSitu(llshift(data[pos + 6], 16), 0)
+      :bareBorInSitu(llshift(data[pos + 7], 24), 0)
+end
+
+---@class XXH64
+---@field private seed Num64
+---@field private acc Num64[4]
+---@field private total_len Num64
+---@field private buf_ptr integer
+---@field private buf integer[32]
+local XXH64 = {}
+XXH64.__index = XXH64
+
+local PRIME64_1 = Num64(0x9E3779B1, 0x85EBCA87)
+local PRIME64_2 = Num64(0xC2B2AE3D, 0x27D4EB4F)
+local PRIME64_3 = Num64(0x165667B1, 0x9E3779F9)
+local PRIME64_4 = Num64(0x85EBCA77, 0xC2B2AE63)
+local PRIME64_5 = Num64(0x27D4EB2F, 0x165667C5)
+
+---@param seed Num64?
+---@return XXH64
+function XXH64.new(seed)
+  seed = seed or Num64(0, 0)
+  return setmetatable({
+    seed = seed,
+    acc = {
+      seed:clone():add(PRIME64_1):add(PRIME64_2),
+      seed:clone():add(PRIME64_2),
+      seed:clone(),
+      seed:clone():add(PRIME64_1:neg()),
+    },
+    total_len = Num64(0, 0),
+    buf_ptr = 1,
+    buf = {},
+  }, XXH64)
+end
+
+---@private
+---@param acc Num64
+---@param lane Num64
+---@return Num64
+function XXH64.round(acc, lane)
+  return acc:add(lane:mul(PRIME64_2)):rotl(31):mul(PRIME64_1)
+end
+
+function XXH64:processStripe()
+  local lane1 = Num64.readU64LE(self.buf, 1)
+  self.acc[1] = XXH64.round(self.acc[1], lane1)
+  local lane2 = Num64.readU64LE(self.buf, 9)
+  self.acc[2] = XXH64.round(self.acc[2], lane2)
+  local lane3 = Num64.readU64LE(self.buf, 17)
+  self.acc[3] = XXH64.round(self.acc[3], lane3)
+  local lane4 = Num64.readU64LE(self.buf, 25)
+  self.acc[4] = XXH64.round(self.acc[4], lane4)
+end
+
+---@private
+---@param acc Num64
+---@param accN Num64
+---@return Num64
+function XXH64.mergeAccumulator(acc, accN)
+  return acc:xor(XXH64.round(Num64(0, 0), accN:clone())):mul(PRIME64_1):add(PRIME64_4)
+end
+
+---@return Num64
+function XXH64:convergenceAccumulator()
+  local acc = self.acc[1]:clone():rotl(1):add(self.acc[2]:clone():rotl(7))
+      :add(self.acc[3]:clone():rotl(12)):add(self.acc[4]:clone():rotl(18))
+  acc = XXH64.mergeAccumulator(acc, self.acc[1])
+  acc = XXH64.mergeAccumulator(acc, self.acc[2])
+  acc = XXH64.mergeAccumulator(acc, self.acc[3])
+  acc = XXH64.mergeAccumulator(acc, self.acc[4])
+  return acc
+end
+
+---@param data integer[]
+function XXH64:update(data)
+  for pos = 1, #data do
+    self.buf[self.buf_ptr] = data[pos]
+    self.buf_ptr = self.buf_ptr + 1
+    if self.buf_ptr > 32 then
+      self:processStripe()
+      self.buf_ptr = 1
+    end
+  end
+  self.total_len:add(Num64(0, #data))
+  return self
+end
+
+---@return Num64
+function XXH64:finish()
+  local acc = self.total_len < Num64(0, 32)
+      and self.seed:clone():add(PRIME64_5)
+      or self:convergenceAccumulator()
+
+  acc:add(self.total_len)
+
+  local pos = 1
+  local remaining_len = self.buf_ptr - 1
+  while remaining_len >= 8 do
+    local lane = Num64.readU64LE(self.buf, pos)
+    acc:xor(XXH64.round(Num64(0, 0), lane)):rotl(27):mul(PRIME64_1):add(PRIME64_4)
+    remaining_len = remaining_len - 8
+    pos = pos + 8
+  end
+  if remaining_len >= 4 then
+    local lane = Num64.readU32LE(self.buf, pos)
+    acc:xor(lane:mul(PRIME64_1)):rotl(23):mul(PRIME64_2):add(PRIME64_3)
+    remaining_len = remaining_len - 4
+    pos = pos + 4
+  end
+  while remaining_len >= 1 do
+    local lane = Num64(0, self.buf[pos])
+    acc:xor(lane:mul(PRIME64_5)):rotl(11):mul(PRIME64_1)
+    remaining_len = remaining_len - 1
+    pos = pos + 1
+  end
+
+  return acc:xor(acc:rshift(33))
+      :mul(PRIME64_2):xor(acc:rshift(29))
+      :mul(PRIME64_3):xor(acc:rshift(32)) -- 强依赖于求值顺序
+end
+
 --- Miscellaneous ----------------------------------------------- {{{2
 
 ---@enum KeyCode
@@ -98,12 +390,16 @@ function Bytes.parseInt(str)
   return bit.lshift(b1, 24) + bit.lshift(b2, 16) + bit.lshift(b3, 8) + b4
 end
 
-function Bytes.dumpInt(num)
+function Bytes.getBytesBE(num)
   local b1 = bit.band(bit.rshift(num, 24), 0xff)
   local b2 = bit.band(bit.rshift(num, 16), 0xff)
   local b3 = bit.band(bit.rshift(num, 8), 0xff)
   local b4 = bit.band(bit.rshift(num, 0), 0xff)
-  return string.char(b1, b2, b3, b4)
+  return b1, b2, b3, b4
+end
+
+function Bytes.dumpInt(num)
+  return string.char(Bytes.getBytesBE(num))
 end
 
 --- UTF-8 Utils ------------------------------------------------- {{{2
@@ -235,6 +531,37 @@ function LRUCache:check(pos)
   return node.value and node.value:sub(anc, anc + 3)
 end
 
+--- Buffer ------------------------------------------------------ {{{2
+
+---@class BufferedWriter
+---@field private ptr integer
+---@field private buffer integer[]
+---@field private hasher XXH64
+local BufferedWriter = {size = 4096}
+BufferedWriter.__index = BufferedWriter
+
+function BufferedWriter.new(hasher)
+  return setmetatable({ptr = 1, buffer = {}, hasher = hasher}, BufferedWriter)
+end
+
+function BufferedWriter:write(...)
+  for _, byte in ipairs({...}) do
+    self.buffer[self.ptr] = byte
+    self.ptr = self.ptr + 1
+    if self.ptr > self.size then
+      self.hasher:update(self.buffer)
+      self.ptr = 1
+    end
+  end
+end
+
+function BufferedWriter:flush()
+  for i = self.size, self.ptr, -1 do
+    table.remove(self.buffer, i)
+  end
+  self.hasher:update(self.buffer)
+end
+
 --- Arrays ------------------------------------------------------ {{{1
 --- Farray ------------------------------------------------------ {{{2
 
@@ -333,6 +660,27 @@ function Marray:dump(file)
   end
 end
 
+-- TODO: 提供 foreach 方法
+function Marray:updateHasher(hasher)
+  local writer = BufferedWriter.new(hasher)
+  local len, start = self:len(), 1
+  writer:write(Bytes.getBytesBE(len))
+  if self.buf then
+    for i = 1, self.buf_len do
+      if not self.arr[i] then
+        local tail = 4 * (self.anchor + i + 1)
+        writer:write(self.buf:sub(tail - 3, tail):byte(1, -1))
+      else writer:write(Bytes.getBytesBE(self.arr[i]))
+      end
+    end
+    start = self.buf_len + 1
+  end
+  for i = start, len do
+    writer:write(Bytes.getBytesBE(self.arr[i] or 0))
+  end
+  writer:flush()
+end
+
 --- Sarray ------------------------------------------------------ {{{2
 
 ---@class Sarray
@@ -409,6 +757,11 @@ function Datrie:dump(file)
 
   self.base:dump(file)
   self.check:dump(file)
+end
+
+function Datrie:updateHasher(hasher)
+  self.base:updateHasher(hasher)
+  self.check:updateHasher(hasher)
 end
 
 --- Utils ------------------------------------------------------- {{{2
@@ -981,9 +1334,18 @@ function Dict:dump(filename)
   if not (self.key and self.value) then self:load() end
   local file = io.open(filename or "trie.bin", "wb")
   if file == nil then return self end
-  local header = self.origin_dict and "DA\x00\x02U8\x41\x02ssssssss" or "DA\x00\x02U8\x42\x00ssssssss"
+  print("counting hash...")
+  local hasher = XXH64.new()
+  -- local header = self.origin_dict and "DA\x00\x02U8\x41\x02ssssssss" or "DA\x00\x02U8\x42\x00ssssssss"
+  local header = self.origin_dict and "DA\x00\x02U8\x41\x02" or "DA\x00\x02U8\x42\x00"
+  hasher:update({ (header .. ("\x00"):rep(8)):byte(1, -1) })
+  self.key:updateHasher(hasher)
+  self.value:updateHasher(hasher)
+  hasher:update({ ("END!"):byte(1, -1) })
+  header = header .. hasher:finish():hexBE()
   assert(#header == HEADER_SIZE * 4, "Invalid header!")
   file:write(header)
+  -- TODO: Farray 与 Sarray 的 dump 逻辑似乎不完善
   self.key:dump(file)
   if not self.origin_dict then
     self.value:dump(file)
