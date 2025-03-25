@@ -1340,7 +1340,9 @@ function Dict:dump(filename)
   local header = self.origin_dict and "DA\x00\x02U8\x41\x02" or "DA\x00\x02U8\x42\x00"
   hasher:update({ (header .. ("\x00"):rep(8)):byte(1, -1) })
   self.key:updateHasher(hasher)
-  self.value:updateHasher(hasher)
+  if not self.origin_dict then
+    self.value:updateHasher(hasher)
+  end
   hasher:update({ ("END!"):byte(1, -1) })
   header = header .. hasher:finish():hexBE()
   assert(#header == HEADER_SIZE * 4, "Invalid header!")
