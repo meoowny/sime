@@ -46,9 +46,20 @@ function Num64.carry(n)
 end
 
 function Num64.positive(n)
-  -- return n < 0 and n + 0x100000000 or n
   -- return (n + 0x100000000) % 0x100000000
   return n % 0x100000000
+end
+
+---@param n integer
+---@return boolean
+function Num64:hasBit(n)
+  if n < 32 then
+    return band(self.lo, lshift(1, n)) ~= 0
+  elseif n < 64 then
+    return band(self.hi, lshift(1, n - 32)) ~= 0
+  else
+    return false
+  end
 end
 
 ---@param other Num64
@@ -61,6 +72,16 @@ function Num64:__add(other)
   return Num64(hi, lo):standarlize()
 end
 
+---@param other Num64
+---@return Num64
+function Num64:add(other)
+  self:standarlize()
+  other:standarlize()
+  self.lo = self.positive(self.lo) + self.positive(other.lo)
+  self.hi = self.hi + other.hi + self.carry(self.lo)
+  return self
+end
+
 function Num64:__unm()
   self:standarlize()
   local lo = self.positive(bnot(self.lo)) + 1
@@ -71,20 +92,16 @@ end
 ---@param other Num64
 ---@return Num64
 function Num64:__sub(other)
-  self:standarlize()
-  other:standarlize()
   return self + (-other)
 end
 
 ---@param other Num64
 ---@return Num64
 function Num64:__mul(other)
-  self:standarlize()
-  other:standarlize()
-  local result, base = Num64.zero, Num64(0, 1)
+  local result = Num64(0, 0)
   for offset = 0, 63 do
-    if other:band(base:lshift(offset)) ~= Num64.zero then
-      result = result + self:lshift(offset)
+    if other:hasBit(offset) then
+      result:add(self:lshift(offset))
     end
   end
   return result
@@ -115,16 +132,13 @@ function Num64:__lt(other)
       and self.positive(self.lo) < self.positive(other.lo)
 end
 
----@param other Num64
+---@param hi integer
+---@param lo integer
 ---@return Num64
-function Num64:bor(other)
-  return Num64(bor(self.hi, other.hi), bor(self.lo, other.lo))
-end
-
----@param other Num64
----@return Num64
-function Num64:band(other)
-  return Num64(band(self.hi, other.hi), band(self.lo, other.lo))
+function Num64:bareBorInSitu(hi, lo)
+  self.hi = bor(self.hi, hi)
+  self.lo = bor(self.lo, lo)
+  return self
 end
 
 ---@param n integer
@@ -160,33 +174,35 @@ end
 ---@param n integer
 ---@return Num64
 function Num64:rotl(n)
-  -- self:standarlize()
-  return self:lshift(n):bor(self:rshift(64 - n))
+  local a = self:lshift(n)
+  local b = self:rshift(64 - n)
+  local hi = bor(a.hi, b.hi)
+  local lo = bor(a.lo, b.lo)
+  return Num64(hi, lo)
 end
-
 
 ---@param data integer[16]
 ---@param pos integer
 ---@return Num64
 function Num64.readU32LE(data, pos)
-  return Num64(0, data[pos + 0]):lshift(0):bor(
-    Num64(0, data[pos + 1]):lshift(8)):bor(
-    Num64(0, data[pos + 2]):lshift(16)):bor(
-    Num64(0, data[pos + 3]):lshift(24))
+  return Num64(0, data[pos + 0])
+      :bareBorInSitu(0, lshift(data[pos + 1], 8))
+      :bareBorInSitu(0, lshift(data[pos + 2], 16))
+      :bareBorInSitu(0, lshift(data[pos + 3], 24))
 end
 
 ---@param data integer[32]
 ---@param pos integer
 ---@return Num64
 function Num64.readU64LE(data, pos)
-  return Num64(0, data[pos + 0]):lshift(0):bor(
-    Num64(0, data[pos + 1]):lshift(8)):bor(
-    Num64(0, data[pos + 2]):lshift(16)):bor(
-    Num64(0, data[pos + 3]):lshift(24)):bor(
-    Num64(0, data[pos + 4]):lshift(32)):bor(
-    Num64(0, data[pos + 5]):lshift(40)):bor(
-    Num64(0, data[pos + 6]):lshift(48)):bor(
-    Num64(0, data[pos + 7]):lshift(56))
+  return Num64(0, data[pos + 0])
+      :bareBorInSitu(0, lshift(data[pos + 1], 8))
+      :bareBorInSitu(0, lshift(data[pos + 2], 16))
+      :bareBorInSitu(0, lshift(data[pos + 3], 24))
+      :bareBorInSitu(lshift(data[pos + 4], 0), 0)
+      :bareBorInSitu(lshift(data[pos + 5], 8), 0)
+      :bareBorInSitu(lshift(data[pos + 6], 16), 0)
+      :bareBorInSitu(lshift(data[pos + 7], 24), 0)
 end
 
 ---@class XXH64
@@ -213,7 +229,7 @@ function XXH64.new(seed)
     acc = {
       seed + PRIME64_1 + PRIME64_2,
       seed + PRIME64_2,
-      seed,
+      seed + Num64.zero,
       seed - PRIME64_1,
     },
     total_len = Num64.zero,
@@ -227,20 +243,17 @@ end
 ---@param lane Num64
 ---@return Num64
 function XXH64.round(acc, lane)
-  acc = acc + lane * PRIME64_2
-  acc = acc:rotl(31)
-  acc = acc * PRIME64_1
-  return acc
+  return acc:add(lane * PRIME64_2):rotl(31) * PRIME64_1
 end
 
 function XXH64:processStripe()
   local lane1 = Num64.readU64LE(self.buf, 1)
-  local lane2 = Num64.readU64LE(self.buf, 9)
-  local lane3 = Num64.readU64LE(self.buf, 17)
-  local lane4 = Num64.readU64LE(self.buf, 25)
   self.acc[1] = XXH64.round(self.acc[1], lane1)
+  local lane2 = Num64.readU64LE(self.buf, 9)
   self.acc[2] = XXH64.round(self.acc[2], lane2)
+  local lane3 = Num64.readU64LE(self.buf, 17)
   self.acc[3] = XXH64.round(self.acc[3], lane3)
+  local lane4 = Num64.readU64LE(self.buf, 25)
   self.acc[4] = XXH64.round(self.acc[4], lane4)
 end
 
@@ -249,10 +262,9 @@ end
 ---@param accN Num64
 ---@return Num64
 function XXH64.mergeAccumulator(acc, accN)
-  acc = acc ^ XXH64.round(Num64.zero, accN)
+  acc = acc ^ XXH64.round(Num64(0, 0), accN)
   acc = acc * PRIME64_1
-  acc = acc + PRIME64_4
-  return acc
+  return acc + PRIME64_4
 end
 
 ---@return Num64
@@ -290,7 +302,7 @@ function XXH64:finish()
   local remaining_len = self.buf_ptr - 1
   while remaining_len >= 8 do
     local lane = Num64.readU64LE(self.buf, pos)
-    acc = acc ^ XXH64.round(Num64.zero, lane)
+    acc = acc ^ XXH64.round(Num64(0, 0), lane)
     acc = acc:rotl(27) * PRIME64_1
     acc = acc + PRIME64_4
     remaining_len = remaining_len - 8
@@ -328,17 +340,18 @@ do
 end
 do
   local hasher = XXH64.new()
-  hasher:update({("hello"):byte(1, -1)})
+  hasher:update({ ("hello"):byte(1, -1) })
   print(hasher:finish())
 end
 do
   local hasher = XXH64.new()
-  hasher:update({("hello world"):byte(1, -1)})
+  hasher:update({ ("hello world"):byte(1, -1) })
   print(hasher:finish())
 end
 do
   local hasher = XXH64.new()
-  hasher:update({("hello world with a wonderful wish for the beauty any where, no one doesn't like the wonderful world"):byte(1, -1)})
+  hasher:update({ ("hello world with a wonderful wish for the beauty any where, no one doesn't like the wonderful world")
+      :byte(1, -1) })
   print(hasher:finish())
 end
 do
@@ -353,7 +366,7 @@ do
     i = i + 1
     local content = file:read(2048)
     if not content then break end
-    hasher:update({content:byte(1, -1)})
+    hasher:update({ content:byte(1, -1) })
     if i % 1000 == 0 then
       print(i, "Over")
     end
