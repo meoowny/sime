@@ -156,6 +156,17 @@ int main() {
   }
   {
     Xxh hasher = newHasher(0);
+    update(&hasher, "hello", 5);
+    update(&hasher, " world", 6);
+    printf("<he wo>: %016llX\n", finish(&hasher));
+  }
+  {
+    Xxh hasher = newHasher(0);
+    update(&hasher, "hello world with a wonderful wish for the beauty any where, no one doesn't like the wonderful world", 99);
+    printf("<99wod>: %016llX\n", finish(&hasher));
+  }
+  {
+    Xxh hasher = newHasher(0);
     FILE *file = fopen("zh.bin", "rb");
     if (!file) {
       perror("无法打开文件");
