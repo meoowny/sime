@@ -1,10 +1,10 @@
 local bnot, band, bor, bxor = bit.bnot, bit.band, bit.bor, bit.bxor
 
 -- 原生 bit 库会先将 n 取余
-local function lshift(x, n)
+local function llshift(x, n)
   return n >= 32 and 0 or bit.lshift(x, n)
 end
-local function rshift(x, n)
+local function lrshift(x, n)
   return n >= 32 and 0 or bit.rshift(x, n)
 end
 
@@ -18,58 +18,42 @@ Num64.__index = Num64
 ---@param hi integer
 ---@param lo integer
 ---@return Num64
-function Num64.new(hi, lo)
+function mt:__call(hi, lo)
   return setmetatable({ hi = hi, lo = lo }, Num64)
 end
 
----@param hi integer
----@param lo integer
----@return Num64
-function mt:__call(hi, lo)
-  return Num64.new(hi, lo)
+function Num64:clone()
+  return setmetatable({ hi = self.hi, lo = self.lo }, Num64)
 end
-
-Num64.zero = Num64(0, 0)
 
 function Num64:__tostring()
   return ("%08X"):format(self.hi):sub(-8, -1) .. ("%08X"):format(self.lo):sub(-8, -1)
 end
 
+---@private
 function Num64:standarlize()
   self.hi = band(self.hi, 0xffffffff)
   self.lo = band(self.lo, 0xffffffff)
   return self
 end
 
+---@private
 function Num64.carry(n)
   return n > 0xffffffff and 1 or 0
 end
 
+---@private
 function Num64.positive(n)
-  -- return (n + 0x100000000) % 0x100000000
-  return n % 0x100000000
+  return n % 0x100000000 -- Lua 的取模运算会直接将负数处理为正数
 end
 
+---@private
 ---@param n integer
 ---@return boolean
 function Num64:hasBit(n)
-  if n < 32 then
-    return band(self.lo, lshift(1, n)) ~= 0
-  elseif n < 64 then
-    return band(self.hi, lshift(1, n - 32)) ~= 0
-  else
-    return false
+  if n < 32 then return band(self.lo, llshift(1, n)) ~= 0
+  else return band(self.hi, llshift(1, n - 32)) ~= 0 -- n >= 64 时 lshift 结果为零
   end
-end
-
----@param other Num64
----@return Num64
-function Num64:__add(other)
-  self:standarlize()
-  other:standarlize()
-  local lo = self.positive(self.lo) + self.positive(other.lo)
-  local hi = self.hi + other.hi + self.carry(lo)
-  return Num64(hi, lo):standarlize()
 end
 
 ---@param other Num64
@@ -77,49 +61,37 @@ end
 function Num64:add(other)
   self:standarlize()
   other:standarlize()
-  self.lo = self.positive(self.lo) + self.positive(other.lo)
-  self.hi = self.hi + other.hi + self.carry(self.lo)
+  local lo = self.positive(self.lo) + self.positive(other.lo)
+  local hi = self.hi + other.hi + self.carry(lo)
+  self.hi, self.lo = hi, lo
   return self
 end
 
-function Num64:__unm()
+function Num64:neg()
   self:standarlize()
   local lo = self.positive(bnot(self.lo)) + 1
   local hi = bnot(self.hi) + self.carry(lo)
-  return Num64(hi, lo):standarlize()
+  return Num64(hi, lo)
 end
 
 ---@param other Num64
 ---@return Num64
-function Num64:__sub(other)
-  return self + (-other)
-end
-
----@param other Num64
----@return Num64
-function Num64:__mul(other)
-  local result = Num64(0, 0)
+function Num64:mul(other)
+  local multiplicand = self:clone()
+  self.hi, self.lo = 0, 0
   for offset = 0, 63 do
     if other:hasBit(offset) then
-      result:add(self:lshift(offset))
+      self:add(multiplicand:lshift(offset))
     end
   end
-  return result
+  return self
 end
 
 ---@param other Num64
 ---@return Num64
-function Num64:__pow(other)
-  -- self:standarlize()
-  -- other:standarlize()
-  return Num64(bxor(self.hi, other.hi), bxor(self.lo, other.lo))
-end
-
----@param other Num64
----@return boolean
-function Num64:__eq(other)
-  local result = self ^ other
-  return result.hi == 0 and result.lo == 0
+function Num64:xor(other)
+  self.hi, self.lo = bxor(self.hi, other.hi), bxor(self.lo, other.lo)
+  return self
 end
 
 ---@param other Num64
@@ -146,13 +118,9 @@ end
 function Num64:lshift(n)
   self:standarlize()
   if n < 32 then
-    local lo = lshift(self.lo, n)
-    local hi = bor(lshift(self.hi, n), rshift(self.lo, 32 - n))
-    return Num64(hi, lo)
-  elseif n < 64 then
-    return Num64(lshift(self.lo, n - 32), 0)
+    return Num64(bor(llshift(self.hi, n), lrshift(self.lo, 32 - n)), llshift(self.lo, n))
   else
-    return Num64.zero
+    return Num64(llshift(self.lo, n - 32), 0)
   end
 end
 
@@ -161,13 +129,9 @@ end
 function Num64:rshift(n)
   self:standarlize()
   if n < 32 then
-    local hi = rshift(self.hi, n)
-    local lo = bor(rshift(self.lo, n), lshift(self.hi, 32 - n))
-    return Num64(hi, lo)
-  elseif n < 64 then
-    return Num64(0, rshift(self.hi, n - 32))
+    return Num64(lrshift(self.hi, n), bor(lrshift(self.lo, n), llshift(self.hi, 32 - n)))
   else
-    return Num64.zero
+    return Num64(0, lrshift(self.hi, n - 32))
   end
 end
 
@@ -176,9 +140,8 @@ end
 function Num64:rotl(n)
   local a = self:lshift(n)
   local b = self:rshift(64 - n)
-  local hi = bor(a.hi, b.hi)
-  local lo = bor(a.lo, b.lo)
-  return Num64(hi, lo)
+  self.hi, self.lo = bor(a.hi, b.hi), bor(a.lo, b.lo)
+  return self
 end
 
 ---@param data integer[16]
@@ -186,23 +149,20 @@ end
 ---@return Num64
 function Num64.readU32LE(data, pos)
   return Num64(0, data[pos + 0])
-      :bareBorInSitu(0, lshift(data[pos + 1], 8))
-      :bareBorInSitu(0, lshift(data[pos + 2], 16))
-      :bareBorInSitu(0, lshift(data[pos + 3], 24))
+      :bareBorInSitu(0, llshift(data[pos + 1], 8))
+      :bareBorInSitu(0, llshift(data[pos + 2], 16))
+      :bareBorInSitu(0, llshift(data[pos + 3], 24))
 end
 
 ---@param data integer[32]
 ---@param pos integer
 ---@return Num64
 function Num64.readU64LE(data, pos)
-  return Num64(0, data[pos + 0])
-      :bareBorInSitu(0, lshift(data[pos + 1], 8))
-      :bareBorInSitu(0, lshift(data[pos + 2], 16))
-      :bareBorInSitu(0, lshift(data[pos + 3], 24))
-      :bareBorInSitu(lshift(data[pos + 4], 0), 0)
-      :bareBorInSitu(lshift(data[pos + 5], 8), 0)
-      :bareBorInSitu(lshift(data[pos + 6], 16), 0)
-      :bareBorInSitu(lshift(data[pos + 7], 24), 0)
+  return Num64.readU32LE(data, pos)
+      :bareBorInSitu(llshift(data[pos + 4], 0), 0)
+      :bareBorInSitu(llshift(data[pos + 5], 8), 0)
+      :bareBorInSitu(llshift(data[pos + 6], 16), 0)
+      :bareBorInSitu(llshift(data[pos + 7], 24), 0)
 end
 
 ---@class XXH64
@@ -223,16 +183,16 @@ local PRIME64_5 = Num64(0x27D4EB2F, 0x165667C5)
 ---@param seed Num64?
 ---@return XXH64
 function XXH64.new(seed)
-  seed = seed or Num64.zero
+  seed = seed or Num64(0, 0)
   return setmetatable({
     seed = seed,
     acc = {
-      seed + PRIME64_1 + PRIME64_2,
-      seed + PRIME64_2,
-      seed + Num64.zero,
-      seed - PRIME64_1,
+      seed:clone():add(PRIME64_1):add(PRIME64_2),
+      seed:clone():add(PRIME64_2),
+      seed:clone(),
+      seed:clone():add(PRIME64_1:neg()),
     },
-    total_len = Num64.zero,
+    total_len = Num64(0, 0),
     buf_ptr = 1,
     buf = {},
   }, XXH64)
@@ -243,7 +203,7 @@ end
 ---@param lane Num64
 ---@return Num64
 function XXH64.round(acc, lane)
-  return acc:add(lane * PRIME64_2):rotl(31) * PRIME64_1
+  return acc:add(lane:mul(PRIME64_2)):rotl(31):mul(PRIME64_1)
 end
 
 function XXH64:processStripe()
@@ -262,14 +222,13 @@ end
 ---@param accN Num64
 ---@return Num64
 function XXH64.mergeAccumulator(acc, accN)
-  acc = acc ^ XXH64.round(Num64(0, 0), accN)
-  acc = acc * PRIME64_1
-  return acc + PRIME64_4
+  return acc:xor(XXH64.round(Num64(0, 0), accN:clone())):mul(PRIME64_1):add(PRIME64_4)
 end
 
 ---@return Num64
 function XXH64:convergenceAccumulator()
-  local acc = self.acc[1]:rotl(1) + self.acc[2]:rotl(7) + self.acc[3]:rotl(12) + self.acc[4]:rotl(18)
+  local acc = self.acc[1]:clone():rotl(1):add(self.acc[2]:clone():rotl(7))
+      :add(self.acc[3]:clone():rotl(12)):add(self.acc[4]:clone():rotl(18))
   acc = XXH64.mergeAccumulator(acc, self.acc[1])
   acc = XXH64.mergeAccumulator(acc, self.acc[2])
   acc = XXH64.mergeAccumulator(acc, self.acc[3])
@@ -287,50 +246,41 @@ function XXH64:update(data)
       self.buf_ptr = 1
     end
   end
-  self.total_len = self.total_len + Num64(0, #data)
+  self.total_len:add(Num64(0, #data))
 end
 
 ---@return Num64
 function XXH64:finish()
   local acc = self.total_len < Num64(0, 32)
-      and self.seed + PRIME64_5
+      and self.seed:clone():add(PRIME64_5)
       or self:convergenceAccumulator()
 
-  acc = acc + self.total_len
+  acc:add(self.total_len)
 
   local pos = 1
   local remaining_len = self.buf_ptr - 1
   while remaining_len >= 8 do
     local lane = Num64.readU64LE(self.buf, pos)
-    acc = acc ^ XXH64.round(Num64(0, 0), lane)
-    acc = acc:rotl(27) * PRIME64_1
-    acc = acc + PRIME64_4
+    acc:xor(XXH64.round(Num64(0, 0), lane)):rotl(27):mul(PRIME64_1):add(PRIME64_4)
     remaining_len = remaining_len - 8
     pos = pos + 8
   end
   if remaining_len >= 4 then
     local lane = Num64.readU32LE(self.buf, pos)
-    acc = acc ^ (lane * PRIME64_1)
-    acc = acc:rotl(23) * PRIME64_2
-    acc = acc + PRIME64_3
+    acc:xor(lane:mul(PRIME64_1)):rotl(23):mul(PRIME64_2):add(PRIME64_3)
     remaining_len = remaining_len - 4
     pos = pos + 4
   end
   while remaining_len >= 1 do
     local lane = Num64(0, self.buf[pos])
-    acc = acc ^ (lane * PRIME64_5)
-    acc = acc:rotl(11) * PRIME64_1
+    acc:xor(lane:mul(PRIME64_5)):rotl(11):mul(PRIME64_1)
     remaining_len = remaining_len - 1
     pos = pos + 1
   end
 
-  acc = acc ^ acc:rshift(33)
-  acc = acc * PRIME64_2
-  acc = acc ^ acc:rshift(29)
-  acc = acc * PRIME64_3
-  acc = acc ^ acc:rshift(32)
-
-  return acc
+  return acc:xor(acc:rshift(33))
+      :mul(PRIME64_2):xor(acc:rshift(29))
+      :mul(PRIME64_3):xor(acc:rshift(32)) -- 强依赖于求值顺序
 end
 
 print("Hasher: ")
