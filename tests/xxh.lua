@@ -81,7 +81,7 @@ end
 function Num64:__mul(other)
   self:standarlize()
   other:standarlize()
-  local result, base = Num64(0, 0), Num64(0, 1)
+  local result, base = Num64.zero, Num64(0, 1)
   for offset = 0, 63 do
     if other:band(base:lshift(offset)) ~= Num64.zero then
       result = result + self:lshift(offset)
@@ -107,22 +107,12 @@ end
 
 ---@param other Num64
 ---@return boolean
-function Num64:__le(other)
+function Num64:__lt(other)
   self:standarlize()
   other:standarlize()
   return self.positive(self.hi) < self.positive(other.hi)
       or self.hi == other.hi
       and self.positive(self.lo) < self.positive(other.lo)
-end
-
----@param other Num64
----@return boolean
-function Num64:__lt(other)
-  self:standarlize()
-  other:standarlize()
-  return self.positive(self.hi) <= self.positive(other.hi)
-      or self.hi == other.hi
-      and self.positive(self.lo) <= self.positive(other.lo)
 end
 
 ---@param other Num64
@@ -148,7 +138,7 @@ function Num64:lshift(n)
   elseif n < 64 then
     return Num64(lshift(self.lo, n - 32), 0)
   else
-    return Num64(0, 0)
+    return Num64.zero
   end
 end
 
@@ -163,7 +153,7 @@ function Num64:rshift(n)
   elseif n < 64 then
     return Num64(0, rshift(self.hi, n - 32))
   else
-    return Num64(0, 0)
+    return Num64.zero
   end
 end
 
@@ -174,19 +164,6 @@ function Num64:rotl(n)
   return self:lshift(n):bor(self:rshift(64 - n))
 end
 
-local a = Num64(7, 8)
-local b = Num64(9, 2)
-print(a)
-print(-a)
-print(b)
-print(-b)
-print(a + b)
-print(b + (-b))
-print(a - b)
-print(b - a)
-print(a * b)
-print((a * b):rotl(32))
-print((a * b):rotl(31))
 
 ---@param data integer[16]
 ---@param pos integer
@@ -239,7 +216,7 @@ function XXH64.new(seed)
       seed,
       seed - PRIME64_1,
     },
-    total_len = Num64(0, 0),
+    total_len = Num64.zero,
     buf_ptr = 1,
     buf = {},
   }, XXH64)
@@ -257,10 +234,10 @@ function XXH64.round(acc, lane)
 end
 
 function XXH64:processStripe()
-  local lane1 = Num64.readU64LE(self.buf, 0)
-  local lane2 = Num64.readU64LE(self.buf, 8)
-  local lane3 = Num64.readU64LE(self.buf, 16)
-  local lane4 = Num64.readU64LE(self.buf, 24)
+  local lane1 = Num64.readU64LE(self.buf, 1)
+  local lane2 = Num64.readU64LE(self.buf, 9)
+  local lane3 = Num64.readU64LE(self.buf, 17)
+  local lane4 = Num64.readU64LE(self.buf, 25)
   self.acc[1] = XXH64.round(self.acc[1], lane1)
   self.acc[2] = XXH64.round(self.acc[2], lane2)
   self.acc[3] = XXH64.round(self.acc[3], lane3)
@@ -281,10 +258,10 @@ end
 ---@return Num64
 function XXH64:convergenceAccumulator()
   local acc = self.acc[1]:rotl(1) + self.acc[2]:rotl(7) + self.acc[3]:rotl(12) + self.acc[4]:rotl(18)
-  acc = XXH64.mergeAccumulator(acc, self.acc[1]);
-  acc = XXH64.mergeAccumulator(acc, self.acc[2]);
-  acc = XXH64.mergeAccumulator(acc, self.acc[3]);
-  acc = XXH64.mergeAccumulator(acc, self.acc[4]);
+  acc = XXH64.mergeAccumulator(acc, self.acc[1])
+  acc = XXH64.mergeAccumulator(acc, self.acc[2])
+  acc = XXH64.mergeAccumulator(acc, self.acc[3])
+  acc = XXH64.mergeAccumulator(acc, self.acc[4])
   return acc
 end
 
@@ -335,15 +312,16 @@ function XXH64:finish()
     pos = pos + 1
   end
 
-  acc = acc ^ acc:lshift(33)
+  acc = acc ^ acc:rshift(33)
   acc = acc * PRIME64_2
-  acc = acc ^ acc:lshift(29)
+  acc = acc ^ acc:rshift(29)
   acc = acc * PRIME64_3
-  acc = acc ^ acc:lshift(32)
+  acc = acc ^ acc:rshift(32)
 
   return acc
 end
 
+print("Hasher: ")
 do
   local hasher = XXH64.new()
   print(hasher:finish())
@@ -356,5 +334,30 @@ end
 do
   local hasher = XXH64.new()
   hasher:update({("hello world"):byte(1, -1)})
+  print(hasher:finish())
+end
+do
+  local hasher = XXH64.new()
+  hasher:update({("hello world with a wonderful wish for the beauty any where, no one doesn't like the wonderful world"):byte(1, -1)})
+  print(hasher:finish())
+end
+do
+  local hasher = XXH64.new()
+  local file = io.open("zh.bin", "rb")
+  if not file then
+    print("Cannot open file")
+    return
+  end
+  local i = 0
+  while true do
+    i = i + 1
+    local content = file:read(2048)
+    if not content then break end
+    hasher:update({content:byte(1, -1)})
+    if i % 1000 == 0 then
+      print(i, "Over")
+    end
+  end
+  file:close()
   print(hasher:finish())
 end

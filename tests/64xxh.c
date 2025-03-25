@@ -147,12 +147,12 @@ u64 finish(Xxh *self) {
 int main() {
   {
     Xxh hasher = newHasher(0);
-    printf("<empty>: %016llx\n", finish(&hasher));
+    printf("<empty>: %016llX\n", finish(&hasher));
   }
   {
     Xxh hasher = newHasher(0);
     update(&hasher, "hello", 5);
-    printf("<hello>: %016llx\n", finish(&hasher));
+    printf("<hello>: %016llX\n", finish(&hasher));
   }
   {
     Xxh hasher = newHasher(0);
@@ -168,7 +168,7 @@ int main() {
       update(&hasher, buffer, bytesRead);
     }
     fclose(file);
-    printf("<file>: %016llx\n", finish(&hasher));
+    printf("<file>: %016llX\n", finish(&hasher));
   }
   return 0;
 }
