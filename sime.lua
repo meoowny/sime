@@ -1343,7 +1343,7 @@ function Dict:dump(filename)
   if not self.origin_dict then
     self.value:updateHasher(hasher)
   end
-  hasher:update({ ("END!"):byte(1, -1) })
+  hasher:update({ ("TRIE"):byte(1, -1) })
   header = header .. hasher:finish():hexBE()
   assert(#header == HEADER_SIZE * 4, "Invalid header!")
   file:write(header)
@@ -1352,7 +1352,7 @@ function Dict:dump(filename)
   if not self.origin_dict then
     self.value:dump(file)
   end
-  file:write("END!") -- replace with checksum or CRC code
+  file:write("TRIE")
   file:close()
   print(("Dumped to %s!"):format(filename))
   return self
