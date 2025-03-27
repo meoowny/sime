@@ -1538,6 +1538,12 @@ function DictManager.new(db_mode, dict_path, origin_dict)
   return setmetatable({ dicts = {dict}, current_dict = dict }, DictManager)
 end
 
+function DictManager:close()
+  for _, dict in ipairs(self.dicts) do
+    dict:close()
+  end
+end
+
 ---@private
 function DictManager:load()
   self.candidate = self.current_dict:getNewCandidate() -- `load` current_dict in `getNewCandidate`
@@ -2242,8 +2248,8 @@ function Engine:getStatus()
 end
 
 function Engine.newWord(key, value)
-  ChineseState.db:push(key, value)
-  ChineseState.db:dump("test.bin")
+  -- ChineseState.db:push(key, value)
+  -- ChineseState.db:dump("test.bin")
 end
 
 --- }}}
