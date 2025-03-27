@@ -2,6 +2,207 @@
 local bit = require "bit" -- used for signed 32 bit numbers
 local Bytes = {}
 local Utf8 = {}
+local bnot, band, bor, bxor = bit.bnot, bit.band, bit.bor, bit.bxor
+local function llshift(x, n)
+  return n >= 32 and 0 or bit.lshift(x, n)
+end
+local function lrshift(x, n)
+  return n >= 32 and 0 or bit.rshift(x, n)
+end
+local Num64MT = {}
+local Num64 = setmetatable({}, Num64MT)
+Num64.__index = Num64
+function Num64MT:__call(hi, lo)
+  return setmetatable({ hi = hi, lo = lo }, Num64)
+end
+function Num64:clone()
+  return setmetatable({ hi = self.hi, lo = self.lo }, Num64)
+end
+function Num64:__tostring()
+  return ("%08X"):format(self.hi):sub(-8, -1) .. ("%08X"):format(self.lo):sub(-8, -1)
+end
+function Num64:hexBE()
+  return Bytes.dumpInt(self.hi) .. Bytes.dumpInt(self.lo)
+end
+function Num64:standarlize()
+  self.hi = band(self.hi, 0xffffffff)
+  self.lo = band(self.lo, 0xffffffff)
+  return self
+end
+function Num64.carry(n)
+  return n > 0xffffffff and 1 or 0
+end
+function Num64.positive(n)
+  return n % 0x100000000 -- Lua 的取模运算会直接将负数处理为正数
+end
+function Num64:hasBit(n)
+  if n < 32 then return band(self.lo, llshift(1, n)) ~= 0
+  else return band(self.hi, llshift(1, n - 32)) ~= 0 -- n >= 64 时 lshift 结果为零
+  end
+end
+function Num64:add(other)
+  self:standarlize()
+  other:standarlize()
+  local lo = self.positive(self.lo) + self.positive(other.lo)
+  local hi = self.hi + other.hi + self.carry(lo)
+  self.hi, self.lo = hi, lo
+  return self
+end
+function Num64:neg()
+  self:standarlize()
+  local lo = self.positive(bnot(self.lo)) + 1
+  local hi = bnot(self.hi) + self.carry(lo)
+  return Num64(hi, lo)
+end
+function Num64:mul(other)
+  local multiplicand = self:clone()
+  self.hi, self.lo = 0, 0
+  for offset = 0, 63 do
+    if other:hasBit(offset) then
+      self:add(multiplicand:lshift(offset))
+    end
+  end
+  return self
+end
+function Num64:xor(other)
+  self.hi, self.lo = bxor(self.hi, other.hi), bxor(self.lo, other.lo)
+  return self
+end
+function Num64:__lt(other)
+  self:standarlize()
+  other:standarlize()
+  return self.positive(self.hi) < self.positive(other.hi)
+      or self.hi == other.hi
+      and self.positive(self.lo) < self.positive(other.lo)
+end
+function Num64:bareBorInSitu(hi, lo)
+  self.hi = bor(self.hi, hi)
+  self.lo = bor(self.lo, lo)
+  return self
+end
+function Num64:lshift(n)
+  self:standarlize()
+  if n < 32 then
+    return Num64(bor(llshift(self.hi, n), lrshift(self.lo, 32 - n)), llshift(self.lo, n))
+  else
+    return Num64(llshift(self.lo, n - 32), 0)
+  end
+end
+function Num64:rshift(n)
+  self:standarlize()
+  if n < 32 then
+    return Num64(lrshift(self.hi, n), bor(lrshift(self.lo, n), llshift(self.hi, 32 - n)))
+  else
+    return Num64(0, lrshift(self.hi, n - 32))
+  end
+end
+function Num64:rotl(n)
+  local a = self:lshift(n)
+  local b = self:rshift(64 - n)
+  self.hi, self.lo = bor(a.hi, b.hi), bor(a.lo, b.lo)
+  return self
+end
+function Num64.readU32LE(data, pos)
+  return Num64(0, data[pos + 0])
+      :bareBorInSitu(0, llshift(data[pos + 1], 8))
+      :bareBorInSitu(0, llshift(data[pos + 2], 16))
+      :bareBorInSitu(0, llshift(data[pos + 3], 24))
+end
+function Num64.readU64LE(data, pos)
+  return Num64.readU32LE(data, pos)
+      :bareBorInSitu(llshift(data[pos + 4], 0), 0)
+      :bareBorInSitu(llshift(data[pos + 5], 8), 0)
+      :bareBorInSitu(llshift(data[pos + 6], 16), 0)
+      :bareBorInSitu(llshift(data[pos + 7], 24), 0)
+end
+local XXH64 = {}
+XXH64.__index = XXH64
+local PRIME64_1 = Num64(0x9E3779B1, 0x85EBCA87)
+local PRIME64_2 = Num64(0xC2B2AE3D, 0x27D4EB4F)
+local PRIME64_3 = Num64(0x165667B1, 0x9E3779F9)
+local PRIME64_4 = Num64(0x85EBCA77, 0xC2B2AE63)
+local PRIME64_5 = Num64(0x27D4EB2F, 0x165667C5)
+function XXH64.new(seed)
+  seed = seed or Num64(0, 0)
+  return setmetatable({
+    seed = seed,
+    acc = {
+      seed:clone():add(PRIME64_1):add(PRIME64_2),
+      seed:clone():add(PRIME64_2),
+      seed:clone(),
+      seed:clone():add(PRIME64_1:neg()),
+    },
+    total_len = Num64(0, 0),
+    buf_ptr = 1,
+    buf = {},
+  }, XXH64)
+end
+function XXH64.round(acc, lane)
+  return acc:add(lane:mul(PRIME64_2)):rotl(31):mul(PRIME64_1)
+end
+function XXH64:processStripe()
+  local lane1 = Num64.readU64LE(self.buf, 1)
+  self.acc[1] = XXH64.round(self.acc[1], lane1)
+  local lane2 = Num64.readU64LE(self.buf, 9)
+  self.acc[2] = XXH64.round(self.acc[2], lane2)
+  local lane3 = Num64.readU64LE(self.buf, 17)
+  self.acc[3] = XXH64.round(self.acc[3], lane3)
+  local lane4 = Num64.readU64LE(self.buf, 25)
+  self.acc[4] = XXH64.round(self.acc[4], lane4)
+end
+function XXH64.mergeAccumulator(acc, accN)
+  return acc:xor(XXH64.round(Num64(0, 0), accN:clone())):mul(PRIME64_1):add(PRIME64_4)
+end
+function XXH64:convergenceAccumulator()
+  local acc = self.acc[1]:clone():rotl(1):add(self.acc[2]:clone():rotl(7))
+      :add(self.acc[3]:clone():rotl(12)):add(self.acc[4]:clone():rotl(18))
+  acc = XXH64.mergeAccumulator(acc, self.acc[1])
+  acc = XXH64.mergeAccumulator(acc, self.acc[2])
+  acc = XXH64.mergeAccumulator(acc, self.acc[3])
+  acc = XXH64.mergeAccumulator(acc, self.acc[4])
+  return acc
+end
+function XXH64:update(data)
+  for pos = 1, #data do
+    self.buf[self.buf_ptr] = data[pos]
+    self.buf_ptr = self.buf_ptr + 1
+    if self.buf_ptr > 32 then
+      self:processStripe()
+      self.buf_ptr = 1
+    end
+  end
+  self.total_len:add(Num64(0, #data))
+  return self
+end
+function XXH64:finish()
+  local acc = self.total_len < Num64(0, 32)
+      and self.seed:clone():add(PRIME64_5)
+      or self:convergenceAccumulator()
+  acc:add(self.total_len)
+  local pos = 1
+  local remaining_len = self.buf_ptr - 1
+  while remaining_len >= 8 do
+    local lane = Num64.readU64LE(self.buf, pos)
+    acc:xor(XXH64.round(Num64(0, 0), lane)):rotl(27):mul(PRIME64_1):add(PRIME64_4)
+    remaining_len = remaining_len - 8
+    pos = pos + 8
+  end
+  if remaining_len >= 4 then
+    local lane = Num64.readU32LE(self.buf, pos)
+    acc:xor(lane:mul(PRIME64_1)):rotl(23):mul(PRIME64_2):add(PRIME64_3)
+    remaining_len = remaining_len - 4
+    pos = pos + 4
+  end
+  while remaining_len >= 1 do
+    local lane = Num64(0, self.buf[pos])
+    acc:xor(lane:mul(PRIME64_5)):rotl(11):mul(PRIME64_1)
+    remaining_len = remaining_len - 1
+    pos = pos + 1
+  end
+  return acc:xor(acc:rshift(33))
+      :mul(PRIME64_2):xor(acc:rshift(29))
+      :mul(PRIME64_3):xor(acc:rshift(32)) -- 强依赖于求值顺序
+end
 local KeyCode = {
   Left = '\02',
   Right = '\06',
@@ -71,12 +272,15 @@ function Bytes.parseInt(str)
   local b1, b2, b3, b4 = str:byte(1, 4)
   return bit.lshift(b1, 24) + bit.lshift(b2, 16) + bit.lshift(b3, 8) + b4
 end
-function Bytes.dumpInt(num)
+function Bytes.getBytesBE(num)
   local b1 = bit.band(bit.rshift(num, 24), 0xff)
   local b2 = bit.band(bit.rshift(num, 16), 0xff)
   local b3 = bit.band(bit.rshift(num, 8), 0xff)
   local b4 = bit.band(bit.rshift(num, 0), 0xff)
-  return string.char(b1, b2, b3, b4)
+  return b1, b2, b3, b4
+end
+function Bytes.dumpInt(num)
+  return string.char(Bytes.getBytesBE(num))
 end
 function Utf8.charLen(str, start)
   local byte = str:byte(start)
@@ -176,6 +380,27 @@ function LRUCache:check(pos)
   end
   return node.value and node.value:sub(anc, anc + 3)
 end
+local BufferedWriter = {size = 4096}
+BufferedWriter.__index = BufferedWriter
+function BufferedWriter.new(hasher)
+  return setmetatable({ptr = 1, buffer = {}, hasher = hasher}, BufferedWriter)
+end
+function BufferedWriter:write(...)
+  for _, byte in ipairs({...}) do
+    self.buffer[self.ptr] = byte
+    self.ptr = self.ptr + 1
+    if self.ptr > self.size then
+      self.hasher:update(self.buffer)
+      self.ptr = 1
+    end
+  end
+end
+function BufferedWriter:flush()
+  for i = self.size, self.ptr, -1 do
+    table.remove(self.buffer, i)
+  end
+  self.hasher:update(self.buffer)
+end
 local Farray = { type = "Farray", set = NoopOperator }
 function Farray.open(file, _, anchor, length, cache)
   return setmetatable({
@@ -242,6 +467,25 @@ function Marray:dump(file)
     file:write(Bytes.dumpInt(self.arr[i] or 0))
   end
 end
+function Marray:updateHasher(hasher)
+  local writer = BufferedWriter.new(hasher)
+  local len, start = self:len(), 1
+  writer:write(Bytes.getBytesBE(len))
+  if self.buf then
+    for i = 1, self.buf_len do
+      if not self.arr[i] then
+        local tail = 4 * (self.anchor + i + 1)
+        writer:write(self.buf:sub(tail - 3, tail):byte(1, -1))
+      else writer:write(Bytes.getBytesBE(self.arr[i]))
+      end
+    end
+    start = self.buf_len + 1
+  end
+  for i = start, len do
+    writer:write(Bytes.getBytesBE(self.arr[i] or 0))
+  end
+  writer:flush()
+end
 local Sarray = { type = "Sarray", close = NoopOperator, set = NoopOperator }
 function Sarray.open(_, _, anchor, length, buf)
   return setmetatable({
@@ -282,6 +526,10 @@ function Datrie:dump(file)
   print(counter)
   self.base:dump(file)
   self.check:dump(file)
+end
+function Datrie:updateHasher(hasher)
+  self.base:updateHasher(hasher)
+  self.check:updateHasher(hasher)
 end
 function Datrie:isSpare(state, b, c)
   local base, check = (b or self.base:get(state)), (c or self.check:get(state))
@@ -514,6 +762,9 @@ function Iterator:reset()
   self.bytes = {}
   return self
 end
+function Iterator:getBytes()
+  return self.bytes
+end
 local Dict = {}
 local DictTools = {}
 function Dict.new(db_mode, dict_path, origin_dict)
@@ -661,7 +912,7 @@ function KeyValueSet:build()
 end
 local HEADER_SIZE = 4
 function Dict:load()
-  if self.origin_dict and not (self.origin_dict.key and self.origin_dict.value) then
+  if self.origin_dict and not self.origin_dict:isLoaded() then
     self.origin_dict:load()
   end
   local file = io.open(self.dict_path or "trie.bin", "rb") or io.tmpfile()
@@ -682,15 +933,14 @@ function Dict:load()
   self.key = Datrie.open(file, self.dict_mode, HEADER_SIZE, keys_len, buffer_or_cache)
   self.value = self.origin_dict and self.origin_dict.value or Datrie.open(file, self.dict_mode, value_anchor, values_len, buffer_or_cache)
   assert(self.key and self.value, "Lookup table open failed.")
-  self.candidate = Iterator.new(self.key)
 end
 function Dict:close()
-  if not (self.key and self.value) then return end
+  if not self:isLoaded() then return end
   self.key:close()
   self.value:close()
 end
 function Dict:build(key_value)
-  if not (self.key and self.value) then self:load() end
+  if not self:isLoaded() then self:load() end
   if not self.origin_dict then
     print("building values...")
     for _, value in ipairs(key_value.values) do
@@ -704,7 +954,7 @@ function Dict:build(key_value)
   return self
 end
 function Dict:asyncBuildStep(key_value, timer, callback)
-  if not (self.key and self.value) then self:load() end
+  if not self:isLoaded() then self:load() end
   return asyncIpairsStep(key_value.values, timer, function (_, value)
     self.value:insert(Datrie.INITIAL_STATE, {value:byte(1, -1)})
   end, function()
@@ -729,7 +979,7 @@ function Dict:buildMap(map, key)
   end
 end
 function Dict:push(key, value)
-  if not (self.key and self.value) then self:load() end
+  if not self:isLoaded() then self:load() end
   local value_state = self.value:insert(Datrie.INITIAL_STATE, {value:byte(1, -1)})
   local key_state = self.key:insert(Datrie.INITIAL_STATE, { (key .. '\t'):byte(1, -1) })
   local leaf_byte = 0
@@ -746,26 +996,35 @@ function Dict:push(key, value)
   end
 end
 function Dict:dump(filename)
-  if not (self.key and self.value) then self:load() end
+  if not self:isLoaded() then self:load() end
   local file = io.open(filename or "trie.bin", "wb")
   if file == nil then return self end
-  local header = self.origin_dict and "DA\x00\x02U8\x41\x02ssssssss" or "DA\x00\x02U8\x42\x00ssssssss"
+  print("counting hash...")
+  local hasher = XXH64.new()
+  local header = self.origin_dict and "DA\x00\x02U8\x41\x02" or "DA\x00\x02U8\x42\x00"
+  hasher:update({ (header .. ("\x00"):rep(8)):byte(1, -1) })
+  self.key:updateHasher(hasher)
+  if not self.origin_dict then
+    self.value:updateHasher(hasher)
+  end
+  hasher:update({ ("TRIE"):byte(1, -1) })
+  header = header .. hasher:finish():hexBE()
   assert(#header == HEADER_SIZE * 4, "Invalid header!")
   file:write(header)
   self.key:dump(file)
   if not self.origin_dict then
     self.value:dump(file)
   end
-  file:write("END!") -- replace with checksum or CRC code
+  file:write("TRIE")
   file:close()
   print(("Dumped to %s!"):format(filename))
   return self
 end
 function Dict:convert(filename)
-  if not (self.key and self.value) then self:load() end
+  if not self:isLoaded() then self:load() end
   local f = io.open(filename, "w")
   if not f then return end
-  local iter = self.candidate
+  local iter = self:getNewCandidate()
   assert(iter)
   iter:reroot(Datrie.INITIAL_STATE)
   while not iter:isConsumed() do
@@ -777,39 +1036,32 @@ function Dict:convert(filename)
   end
   f:close()
 end
-function Dict:reset()
-  self.candidate:reroot()
+function Dict:isLoaded()
+  return self.key and self.value
 end
-function Dict:renewCandidate(ctx, input)
-  if not (self.key and self.value) then self:load() end
-  local state = self.key:walk(input)
-  if state == nil then return end
-  self.candidate:reroot(state)
-  ctx:loadCandidate(self)
+function Dict:isReverseLookup()
+  return self.origin_dict ~= nil
 end
-function Dict:refineCandidate(ctx, byte)
-  self.candidate:reset():move(byte)
-  ctx:loadCandidate(self)
+function Dict:getNewCandidate()
+  if not self:isLoaded() then self:load() end
+  return Iterator.new(self.key)
 end
-function Dict:getNextCandidate()
-  return self.candidate:next()
+function Dict:lookup(input)
+  if not self:isLoaded() then self:load() end
+  return self.key:walk(input)
 end
 function Dict:getValue(state)
   local id = self.key:getBase(state)
-  if self.origin_dict then
+  if self:isReverseLookup() then
     id = self.origin_dict.key:getBase(id)
   end
   return string.char(unpack(self.value:getValue(id)))
 end
-function Dict:getCurrentComment()
-  if not self.origin_dict then
-    return #self.candidate.bytes > 2 and string.char(unpack(self.candidate.bytes)):sub(1, -3) or nil
-  else
-    local state = self.key:getBase(self.candidate:peek())
-    local origin_key = self.origin_dict.key:getValue(state)
-    assert(#origin_key > 2)
-    return string.char(unpack(origin_key)):sub(1, -3)
-  end
+function Dict:getReverseKey(state)
+  if not self:isReverseLookup() then return end
+  local value_state = self.key:getBase(state)
+  local origin_key = self.origin_dict.key:getValue(value_state)
+  return string.char(unpack(origin_key)):sub(1, -3)
 end
 function DictTools.loadSet(dicts, opts, origin_set)
   local set = KeyValueSet.new(opts, origin_set)
@@ -899,6 +1151,54 @@ function DictTools.erase(pattern)
   return generateOnceAlgebra({function(code)
     return not code:match(pattern) and code or nil
   end})
+end
+local DictManager = {}
+DictManager.__index = DictManager
+function DictManager.new(db_mode, dict_path, origin_dict)
+  local dict = Dict.new(db_mode, dict_path, origin_dict and origin_dict.current_dict)
+  return setmetatable({ dicts = {dict}, current_dict = dict }, DictManager)
+end
+function DictManager:close()
+  for _, dict in ipairs(self.dicts) do
+    dict:close()
+  end
+end
+function DictManager:load()
+  self.candidate = self.current_dict:getNewCandidate() -- `load` current_dict in `getNewCandidate`
+end
+function DictManager:reset()
+  self.candidate:reroot()
+end
+function DictManager:renewCandidate(ctx, input)
+  if not self.current_dict:isLoaded() then self:load() end
+  local state = self.current_dict:lookup(input)
+  if state == nil then return end
+  self.candidate:reroot(state)
+  ctx:loadCandidate(self)
+end
+function DictManager:refineCandidate(ctx, byte)
+  self.candidate:reset():move(byte)
+  ctx:loadCandidate(self)
+end
+function DictManager:getNextCandidate()
+  return self.candidate:next()
+end
+function DictManager:getValue(state)
+  return self.current_dict:getValue(state)
+end
+function DictManager:getCurrentComment()
+  if not self.current_dict:isReverseLookup() then
+    local bytes = self.candidate:getBytes()
+    return #bytes > 2 and string.char(unpack(bytes)):sub(1, -3) or nil
+  else
+    return self.current_dict:getReverseKey(self.candidate:peek())
+  end
+end
+function DictManager:isCandidateAvailable()
+  return not self.candidate:isConsumed()
+end
+function DictManager:seekCandidate(offset)
+  self.candidate:reset():skip(offset)
 end
 local function parseMacroCommand(input)
   local iter = input:gmatch("[^/]+")
@@ -1073,7 +1373,7 @@ function EmptyState:lookup(ctx, input)
   return ReverseLookupState:letter(ctx, input)
 end
 function ChineseState:init(schema, db)
-  self.db = Dict.new(schema.db_mode, schema.db_path, db)
+  self.db = DictManager.new(schema.db_mode, schema.db_path, db)
   self.max_code_len = schema.max_code_len or 0
 end
 function ChineseState:getProcessor(input)
@@ -1263,13 +1563,13 @@ function Menu:navigate(ctx, is_forward, dict)
   end
 end
 function Menu:page(dict, ctx, is_up)
-  if is_up and not dict.candidate:isConsumed() then
+  if is_up and dict:isCandidateAvailable() then
     self.page_offset = self.page_offset + ctx.page_size
     ctx:loadCandidate(dict)
     return true
   elseif not is_up and self.page_offset > 0 then
     self.page_offset = self.page_offset - ctx.page_size
-    dict.candidate:reset():skip(self.page_offset)
+    dict:seekCandidate(self.page_offset)
     ctx:loadCandidate(dict)
     return true
   end
@@ -1365,8 +1665,6 @@ function Engine:getStatus()
   return self.context.switches.ascii_mode and "En" or "中"
 end
 function Engine.newWord(key, value)
-  ChineseState.db:push(key, value)
-  ChineseState.db:dump("test.bin")
 end
 if arg[1] or not vim.fn then
   if #arg >= 3 and ("dump"):match(arg[1]) then
