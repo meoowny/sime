@@ -1520,12 +1520,12 @@ function DictTools.erase(pattern)
   end})
 end
 
---- Application oriented functions ------------------------------ {{{1
+--- Dict Manager ------------------------------------------------ {{{1
 
 ---@class DictManager
 ---@field private dicts Dict[]
 ---@field private current_dict Dict
----@field candidate DatrieIterator?: all output items
+---@field private candidate DatrieIterator?: all output items
 local DictManager = {}
 DictManager.__index = DictManager
 
@@ -1541,6 +1541,7 @@ function DictManager.new(db_mode, dict_path, origin_dict)
   }, { __index = DictManager })
 end
 
+---@private
 function DictManager:load()
   self.candidate = self.current_dict:getNewCandidate() -- `load` current_dict in `getNewCandidate`
 end
@@ -1579,6 +1580,15 @@ function DictManager:getCurrentComment()
   else
     return self.current_dict:getReverseKey(self.candidate:peek())
   end
+end
+
+function DictManager:isCandidateAvailable()
+  return not self.candidate:isConsumed()
+end
+
+function DictManager:seekCandidate(offset)
+  -- TODO: use buffer to optimize
+  self.candidate:reset():skip(offset)
 end
 
 --- Macro Dict -------------------------------------------------- {{{1
@@ -1707,7 +1717,7 @@ end
 --- Base State -------------------------------------------------- {{{2
 
 ---@class State
----@field private db Dict?
+---@field private db DictManager?
 local State = {}
 State.__index = State
 
@@ -1740,7 +1750,7 @@ end
 ---@class EmptyState: State
 local EmptyState = setmetatable({}, State)
 ---@class ChineseState: State
----@field private db Dict
+---@field private db DictManager
 ---@field private max_code_len integer
 local ChineseState = setmetatable({}, State)
 ChineseState.__index = ChineseState
@@ -1750,10 +1760,10 @@ local MacroState = setmetatable({}, State)
 ---@class NumberState: State
 local NumberState = setmetatable({}, State)
 ---@class EnglishState: State
----@field private db Dict
+---@field private db DictManager
 local EnglishState = setmetatable({}, ChineseState)
 ---@class ReverseLookupState: State
----@field private db Dict
+---@field private db DictManager
 local ReverseLookupState = setmetatable({}, ChineseState)
 
 function State:loadCandidate(ctx)
@@ -2085,18 +2095,17 @@ function Menu:navigate(ctx, is_forward, dict)
   end
 end
 
----@param dict Dict
+---@param dict DictManager
 ---@param ctx Context
 ---@param is_up boolean
 function Menu:page(dict, ctx, is_up)
-  if is_up and not dict.candidate:isConsumed() then
+  if is_up and dict:isCandidateAvailable() then
     self.page_offset = self.page_offset + ctx.page_size
     ctx:loadCandidate(dict)
     return true
   elseif not is_up and self.page_offset > 0 then
     self.page_offset = self.page_offset - ctx.page_size
-    -- TODO: use buffer to optimize
-    dict.candidate:reset():skip(self.page_offset)
+    dict:seekCandidate(self.page_offset)
     ctx:loadCandidate(dict)
     return true
   end
