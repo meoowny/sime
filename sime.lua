@@ -1535,10 +1535,7 @@ DictManager.__index = DictManager
 function DictManager.new(db_mode, dict_path, origin_dict)
   -- TODO: 奇怪初始化带来的奇怪的参数与参数传递写法
   local dict = Dict.new(db_mode, dict_path, origin_dict and origin_dict.current_dict)
-  return setmetatable({
-    dicts = {dict},
-    current_dict = dict,
-  }, { __index = DictManager })
+  return setmetatable({ dicts = {dict}, current_dict = dict }, DictManager)
 end
 
 ---@private
@@ -1573,7 +1570,6 @@ function DictManager:getValue(state)
 end
 
 function DictManager:getCurrentComment()
-  -- TODO: 一个不成熟的编码提示（封装性不好）
   if not self.current_dict:isReverseLookup() then
     local bytes = self.candidate:getBytes()
     return #bytes > 2 and string.char(unpack(bytes)):sub(1, -3) or nil
