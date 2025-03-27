@@ -1049,6 +1049,10 @@ function Iterator:reset()
   return self
 end
 
+function Iterator:getBytes()
+  return self.bytes
+end
+
 --- 1. Dict Loader ---------------------------------------------- {{{1
 
 ---@class Dict
@@ -1057,7 +1061,6 @@ end
 ---@field private dict_path string
 ---@field private dict_mode "f"|"r"|"w"
 ---@field private origin_dict Dict
----@field candidate DatrieIterator?: all output items
 local Dict = {}
 
 ---@class DictTools
@@ -1238,7 +1241,7 @@ local HEADER_SIZE = 4
 
 ---@private
 function Dict:load()
-  if self.origin_dict and not (self.origin_dict.key and self.origin_dict.value) then
+  if self.origin_dict and not self.origin_dict:isLoaded() then
     self.origin_dict:load()
   end
   local file = io.open(self.dict_path or "trie.bin", "rb") or io.tmpfile()
@@ -1259,17 +1262,16 @@ function Dict:load()
   self.key = Datrie.open(file, self.dict_mode, HEADER_SIZE, keys_len, buffer_or_cache)
   self.value = self.origin_dict and self.origin_dict.value or Datrie.open(file, self.dict_mode, value_anchor, values_len, buffer_or_cache)
   assert(self.key and self.value, "Lookup table open failed.")
-  self.candidate = Iterator.new(self.key)
 end
 
 function Dict:close()
-  if not (self.key and self.value) then return end
+  if not self:isLoaded() then return end
   self.key:close()
   self.value:close()
 end
 
 function Dict:build(key_value)
-  if not (self.key and self.value) then self:load() end
+  if not self:isLoaded() then self:load() end
   if not self.origin_dict then
     print("building values...")
     for _, value in ipairs(key_value.values) do
@@ -1284,7 +1286,7 @@ function Dict:build(key_value)
 end
 
 function Dict:asyncBuildStep(key_value, timer, callback)
-  if not (self.key and self.value) then self:load() end
+  if not self:isLoaded() then self:load() end
   return asyncIpairsStep(key_value.values, timer, function (_, value)
     self.value:insert(Datrie.INITIAL_STATE, {value:byte(1, -1)})
   end, function()
@@ -1313,7 +1315,7 @@ end
 
 -- TODO: 一个不完善的用户造词，在 Engine.newWord 处调用
 function Dict:push(key, value)
-  if not (self.key and self.value) then self:load() end
+  if not self:isLoaded() then self:load() end
   local value_state = self.value:insert(Datrie.INITIAL_STATE, {value:byte(1, -1)})
   local key_state = self.key:insert(Datrie.INITIAL_STATE, { (key .. '\t'):byte(1, -1) })
   local leaf_byte = 0
@@ -1331,7 +1333,7 @@ function Dict:push(key, value)
 end
 
 function Dict:dump(filename)
-  if not (self.key and self.value) then self:load() end
+  if not self:isLoaded() then self:load() end
   local file = io.open(filename or "trie.bin", "wb")
   if file == nil then return self end
   print("counting hash...")
@@ -1360,10 +1362,10 @@ end
 
 -- TODO: 待优化，未被调用
 function Dict:convert(filename)
-  if not (self.key and self.value) then self:load() end
+  if not self:isLoaded() then self:load() end
   local f = io.open(filename, "w")
   if not f then return end
-  local iter = self.candidate
+  local iter = self:getNewCandidate()
   assert(iter)
   iter:reroot(Datrie.INITIAL_STATE)
   while not iter:isConsumed() do
@@ -1376,49 +1378,41 @@ function Dict:convert(filename)
   f:close()
 end
 
---- Application oriented functions ------------------------------ {{{2
+--- Application Layer ------------------------------------------- {{{2
 
-function Dict:reset()
-  self.candidate:reroot()
+function Dict:isLoaded()
+  return self.key and self.value
 end
 
-function Dict:renewCandidate(ctx, input)
+function Dict:isReverseLookup()
+  return self.origin_dict ~= nil
+end
+
+function Dict:getNewCandidate()
+  if not self:isLoaded() then self:load() end
+  return Iterator.new(self.key)
+end
+
+function Dict:lookup(input)
   -- lazy loading
-  if not (self.key and self.value) then self:load() end
+  if not self:isLoaded() then self:load() end
   simeDebug("walk to:", input)
-  local state = self.key:walk(input)
-  if state == nil then return end
-  self.candidate:reroot(state)
-  ctx:loadCandidate(self)
-end
-
-function Dict:refineCandidate(ctx, byte)
-  self.candidate:reset():move(byte)
-  ctx:loadCandidate(self)
-end
-
-function Dict:getNextCandidate()
-  return self.candidate:next()
+  return self.key:walk(input)
 end
 
 function Dict:getValue(state)
   local id = self.key:getBase(state)
-  if self.origin_dict then
+  if self:isReverseLookup() then
     id = self.origin_dict.key:getBase(id)
   end
   return string.char(unpack(self.value:getValue(id)))
 end
 
-function Dict:getCurrentComment()
-  -- TODO: 一个不成熟的编码提示（封装性不好）
-  if not self.origin_dict then
-    return #self.candidate.bytes > 2 and string.char(unpack(self.candidate.bytes)):sub(1, -3) or nil
-  else
-    local state = self.key:getBase(self.candidate:peek())
-    local origin_key = self.origin_dict.key:getValue(state)
-    assert(#origin_key > 2)
-    return string.char(unpack(origin_key)):sub(1, -3)
-  end
+function Dict:getReverseKey(state)
+  if not self:isReverseLookup() then return end
+  local value_state = self.key:getBase(state)
+  local origin_key = self.origin_dict.key:getValue(value_state)
+  return string.char(unpack(origin_key)):sub(1, -3)
 end
 
 --- Build Tools ------------------------------------------------- {{{2
@@ -1524,6 +1518,67 @@ function DictTools.erase(pattern)
   return generateOnceAlgebra({function(code)
     return not code:match(pattern) and code or nil
   end})
+end
+
+--- Application oriented functions ------------------------------ {{{1
+
+---@class DictManager
+---@field private dicts Dict[]
+---@field private current_dict Dict
+---@field candidate DatrieIterator?: all output items
+local DictManager = {}
+DictManager.__index = DictManager
+
+---@param db_mode "f"|"r"|"w"
+---@param dict_path string?
+---@return DictManager
+function DictManager.new(db_mode, dict_path, origin_dict)
+  -- TODO: 奇怪初始化带来的奇怪的参数与参数传递写法
+  local dict = Dict.new(db_mode, dict_path, origin_dict and origin_dict.current_dict)
+  return setmetatable({
+    dicts = {dict},
+    current_dict = dict,
+  }, { __index = DictManager })
+end
+
+function DictManager:load()
+  self.candidate = self.current_dict:getNewCandidate() -- `load` current_dict in `getNewCandidate`
+end
+
+function DictManager:reset()
+  self.candidate:reroot()
+end
+
+function DictManager:renewCandidate(ctx, input)
+  -- lazy loading
+  if not self.current_dict:isLoaded() then self:load() end
+  local state = self.current_dict:lookup(input)
+  if state == nil then return end
+  self.candidate:reroot(state)
+  ctx:loadCandidate(self)
+end
+
+function DictManager:refineCandidate(ctx, byte)
+  self.candidate:reset():move(byte)
+  ctx:loadCandidate(self)
+end
+
+function DictManager:getNextCandidate()
+  return self.candidate:next()
+end
+
+function DictManager:getValue(state)
+  return self.current_dict:getValue(state)
+end
+
+function DictManager:getCurrentComment()
+  -- TODO: 一个不成熟的编码提示（封装性不好）
+  if not self.current_dict:isReverseLookup() then
+    local bytes = self.candidate:getBytes()
+    return #bytes > 2 and string.char(unpack(bytes)):sub(1, -3) or nil
+  else
+    return self.current_dict:getReverseKey(self.candidate:peek())
+  end
 end
 
 --- Macro Dict -------------------------------------------------- {{{1
@@ -1783,7 +1838,7 @@ end
 --- Chinese State ----------------------------------------------- {{{2
 
 function ChineseState:init(schema, db)
-  self.db = Dict.new(schema.db_mode, schema.db_path, db)
+  self.db = DictManager.new(schema.db_mode, schema.db_path, db)
   self.max_code_len = schema.max_code_len or 0
 end
 
