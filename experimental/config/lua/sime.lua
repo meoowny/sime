@@ -505,7 +505,6 @@ function Sarray:dump(file)
   file:write(self.buf:sub(self.anchor, self.anchor + self.length + 1))
 end
 local Datrie = { INITIAL_STATE = 1, ROOT_CHECK = -2 }
-local Iterator = {}
 function Datrie.open(file, mode, anchor, length, buffer_or_cache)
   local Array = mode == "r" and Sarray or mode == "w" and Marray or Farray
   local base = Array.open(file, { 1 }, anchor, length, buffer_or_cache)
@@ -703,6 +702,7 @@ function Datrie:getValue(state, delimiter, n)
   end
   return result
 end
+local Iterator = {}
 function Iterator.new(trie, root_state)
   return setmetatable({ trie = trie, root_state = root_state, current_state = root_state, bytes = {} }, { __index = Iterator })
 end
