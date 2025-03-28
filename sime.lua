@@ -1053,7 +1053,7 @@ function Iterator:getBytes()
   return self.bytes
 end
 
---- 1. Dict Loader ---------------------------------------------- {{{1
+--- Generic Dict ------------------------------------------------ {{{1
 
 ---@class Dict
 ---@field private key Datrie?
@@ -1062,9 +1062,6 @@ end
 ---@field private dict_mode "f"|"r"|"w"
 ---@field private origin_dict Dict
 local Dict = {}
-
----@class DictTools
-local DictTools = {}
 
 ---@param db_mode "f"|"r"|"w"
 ---@param dict_path string?
@@ -1076,163 +1073,6 @@ function Dict.new(db_mode, dict_path, origin_dict)
     dict_mode = db_mode,
     origin_dict = origin_dict,
   }, { __index = Dict })
-end
-
---- Key Value Set ----------------------------------------------- {{{2
-
----@class KeyValueSet
----@field keys string[]
----@field values string[]
----@field map table<string, string[]>
----@field encoder_map table<string, string>
----@field reverse_map table<string, string[]>
----@field opts table<string, any>
----@field origin_set KeyValueSet
-local KeyValueSet = {}
-
-function KeyValueSet.new(opts, origin_set)
-  return setmetatable({
-    keys = {},
-    values = {},
-    map = {},
-    encoder_map = {},
-    reverse_map = {},
-    opts = opts or {},
-    origin_set = origin_set,
-  }, { __index = KeyValueSet })
-end
-
-function KeyValueSet:updateReverse(key, value)
-  local key_len = #key
-  if Utf8.strLen(value) == 1 and key_len >= 3
-    and (not self.encoder_map[value] or #self.encoder_map[value] < key_len) then
-      self.encoder_map[value] = key
-  end
-end
-
-function KeyValueSet:encode(word)
-  local codes = {}
-  for _, ch in Utf8.readStr(word) do
-    local code = self.encoder_map[ch]
-    if code == nil then return nil end
-    table.insert(codes, code)
-  end
-  local len = #codes
-  -- TODO: 自定义编码规则
-  if len == 1 then return codes[1]
-  elseif len == 2 then return codes[1]:sub(1, 2) .. codes[2]:sub(1, 2)
-  elseif len == 3 then return codes[1]:sub(1, 1) .. codes[2]:sub(1, 1) .. codes[3]:sub(1, 2)
-  elseif len > 3 then return codes[1]:sub(1, 1) .. codes[2]:sub(1, 1) .. codes[3]:sub(1, 1) .. codes[len]:sub(1, 1)
-  else return nil
-  end
-end
-
-function KeyValueSet:pushLine(line, skipped_head, opts)
-  if not skipped_head then
-    return line == opts.read_from
-  elseif line:match("^#") then return true
-  end
-  local text, code, weight, stem, other = DictTools.getColumns(line:gmatch("[^\t]+"), opts.columns)
-  _, _ = weight, other -- TODO: 权重、其他
-  if self.origin_set and not self.origin_set.reverse_map[text] then
-    return true
-  end
-  if text == nil or code == nil then
-    if text ~= nil and opts.auto_encode then
-      self:push(self:encode(text), text)
-    end
-  elseif opts.algebra then
-    local codes = { code }
-    for _, algebra in ipairs(opts.algebra) do
-      for _ = 1, #codes do
-        local c = table.remove(codes, 1)
-        for new_code in algebra(c) do
-          table.insert(codes, new_code)
-        end
-      end
-    end
-    for _, c in ipairs(codes) do
-      self:updateReverse(stem or c, text)
-      self:push(c, text)
-    end
-  else
-    self:updateReverse(stem or code, text)
-    self:push(code, text)
-  end
-  return true
-end
-
-function KeyValueSet:loadOpts(opts)
-  opts = opts or {}
-  for k, v in pairs(self.opts) do
-    opts[k] = opts[k] or v
-  end
-  opts.columns = opts.columns or { "code", "text" }
-  return opts
-end
-
-function KeyValueSet:load(filename, opts)
-  opts = self:loadOpts(opts)
-  local skipped_head = not opts.read_from
-  for line in io.lines(filename) do
-    skipped_head = self:pushLine(line, skipped_head, opts)
-  end
-  return self
-end
-
-function KeyValueSet:asyncLoadStep(filename, opts, timer, callback)
-  opts = self:loadOpts(opts)
-  local skipped_head = not opts.read_from
-  local getNextLine = io.lines(filename)
-  local function run_step()
-    local line = getNextLine()
-    if line then
-      skipped_head = self:pushLine(line, skipped_head, opts)
-      timer:start(0, 0, run_step)
-    else callback()
-    end
-  end
-  return run_step
-end
-
-function KeyValueSet:push(key, value)
-  if not self.origin_set then
-    self.map[key] = self.map[key] or {}
-    table.insert(self.map[key], value)
-    table.insert(self.values, value)
-  else
-    local reverse_keys = self.origin_set.reverse_map[value]
-    if not reverse_keys then return self end
-    self.map[key] = self.map[key] or {}
-    for _, reverse_key in ipairs(reverse_keys) do
-      table.insert(self.map[key], reverse_key)
-    end
-  end
-  table.insert(self.keys, key)
-  return self
-end
-
-function KeyValueSet:build()
-  sortAndUniquifyTable(self.keys)
-  sortAndUniquifyTable(self.values)
-  if self.opts.common_charset then
-    local set = {}
-    for line in io.lines(self.opts.common_charset) do
-      set[line] = true
-    end
-    for _, tbl in pairs(self.map) do
-      postponeUncommonWord(tbl, set)
-    end
-  end
-  if not self.origin_set then
-    for _, key in ipairs(self.keys) do
-      for i, value in ipairs(self.map[key] or {}) do
-        self.reverse_map[value] = self.reverse_map[value] or {}
-        table.insert(self.reverse_map[value], ("%s\t%s"):format(key, string.char(i)))
-      end
-    end
-  end
-  return self
 end
 
 --- Load, close and dump ---------------------------------------- {{{2
@@ -1415,8 +1255,178 @@ function Dict:getReverseKey(state)
   return string.char(unpack(origin_key)):sub(1, -3)
 end
 
---- Build Tools ------------------------------------------------- {{{2
+--- Key Value Set ----------------------------------------------- {{{1
 
+---@class KeyValueSet
+---@field keys string[]
+---@field values string[]
+---@field map table<string, string[]>
+---@field encoder_map table<string, string>
+---@field reverse_map table<string, string[]>
+---@field opts table<string, any>
+---@field origin_set KeyValueSet
+local KeyValueSet = {}
+
+function KeyValueSet.new(opts, origin_set)
+  return setmetatable({
+    keys = {},
+    values = {},
+    map = {},
+    encoder_map = {},
+    reverse_map = {},
+    opts = opts or {},
+    origin_set = origin_set,
+  }, { __index = KeyValueSet })
+end
+
+function KeyValueSet:updateReverse(key, value)
+  local key_len = #key
+  if Utf8.strLen(value) == 1 and key_len >= 3
+    and (not self.encoder_map[value] or #self.encoder_map[value] < key_len) then
+      self.encoder_map[value] = key
+  end
+end
+
+function KeyValueSet:encode(word)
+  local codes = {}
+  for _, ch in Utf8.readStr(word) do
+    local code = self.encoder_map[ch]
+    if code == nil then return nil end
+    table.insert(codes, code)
+  end
+  local len = #codes
+  -- TODO: 自定义编码规则
+  if len == 1 then return codes[1]
+  elseif len == 2 then return codes[1]:sub(1, 2) .. codes[2]:sub(1, 2)
+  elseif len == 3 then return codes[1]:sub(1, 1) .. codes[2]:sub(1, 1) .. codes[3]:sub(1, 2)
+  elseif len > 3 then return codes[1]:sub(1, 1) .. codes[2]:sub(1, 1) .. codes[3]:sub(1, 1) .. codes[len]:sub(1, 1)
+  else return nil
+  end
+end
+
+local function getColumns(iter, order)
+  local columns = {}
+  for _, name in ipairs(order) do
+    columns[name] = iter()
+  end
+  -- 文字、编码、权重、造词码、其他
+  return columns.text, columns.code, columns.weight, columns.stem, columns.other
+end
+
+function KeyValueSet:pushLine(line, skipped_head, opts)
+  if not skipped_head then
+    return line == opts.read_from
+  elseif line:match("^#") then return true
+  end
+  local text, code, weight, stem, other = getColumns(line:gmatch("[^\t]+"), opts.columns)
+  _, _ = weight, other -- TODO: 权重、其他
+  if self.origin_set and not self.origin_set.reverse_map[text] then
+    return true
+  end
+  if text == nil or code == nil then
+    if text ~= nil and opts.auto_encode then
+      self:push(self:encode(text), text)
+    end
+  elseif opts.algebra then
+    local codes = { code }
+    for _, algebra in ipairs(opts.algebra) do
+      for _ = 1, #codes do
+        local c = table.remove(codes, 1)
+        for new_code in algebra(c) do
+          table.insert(codes, new_code)
+        end
+      end
+    end
+    for _, c in ipairs(codes) do
+      self:updateReverse(stem or c, text)
+      self:push(c, text)
+    end
+  else
+    self:updateReverse(stem or code, text)
+    self:push(code, text)
+  end
+  return true
+end
+
+function KeyValueSet:loadOpts(opts)
+  opts = opts or {}
+  for k, v in pairs(self.opts) do
+    opts[k] = opts[k] or v
+  end
+  opts.columns = opts.columns or { "code", "text" }
+  return opts
+end
+
+function KeyValueSet:load(filename, opts)
+  opts = self:loadOpts(opts)
+  local skipped_head = not opts.read_from
+  for line in io.lines(filename) do
+    skipped_head = self:pushLine(line, skipped_head, opts)
+  end
+  return self
+end
+
+function KeyValueSet:asyncLoadStep(filename, opts, timer, callback)
+  opts = self:loadOpts(opts)
+  local skipped_head = not opts.read_from
+  local getNextLine = io.lines(filename)
+  local function run_step()
+    local line = getNextLine()
+    if line then
+      skipped_head = self:pushLine(line, skipped_head, opts)
+      timer:start(0, 0, run_step)
+    else callback()
+    end
+  end
+  return run_step
+end
+
+function KeyValueSet:push(key, value)
+  if not self.origin_set then
+    self.map[key] = self.map[key] or {}
+    table.insert(self.map[key], value)
+    table.insert(self.values, value)
+  else
+    local reverse_keys = self.origin_set.reverse_map[value]
+    if not reverse_keys then return self end
+    self.map[key] = self.map[key] or {}
+    for _, reverse_key in ipairs(reverse_keys) do
+      table.insert(self.map[key], reverse_key)
+    end
+  end
+  table.insert(self.keys, key)
+  return self
+end
+
+function KeyValueSet:build()
+  sortAndUniquifyTable(self.keys)
+  sortAndUniquifyTable(self.values)
+  if self.opts.common_charset then
+    local set = {}
+    for line in io.lines(self.opts.common_charset) do
+      set[line] = true
+    end
+    for _, tbl in pairs(self.map) do
+      postponeUncommonWord(tbl, set)
+    end
+  end
+  if not self.origin_set then
+    for _, key in ipairs(self.keys) do
+      for i, value in ipairs(self.map[key] or {}) do
+        self.reverse_map[value] = self.reverse_map[value] or {}
+        table.insert(self.reverse_map[value], ("%s\t%s"):format(key, string.char(i)))
+      end
+    end
+  end
+  return self
+end
+
+--- Build Tools ------------------------------------------------- {{{1
+
+---@class DictTools
+local DictTools = {}
+
+---@private
 function DictTools.loadSet(dicts, opts, origin_set)
   local set = KeyValueSet.new(opts, origin_set)
   if type(dicts) == "string" then
@@ -1459,15 +1469,6 @@ function DictTools.asyncBuildWith(filename, dicts, opts, timer)
       timer:stop()
     end)()
   end)()
-end
-
-function DictTools.getColumns(iter, order)
-  local columns = {}
-  for _, name in ipairs(order) do
-    columns[name] = iter()
-  end
-  -- 文字、编码、权重、造词码、其他
-  return columns.text, columns.code, columns.weight, columns.stem, columns.other
 end
 
 -- 处理码表中的码，code(pattern) -> new code(repl)
@@ -1639,7 +1640,7 @@ function MacroDict:reset()
   self.hijack, self.anchor, self.command = true, 1, nil
 end
 
---- 2. Simple FSM Implements ------------------------------------ {{{1
+--- Simple FSM Implements --------------------------------------- {{{1
 --- Utils ------------------------------------------------------- {{{2
 
 ---@class Candidate
@@ -2013,7 +2014,7 @@ function ReverseLookupState:loadCandidate(ctx)
   self.db:renewCandidate(ctx, ctx.menu.input:sub(2))
 end
 
---- Context & Output -------------------------------------------- {{{1
+--- Menu & Context ---------------------------------------------- {{{1
 
 ---@class Menu
 ---@field input string: 与 is_composing 相关联，在 state 外 input 空则 is_composing 为假
