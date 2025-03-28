@@ -721,13 +721,6 @@ end
 ---@field private check Farray|Marray|Sarray
 local Datrie = { INITIAL_STATE = 1, ROOT_CHECK = -2 }
 
----@class DatrieIterator
----@field private trie Datrie
----@field private root_state integer?
----@field private current_state integer?
----@field private bytes integer[]
-local Iterator = {}
-
 ---@param file file*
 ---@param mode? "f"|"r"|"w": default as 'f'
 ---@param anchor integer
@@ -978,6 +971,13 @@ function Datrie:getValue(state, delimiter, n)
 end
 
 --- Iterator ---------------------------------------------------- {{{1
+
+---@class DatrieIterator
+---@field private trie Datrie
+---@field private root_state integer?
+---@field private current_state integer?
+---@field private bytes integer[]
+local Iterator = {}
 
 function Iterator.new(trie, root_state)
   return setmetatable({ trie = trie, root_state = root_state, current_state = root_state, bytes = {} }, { __index = Iterator })
