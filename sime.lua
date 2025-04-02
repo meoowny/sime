@@ -1644,10 +1644,11 @@ end
 --- Utils ------------------------------------------------------- {{{2
 
 ---@class Candidate
----@field text string
+---@field private text string
 ---@field comment string
+---@field getText fun(self): string
 
----@param text string?
+---@param text any?
 ---@param comment string?
 ---@return Candidate
 local function NewCandidate(text, comment, getTextFunc)
@@ -1724,6 +1725,7 @@ end
 local State = {}
 State.__index = State
 
+function State:getProcessor(input) end
 function State:get_ascii_composer(ctx, input)
   if input == KeyCode.Shift then return { 'toggle' }
   elseif ctx.switches.ascii_mode then return { 'normalProcess' }
@@ -1762,10 +1764,10 @@ ChineseState.__index = ChineseState
 local MacroState = setmetatable({}, State)
 ---@class NumberState: State
 local NumberState = setmetatable({}, State)
----@class EnglishState: State
+---@class EnglishState: ChineseState
 ---@field private db DictManager
 local EnglishState = setmetatable({}, ChineseState)
----@class ReverseLookupState: State
+---@class ReverseLookupState: ChineseState
 ---@field private db DictManager
 local ReverseLookupState = setmetatable({}, ChineseState)
 
@@ -1831,7 +1833,6 @@ end
 
 --- Empty State ------------------------------------------------- {{{2
 
-function EmptyState:getProcessor(input) end
 function EmptyState:letter(ctx, input)
   return ChineseState:letter(ctx, input)
 end
@@ -2073,7 +2074,7 @@ function Menu:backspace()
   return false
 end
 
----@param dict Dict
+---@param dict DictManager
 ---@param ctx Context
 function Menu:navigate(ctx, is_forward, dict)
   local display_len = #self.display
