@@ -1636,6 +1636,8 @@ function MacroDict:renewCandidate(ctx, input)
   end
 end
 
+function MacroDict:isCandidateAvailable() return false end
+
 function MacroDict:reset()
   self.hijack, self.anchor, self.command = true, 1, nil
 end
