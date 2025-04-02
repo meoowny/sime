@@ -52,5 +52,7 @@ function DATrieZip.decompress(fin, fout)
   end
 end
 
-DATrieZip.process("./zh.bin", "./om.bin", DATrieZip.compress)
-DATrieZip.process("./om.bin", "./new-zh.bin", DATrieZip.decompress)
+DATrieZip.process("./db/zh.bin", "./db/new-zh.bin", DATrieZip.compress)
+DATrieZip.process("./db/en.bin", "./db/new-en.bin", DATrieZip.compress)
+DATrieZip.process("./db/py.bin", "./db/new-py.bin", DATrieZip.compress)
+DATrieZip.process("./db/new-zh.bin", "./db/ori-zh.bin", DATrieZip.decompress)
