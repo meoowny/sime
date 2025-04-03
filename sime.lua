@@ -581,6 +581,8 @@ end
 ---@field private cache LRUCache
 ---@field get fun(Farray, integer): integer
 ---@field set fun(Farray, integer, integer)
+---@field type string: static const
+---@field set fun(self):nil static const
 local Farray = Class({ type = "Farray", set = NoopOperator })
 
 function Farray:init(file, _, anchor, length, cache)
@@ -618,6 +620,8 @@ end
 ---@field private buf string?
 ---@field get fun(Farray, integer): integer
 ---@field set fun(Farray, integer, integer)
+---@field type string: static const
+---@field close fun(self):nil static const
 local Marray = Class({ type = "Marray", close = NoopOperator })
 
 function Marray:init(_, default, anchor, length, buf)
@@ -695,6 +699,9 @@ end
 ---@field private length integer?
 ---@field get fun(Farray, integer): integer
 ---@field set fun(Farray, integer, integer)
+---@field type string: static const
+---@field set fun(self):nil static const
+---@field close fun(self):nil static const
 local Sarray = Class({ type = "Sarray", close = NoopOperator, set = NoopOperator })
 
 function Sarray:init(_, _, anchor, length, buf)
@@ -1723,7 +1730,7 @@ end
 ---@field private db DictManager?
 local State = Class()
 
-function State:getProcessor(input) end
+function State:getProcessor(input) _ = input end
 function State:get_ascii_composer(ctx, input)
   if input == KeyCode.Shift then return { 'toggle' }
   elseif ctx.switches.ascii_mode then return { 'normalProcess' }
@@ -2235,8 +2242,8 @@ function Engine:getStatus()
 end
 
 function Engine.newWord(key, value)
-  -- ChineseState.db:push(key, value)
-  -- ChineseState.db:dump("test.bin")
+  _ = key -- ChineseState.db:push(key, value)
+  _ = value -- ChineseState.db:dump("test.bin")
 end
 
 --- }}}
