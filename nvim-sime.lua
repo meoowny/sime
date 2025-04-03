@@ -110,9 +110,9 @@ local function set_candidates_win(menu)
       buf_config.col = 0
     end
     if selected_candidate > 0 then
-      vim.api.nvim_buf_add_highlight(M.buf_id, -1, "SimeSelected", selected_candidate - 1, 3, -1)
+      -- vim.api.nvim_buf_add_highlight(M.buf_id, -1, "SimeSelected", selected_candidate - 1, 3, -1)
+      vim.hl.range(M.buf_id, vim.api.nvim_create_namespace("sime"), "SimeSelected", {selected_candidate - 1, 3}, {selected_candidate - 1, -1})
     end
-    -- vim.highlight.range(M.buf_id, 1, "SimeSelected", {selected_candidate - 1, 3}, {selected_candidate - 1, buf_config.width + 3}, {}) -- 1 的 ns_id 不合适
     if M.win_id == 0 or not vim.api.nvim_win_is_valid(M.win_id) then
       M.win_id = vim.api.nvim_open_win(M.buf_id, false, buf_config)
     else
