@@ -481,6 +481,7 @@ end
 ---@field private tail LRUNode
 ---@field public ins_counter integer
 ---@field public page_fault_counter integer
+---@field page_size integer: static const
 local LRUCache = Class({ page_size = 4096 })
 
 function LRUCache:init(file, capacity)
@@ -545,6 +546,7 @@ end
 ---@field private ptr integer
 ---@field private buffer integer[]
 ---@field private hasher XXH64
+---@field size integer: static const
 local BufferedWriter = Class({size = 4096})
 
 function BufferedWriter:init(hasher)
@@ -721,6 +723,8 @@ end
 ---@class Datrie
 ---@field private base Farray|Marray|Sarray
 ---@field private check Farray|Marray|Sarray
+---@field INITIAL_STATE integer: static const
+---@field ROOT_CHECK integer: static const
 local Datrie = Class({ INITIAL_STATE = 1, ROOT_CHECK = -2 })
 
 ---@param file file*
@@ -1068,7 +1072,7 @@ local Dict = Class()
 ---@param dict_path string?
 function Dict:init(db_mode, dict_path, origin_dict)
   -- lazy loading
-  self.dict_path = dict_path
+  self.dict_path = dict_path or "trie.bin"
   self.dict_mode = db_mode
   self.origin_dict = origin_dict
 end
@@ -1082,7 +1086,7 @@ function Dict:load()
   if self.origin_dict and not self.origin_dict:isLoaded() then
     self.origin_dict:load()
   end
-  local file = io.open(self.dict_path or "trie.bin", "rb") or io.tmpfile()
+  local file = io.open(self.dict_path, "rb") or io.tmpfile()
   assert(file, "Cannot open file and tmpfile")
   local buffer_or_cache, keys_len, values_len, value_anchor
   if self.dict_mode == "r" or self.dict_mode == "w" then
@@ -1660,6 +1664,7 @@ end
 ---@class Macro
 ---@field name string
 ---@field catagory string
+---@field hijack boolean
 ---@field display fun(Macro, Context, table):Candidate
 ---@field trigger fun(Macro, Context, table):boolean
 
