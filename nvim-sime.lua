@@ -28,30 +28,30 @@ local config = {
   im_name = "sime", punct = {},
   macros = {
     set = {
-      SwitchMacro.new("ascii_punct"),
-      SwitchMacro.new("ignore_mismatch"),
+      SwitchMacro("ascii_punct"),
+      SwitchMacro("ignore_mismatch"),
     },
     a = {
-      EvalMacro.new(function(args)
+      EvalMacro(function(args)
         return table.concat(args, ' ')
       end, true),
     },
     date = {
-      EvalMacro.new(function()
+      EvalMacro(function()
         return os.date("%Y-%m-%d")
       end),
-      EvalMacro.new(function()
+      EvalMacro(function()
         return os.date("%Y年%m月%d日")
       end),
     },
     time = {
-      EvalMacro.new(function()
+      EvalMacro(function()
         return os.date("%H:%M:%S")
       end),
-      EvalMacro.new(function()
+      EvalMacro(function()
         return os.date("%Y%m%d%H%M")
       end),
-      EvalMacro.new(function()
+      EvalMacro(function()
         return tostring(os.time())
       end),
     },
@@ -213,7 +213,7 @@ function M.setup(user_config)
     table.insert(user_config.toggle_event, event)
   end
   config = vim.tbl_deep_extend('force', config, user_config)
-  local im = Engine.new(config)
+  local im = Engine(config)
   local convert = {
     ['<SPACE>'] = ' ',
     ['<ESC>'] = KeyCode.Esc, ['<C-u>'] = KeyCode.Esc, ['<CR>'] = KeyCode.Cr, ['<C-j>'] = KeyCode.Cr,

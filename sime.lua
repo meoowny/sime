@@ -3,8 +3,29 @@ local bit = require "bit" -- used for signed 32 bit numbers
 
 --- Utils ------------------------------------------------------- {{{1
 
-local Bytes = {}
-local Utf8 = {}
+local function Module()
+  return {}
+end
+
+---@class Object
+local Object = {}
+function Object:init() end
+
+local function Class(static_members, parent)
+  local class = static_members or {}
+  class.__index = class
+  local meta_class = { __index = parent or Object }
+  class.mt = meta_class -- 用于优化 __call，如 Num64 处可以减少一次 init 调用
+  function meta_class:__call(...)
+    local obj = setmetatable({}, class)
+    obj:init(...)
+    return obj
+  end
+  return setmetatable(class, meta_class)
+end
+
+local Bytes = Module()
+local Utf8 = Module()
 
 --- XXH64 Implements -------------------------------------------- {{{2
 
@@ -18,17 +39,15 @@ local function lrshift(x, n)
   return n >= 32 and 0 or bit.rshift(x, n)
 end
 
-local Num64MT = {}
 ---@class Num64
 ---@field private hi integer
 ---@field private lo integer
-local Num64 = setmetatable({}, Num64MT)
-Num64.__index = Num64
+local Num64 = Class()
 
 ---@param hi integer
 ---@param lo integer
 ---@return Num64
-function Num64MT:__call(hi, lo)
+function Num64.mt:__call(hi, lo)
   return setmetatable({ hi = hi, lo = lo }, Num64)
 end
 
@@ -158,7 +177,7 @@ function Num64:rotl(n)
   return self
 end
 
----@param data integer[16]
+---@param data integer[]: size=16
 ---@param pos integer
 ---@return Num64
 function Num64.readU32LE(data, pos)
@@ -168,7 +187,7 @@ function Num64.readU32LE(data, pos)
       :bareBorInSitu(0, llshift(data[pos + 3], 24))
 end
 
----@param data integer[32]
+---@param data integer[]: size=32
 ---@param pos integer
 ---@return Num64
 function Num64.readU64LE(data, pos)
@@ -181,12 +200,11 @@ end
 
 ---@class XXH64
 ---@field private seed Num64
----@field private acc Num64[4]
+---@field private acc Num64[]: size=4
 ---@field private total_len Num64
 ---@field private buf_ptr integer
----@field private buf integer[32]
-local XXH64 = {}
-XXH64.__index = XXH64
+---@field private buf integer[]: size=32
+local XXH64 = Class()
 
 local PRIME64_1 = Num64(0x9E3779B1, 0x85EBCA87)
 local PRIME64_2 = Num64(0xC2B2AE3D, 0x27D4EB4F)
@@ -195,21 +213,17 @@ local PRIME64_4 = Num64(0x85EBCA77, 0xC2B2AE63)
 local PRIME64_5 = Num64(0x27D4EB2F, 0x165667C5)
 
 ---@param seed Num64?
----@return XXH64
-function XXH64.new(seed)
+function XXH64:init(seed)
   seed = seed or Num64(0, 0)
-  return setmetatable({
-    seed = seed,
-    acc = {
-      seed:clone():add(PRIME64_1):add(PRIME64_2),
-      seed:clone():add(PRIME64_2),
-      seed:clone(),
-      seed:clone():add(PRIME64_1:neg()),
-    },
-    total_len = Num64(0, 0),
-    buf_ptr = 1,
-    buf = {},
-  }, XXH64)
+  self.seed = seed
+  self.acc = {
+    seed:clone():add(PRIME64_1):add(PRIME64_2),
+    seed:clone():add(PRIME64_2),
+    seed:clone(),
+    seed:clone():add(PRIME64_1:neg()),
+  }
+  self.total_len = Num64(0, 0)
+  self.buf, self.buf_ptr = {}, 1
 end
 
 ---@private
@@ -452,10 +466,9 @@ end
 ---@field value any
 ---@field prev LRUNode?
 ---@field next LRUNode?
-local LRUNode = {}
-LRUNode.__index = LRUNode
+local LRUNode = Class()
 
-function LRUNode.new(key, value)
+function LRUNode.mt:__call(key, value)
   return setmetatable({ key = key, value = value }, LRUNode)
 end
 
@@ -468,21 +481,16 @@ end
 ---@field private tail LRUNode
 ---@field public ins_counter integer
 ---@field public page_fault_counter integer
-local LRUCache = { page_size = 4096 }
-LRUCache.__index = LRUCache
+local LRUCache = Class({ page_size = 4096 })
 
-function LRUCache.new(file, capacity)
+function LRUCache:init(file, capacity)
   assert(capacity > 0, "Capacity must be positive")
-  local self = setmetatable({
-    file = file,
-    capacity = capacity,
-    size = 0,
-    hashmap = {},
-    head = LRUNode.new(nil, nil),
-    tail = LRUNode.new(nil, nil),
-    ins_counter = 0, page_fault_counter = 0,
-  }, LRUCache)
-
+  self.file = file
+  self.capacity, self.size = capacity, 0
+  self.hashmap = {}
+  self.head = LRUNode(nil, nil)
+  self.tail = LRUNode(nil, nil)
+  self.ins_counter, self.page_fault_counter = 0, 0
   self.head.next = self.tail
   self.tail.prev = self.head
   return self
@@ -519,7 +527,7 @@ function LRUCache:check(pos)
     self.page_fault_counter = self.page_fault_counter + 1
     self.file:seek("set", page_id * self.page_size)
     local block = self.file:read(self.page_size)
-    node = LRUNode.new(page_id, block)
+    node = LRUNode(page_id, block)
     self.hashmap[page_id] = node
     self:_insert_to_head(node)
     if self.size >= self.capacity then
@@ -537,11 +545,10 @@ end
 ---@field private ptr integer
 ---@field private buffer integer[]
 ---@field private hasher XXH64
-local BufferedWriter = {size = 4096}
-BufferedWriter.__index = BufferedWriter
+local BufferedWriter = Class({size = 4096})
 
-function BufferedWriter.new(hasher)
-  return setmetatable({ptr = 1, buffer = {}, hasher = hasher}, BufferedWriter)
+function BufferedWriter:init(hasher)
+  self.ptr, self.buffer, self.hasher = 1, {}, hasher
 end
 
 function BufferedWriter:write(...)
@@ -572,15 +579,13 @@ end
 ---@field private cache LRUCache
 ---@field get fun(Farray, integer): integer
 ---@field set fun(Farray, integer, integer)
-local Farray = { type = "Farray", set = NoopOperator }
+local Farray = Class({ type = "Farray", set = NoopOperator })
 
-function Farray.open(file, _, anchor, length, cache)
-  return setmetatable({
-    file = file,
-    cache = cache,
-    anchor = anchor,
-    length = length,
-  }, { __index = Farray })
+function Farray:init(file, _, anchor, length, cache)
+  self.file = file
+  self.cache = cache
+  self.anchor = anchor
+  self.length = length
 end
 
 function Farray:close()
@@ -611,15 +616,14 @@ end
 ---@field private buf string?
 ---@field get fun(Farray, integer): integer
 ---@field set fun(Farray, integer, integer)
-local Marray = { type = "Marray", close = NoopOperator }
+local Marray = Class({ type = "Marray", close = NoopOperator })
 
-function Marray.open(_, default, anchor, length, buf)
-  local arr
+function Marray:init(_, default, anchor, length, buf)
   if length == nil or length ~= 0 then
-    arr = { arr = {}, buf = buf, anchor = anchor, buf_len = length }
-  else arr = { arr = default }
+    self.arr, self.buf = {}, buf
+    self.anchor, self.buf_len = anchor, length
+  else self.arr = default
   end
-  return setmetatable(arr, { __index = Marray })
 end
 
 function Marray:get(key)
@@ -662,7 +666,7 @@ end
 
 -- TODO: 提供 foreach 方法
 function Marray:updateHasher(hasher)
-  local writer = BufferedWriter.new(hasher)
+  local writer = BufferedWriter(hasher)
   local len, start = self:len(), 1
   writer:write(Bytes.getBytesBE(len))
   if self.buf then
@@ -689,14 +693,12 @@ end
 ---@field private length integer?
 ---@field get fun(Farray, integer): integer
 ---@field set fun(Farray, integer, integer)
-local Sarray = { type = "Sarray", close = NoopOperator, set = NoopOperator }
+local Sarray = Class({ type = "Sarray", close = NoopOperator, set = NoopOperator })
 
-function Sarray.open(_, _, anchor, length, buf)
-  return setmetatable({
-    buf = buf,
-    anchor = anchor,
-    length = length,
-  }, { __index = Sarray })
+function Sarray:init(_, _, anchor, length, buf)
+  self.buf = buf
+  self.anchor = anchor
+  self.length = length
 end
 
 function Sarray:get(key)
@@ -719,19 +721,17 @@ end
 ---@class Datrie
 ---@field private base Farray|Marray|Sarray
 ---@field private check Farray|Marray|Sarray
-local Datrie = { INITIAL_STATE = 1, ROOT_CHECK = -2 }
+local Datrie = Class({ INITIAL_STATE = 1, ROOT_CHECK = -2 })
 
 ---@param file file*
 ---@param mode? "f"|"r"|"w": default as 'f'
 ---@param anchor integer
 ---@param length integer
 ---@param buffer_or_cache string|LRUCache
----@return Datrie
-function Datrie.open(file, mode, anchor, length, buffer_or_cache)
+function Datrie:init(file, mode, anchor, length, buffer_or_cache)
   local Array = mode == "r" and Sarray or mode == "w" and Marray or Farray
-  local base = Array.open(file, { 1 }, anchor, length, buffer_or_cache)
-  local check = Array.open(file, { Datrie.ROOT_CHECK }, anchor + length + 1, length, buffer_or_cache)
-  return setmetatable({ base = base, check = check }, { __index = Datrie })
+  self.base = Array(file, { 1 }, anchor, length, buffer_or_cache)
+  self.check = Array(file, { Datrie.ROOT_CHECK }, anchor + length + 1, length, buffer_or_cache)
 end
 
 function Datrie:close()
@@ -977,10 +977,11 @@ end
 ---@field private root_state integer?
 ---@field private current_state integer?
 ---@field private bytes integer[]
-local Iterator = {}
+local Iterator = Class()
 
-function Iterator.new(trie, root_state)
-  return setmetatable({ trie = trie, root_state = root_state, current_state = root_state, bytes = {} }, { __index = Iterator })
+function Iterator:init(trie, root_state)
+  self.trie, self.bytes = trie, {}
+  self.root_state, self.current_state = root_state, root_state
 end
 
 function Iterator:reroot(root_state)
@@ -1061,18 +1062,15 @@ end
 ---@field private dict_path string
 ---@field private dict_mode "f"|"r"|"w"
 ---@field private origin_dict Dict
-local Dict = {}
+local Dict = Class()
 
 ---@param db_mode "f"|"r"|"w"
 ---@param dict_path string?
----@return Dict
-function Dict.new(db_mode, dict_path, origin_dict)
+function Dict:init(db_mode, dict_path, origin_dict)
   -- lazy loading
-  return setmetatable({
-    dict_path = dict_path,
-    dict_mode = db_mode,
-    origin_dict = origin_dict,
-  }, { __index = Dict })
+  self.dict_path = dict_path
+  self.dict_mode = db_mode
+  self.origin_dict = origin_dict
 end
 
 --- Load, close and dump ---------------------------------------- {{{2
@@ -1094,13 +1092,13 @@ function Dict:load()
     values_len = Bytes.parseInt(buffer_or_cache:sub(value_anchor * 4 + 1, value_anchor * 4 + 4)) or 0
     file:close()
   else
-    buffer_or_cache = LRUCache.new(file, 128)
+    buffer_or_cache = LRUCache(file, 128)
     keys_len = Bytes.parseInt(buffer_or_cache:check(HEADER_SIZE)) or 0
     value_anchor = HEADER_SIZE + 2 * keys_len + 2
     values_len = Bytes.parseInt(buffer_or_cache:check(value_anchor)) or 0
   end
-  self.key = Datrie.open(file, self.dict_mode, HEADER_SIZE, keys_len, buffer_or_cache)
-  self.value = self.origin_dict and self.origin_dict.value or Datrie.open(file, self.dict_mode, value_anchor, values_len, buffer_or_cache)
+  self.key = Datrie(file, self.dict_mode, HEADER_SIZE, keys_len, buffer_or_cache)
+  self.value = self.origin_dict and self.origin_dict.value or Datrie(file, self.dict_mode, value_anchor, values_len, buffer_or_cache)
   assert(self.key and self.value, "Lookup table open failed.")
 end
 
@@ -1177,7 +1175,7 @@ function Dict:dump(filename)
   local file = io.open(filename or "trie.bin", "wb")
   if file == nil then return self end
   print("counting hash...")
-  local hasher = XXH64.new()
+  local hasher = XXH64()
   -- local header = self.origin_dict and "DA\x00\x02U8\x41\x02ssssssss" or "DA\x00\x02U8\x42\x00ssssssss"
   local header = self.origin_dict and "DA\x00\x02U8\x41\x02" or "DA\x00\x02U8\x42\x00"
   hasher:update({ (header .. ("\x00"):rep(8)):byte(1, -1) })
@@ -1230,7 +1228,7 @@ end
 
 function Dict:getNewCandidate()
   if not self:isLoaded() then self:load() end
-  return Iterator.new(self.key)
+  return Iterator(self.key)
 end
 
 function Dict:lookup(input)
@@ -1265,18 +1263,16 @@ end
 ---@field reverse_map table<string, string[]>
 ---@field opts table<string, any>
 ---@field origin_set KeyValueSet
-local KeyValueSet = {}
+local KeyValueSet = Class()
 
-function KeyValueSet.new(opts, origin_set)
-  return setmetatable({
-    keys = {},
-    values = {},
-    map = {},
-    encoder_map = {},
-    reverse_map = {},
-    opts = opts or {},
-    origin_set = origin_set,
-  }, { __index = KeyValueSet })
+function KeyValueSet:init(opts, origin_set)
+  self.keys = {}
+  self.values = {}
+  self.map = {}
+  self.encoder_map = {}
+  self.reverse_map = {}
+  self.opts = opts or {}
+  self.origin_set = origin_set
 end
 
 function KeyValueSet:updateReverse(key, value)
@@ -1424,11 +1420,11 @@ end
 --- Build Tools ------------------------------------------------- {{{1
 
 ---@class DictTools
-local DictTools = {}
+local DictTools = Module()
 
 ---@private
 function DictTools.loadSet(dicts, opts, origin_set)
-  local set = KeyValueSet.new(opts, origin_set)
+  local set = KeyValueSet(opts, origin_set)
   if type(dicts) == "string" then
     set:load(dicts)
   elseif type(dicts) == "table" then
@@ -1445,22 +1441,22 @@ end
 
 function DictTools.buildWith(filename, dicts, opts, reverse_opts)
   local set = DictTools.loadSet(dicts, opts)
-  local origin_dict = Dict.new("w"):build(set:build()):dump(filename)
+  local origin_dict = Dict("w"):build(set:build()):dump(filename)
   if not reverse_opts then return end
   print("Building Reverse Lookup Dict...")
   local reverse_set = DictTools.loadSet(reverse_opts.dicts, reverse_opts.opts, set)
-  Dict.new("w", nil, origin_dict):build(reverse_set:build()):dump(reverse_opts.filename)
+  Dict("w", nil, origin_dict):build(reverse_set:build()):dump(reverse_opts.filename)
 end
 
 -- TODO: 不完善，直接从 Nvim 侧复制过来，未完整支持配置化构建功能
 -- 具体用法参见 Nvim 侧
 function DictTools.asyncBuildWith(filename, dicts, opts, timer)
-  local set = KeyValueSet.new(opts)
+  local set = KeyValueSet(opts)
   print("Building dict...")
   set:asyncLoadStep(dicts, nil, timer, function()
     set:build()
     print("Dict has been built.")
-    local dict = Dict.new("w")
+    local dict = Dict("w")
     print("building values...")
     dict:asyncBuildStep(set, timer, function()
       print("Dumping dict...")
@@ -1527,16 +1523,14 @@ end
 ---@field private dicts Dict[]
 ---@field private current_dict Dict
 ---@field private candidate DatrieIterator?: all output items
-local DictManager = {}
-DictManager.__index = DictManager
+local DictManager = Class()
 
 ---@param db_mode "f"|"r"|"w"
 ---@param dict_path string?
----@return DictManager
-function DictManager.new(db_mode, dict_path, origin_dict)
+function DictManager:init(db_mode, dict_path, origin_dict)
   -- TODO: 奇怪初始化带来的奇怪的参数与参数传递写法
-  local dict = Dict.new(db_mode, dict_path, origin_dict and origin_dict.current_dict)
-  return setmetatable({ dicts = {dict}, current_dict = dict }, DictManager)
+  self.current_dict = Dict(db_mode, dict_path, origin_dict and origin_dict.current_dict)
+  self.dicts = {self.current_dict}
 end
 
 function DictManager:close()
@@ -1612,11 +1606,11 @@ end
 ---@field private macros table<string, Macro[]>
 ---@field command table<string, any>
 ---@field hijack boolean
-MacroDict = {}
-MacroDict.__index = MacroDict
+local MacroDict = Class()
 
-function MacroDict.new(macros)
-  return setmetatable({macros = macros or {}, anchor = 1, hijack = true}, MacroDict)
+function MacroDict:init(macros)
+  self.macros = macros or {}
+  self.anchor, self.hijack = 1, true
 end
 
 function MacroDict:renewCandidate(ctx, input)
@@ -1671,11 +1665,10 @@ end
 
 ---@class SwitchMacro: Macro
 ---@field switch string
-local SwitchMacro = { catagory = "switch" }
-SwitchMacro.__index = SwitchMacro
+local SwitchMacro = Class({ catagory = "switch" })
 
-function SwitchMacro.new(switch)
-  return setmetatable({ switch = switch }, SwitchMacro)
+function SwitchMacro:init(switch)
+  self.switch = switch
 end
 
 function SwitchMacro:display(ctx, _)
@@ -1700,11 +1693,10 @@ end
 ---@class EvalMacro: Macro
 ---@field hijack boolean
 ---@field expr fun(table):string
-local EvalMacro = { catagory = "eval" }
-EvalMacro.__index = EvalMacro
+local EvalMacro = Class({ catagory = "eval" })
 
-function EvalMacro.new(expr, hijack)
-  return setmetatable({ expr = expr, hijack = hijack }, EvalMacro)
+function EvalMacro:init(expr, hijack)
+  self.expr, self.hijack = expr, hijack
 end
 
 function EvalMacro:display(_, args)
@@ -1724,8 +1716,7 @@ end
 
 ---@class State
 ---@field private db DictManager?
-local State = {}
-State.__index = State
+local State = Class()
 
 function State:getProcessor(input) end
 function State:get_ascii_composer(ctx, input)
@@ -1755,23 +1746,22 @@ function State:process(ctx, input)
 end
 
 ---@class EmptyState: State
-local EmptyState = setmetatable({}, State)
+local EmptyState = Class({}, State)
 ---@class ChineseState: State
 ---@field private db DictManager
 ---@field private max_code_len integer
-local ChineseState = setmetatable({}, State)
-ChineseState.__index = ChineseState
+local ChineseState = Class({}, State)
 ---@class MacroState: State
 ---@field private db MacroDict
-local MacroState = setmetatable({}, State)
+local MacroState = Class({}, State)
 ---@class NumberState: State
-local NumberState = setmetatable({}, State)
+local NumberState = Class({}, State)
 ---@class EnglishState: ChineseState
 ---@field private db DictManager
-local EnglishState = setmetatable({}, ChineseState)
+local EnglishState = Class({}, ChineseState)
 ---@class ReverseLookupState: ChineseState
 ---@field private db DictManager
-local ReverseLookupState = setmetatable({}, ChineseState)
+local ReverseLookupState = Class({}, ChineseState)
 
 function State:loadCandidate(ctx)
   if self.db then
@@ -1854,7 +1844,7 @@ end
 --- Chinese State ----------------------------------------------- {{{2
 
 function ChineseState:init(schema, db)
-  self.db = DictManager.new(schema.db_mode, schema.db_path, db)
+  self.db = DictManager(schema.db_mode, schema.db_path, db)
   self.max_code_len = schema.max_code_len or 0
 end
 
@@ -1924,7 +1914,7 @@ end
 
 function MacroState:init(macros_set)
   -- TODO: 添加 substate 用于处理宏中的中文输入
-  self.db = MacroDict.new(macros_set)
+  self.db = MacroDict(macros_set)
 end
 
 function MacroState:getProcessor(input)
@@ -2028,18 +2018,16 @@ end
 ---@field output string?: nil for origin input and '' for empty output, when confirm is true the output is written on the screen
 ---@field confirm boolean: whether the output should be written.
 ---@field page_offset integer: work with display and candidate, which range of candidate items will be displayed
-local Menu = {}
+local Menu = Class()
 
-function Menu.new()
-  return setmetatable({
-    input = '',
-    is_composing = false,
-    selected_candidate = 1,
-    display = {},
-    output = '',
-    confirm = false,
-    page_offset = 0,
-  }, { __index = Menu })
+function Menu:init()
+  self.input = ''
+  self.is_composing = false
+  self.selected_candidate = 1
+  self.display = {}
+  self.output = ''
+  self.confirm = false
+  self.page_offset = 0
 end
 
 function Menu:resetOutput()
@@ -2119,7 +2107,7 @@ function Menu:page(dict, ctx, is_up)
 end
 
 ---@class Context
----@field punct table<string, string>
+---@field punct table<string, string|string[]>
 ---@field punc_state table<string, integer>
 ---@field page_size integer
 ---@field switches table<string, boolean|string>
@@ -2128,16 +2116,17 @@ end
 ---
 ---@field current_schema string: TODO: 添加 Schema 类或 Dict 类加强，并可以
 ---                                    通过方法获取到相关信息
-local Context = {}
+local Context = Class()
 
-function Context.new(user_config)
+function Context:init(user_config)
   ChineseState:init(user_config.zh or {})
   EnglishState:init(user_config.en or {})
   MacroState:init(user_config.macros or {})
   -- TODO: 别扭的初始化
   ReverseLookupState:init(user_config.reverse_lookup or {}, ChineseState.db)
 
-  local punct = {  -- punct should include as much as keys
+  self.punc_state = {}
+  self.punct = {  -- punct should include as much as keys
     [' '] = ' ', ['\t'] = '\t', ['`'] = '`', ['~'] = '·',
     ['.'] = '。', [','] = '，', ['/'] = '/', [';'] = '；', ['\''] = { '‘', '’' },
     ['<'] = '《', ['>'] = '》', ['?'] = '？', [':'] = '：', ['\"'] = { '“', '”' },
@@ -2148,36 +2137,27 @@ function Context.new(user_config)
   }
   if user_config and user_config.punct then
     local user_punct = user_config.punct
-    for k, v in pairs(punct) do
-      punct[k] = user_punct[k] or v
+    for k, v in pairs(self.punct) do
+      self.punct[k] = user_punct[k] or v
     end
   end
 
-  local switches = {
+  self.switches = {
     ignore_mismatch = false,
     ascii_punct = false,
     ascii_mode = true,
   }
   if user_config and user_config.switches then
     local user_switches = user_config.switches
-    for k, _ in pairs(switches) do
+    for k, _ in pairs(self.switches) do
       if user_switches[k] ~= nil then
-        switches[k] = user_switches[k]
+        self.switches[k] = user_switches[k]
       end
     end
   end
-  local toggle_event = user_config and user_config.toggle_event or {}
-  local page_size = user_config and user_config.page_size or 5
-
-  return setmetatable({
-    punct = punct,
-    punc_state = {},
-
-    menu = Menu.new(),
-    page_size = page_size,
-    switches = switches,
-    toggle_event = toggle_event,
-  }, { __index = Context })
+  self.toggle_event = user_config and user_config.toggle_event or {}
+  self.page_size = user_config and user_config.page_size or 5
+  self.menu = Menu()
 end
 
 function Context:loadCandidate(dict)
@@ -2221,18 +2201,16 @@ end
 ---@class Engine
 ---@field private context Context
 ---@field private state State
-local Engine = {}
+local Engine = Class()
 
 ---@param user_config table?
----@return Engine
-function Engine.new(user_config)
-  return setmetatable({
-    state = EmptyState,
-    context = Context.new(user_config)
-  }, { __index = Engine })
+function Engine:init(user_config)
+  self.state = EmptyState
+  self.context = Context(user_config)
 end
 
 function Engine:close()
+  simeDebug("Closing engine...")
   self.context:close()
   simeDebug("Close engine.")
 end
@@ -2263,7 +2241,7 @@ if arg[1] or not vim.fn then
     print("building key-value set...")
     DictTools.buildWith(arg[2], arg[3])
   elseif arg[2] and ("translate"):match(arg[1]) then
-    local im = Engine.new({
+    local im = Engine({
       zh = {db_path = arg[3] or "db/zh.bin", db_mode="f", max_code_len = 4},
       en = {db_path = arg[4] or "db/en.bin", db_mode="f"},
       reverse_lookup = {db_path = arg[5] or "db/py.bin", db_mode="f"},
