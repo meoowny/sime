@@ -1556,7 +1556,7 @@ end
 
 function DictManager:renewCandidate(ctx, input)
   -- lazy loading
-  if not self.current_dict:isLoaded() then self:load() end
+  if not self.candidate then self:load() end
   local state = self.current_dict:lookup(input)
   if state == nil then return end
   self.candidate:reroot(state)
