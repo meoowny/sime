@@ -1,5 +1,18 @@
 #!/usr/bin/env -S nvim -ll
 local bit = require "bit" -- used for signed 32 bit numbers
+local HEADER_SIZE = 4
+local TAIL = "TRIE"
+local KeyCode = {
+  Left = '\02',
+  Right = '\06',
+  Up = '\016',
+  Down = '\014',
+  Esc = '\027',
+  Delete = '\b',
+  Tab = '\t',
+  Cr = '\n',
+  Shift = '\015', -- TODO: 无理码
+}
 local Object = {}
 function Object:init() end
 local function Class(static_members, parent)
@@ -211,17 +224,6 @@ function XXH64:finish()
       :mul(PRIME64_2):xor(acc:rshift(29))
       :mul(PRIME64_3):xor(acc:rshift(32)) -- 强依赖于求值顺序
 end
-local KeyCode = {
-  Left = '\02',
-  Right = '\06',
-  Up = '\016',
-  Down = '\014',
-  Esc = '\027',
-  Delete = '\b',
-  Tab = '\t',
-  Cr = '\n',
-  Shift = '\015', -- TODO: 无理码
-}
 local function sortAndUniquifyTable(tbl)
   if type(tbl) ~= "table" then return end
   table.sort(tbl)
@@ -383,12 +385,21 @@ function LRUCache:check(pos)
   end
   return node.value and node.value:sub(anc, anc + 3)
 end
-local BufferedWriter = Class({size = 4096})
-function BufferedWriter:init(hasher)
-  self.ptr, self.buffer, self.hasher = 1, {}, hasher
+local HasherWriter = Class({size = 4096})
+function HasherWriter:init(hasher, file)
+  self.ptr, self.buffer, self.hasher, self.file = 1, {}, hasher, file
 end
-function BufferedWriter:write(...)
-  for _, byte in ipairs({...}) do
+function HasherWriter:write(str_or_byte, ...)
+  local bytes, data
+  if ... == nil then
+    data = str_or_byte
+    bytes = { str_or_byte:byte(1, -1) }
+  else
+    data = string.char(str_or_byte, ...)
+    bytes = {str_or_byte, ...}
+  end
+  self.file:write(data)
+  for _, byte in ipairs(bytes) do
     self.buffer[self.ptr] = byte
     self.ptr = self.ptr + 1
     if self.ptr > self.size then
@@ -397,64 +408,80 @@ function BufferedWriter:write(...)
     end
   end
 end
-function BufferedWriter:flush()
+function HasherWriter:close()
   for i = self.size, self.ptr, -1 do
     table.remove(self.buffer, i)
   end
   self.hasher:update(self.buffer)
+  self.file:seek("set", 8)
+  self.file:write(self.hasher:finish():hexBE())
+  self.file:close()
 end
-local FileCompressor = Class()
-function FileCompressor:init(file)
-  self.file = file
+local ArrayCompressor = Class()
+function ArrayCompressor:init(writer)
+  self.writer = writer
 end
-function FileCompressor:writeAll(data)
+function ArrayCompressor:writeAll(data)
   local len = #data
   if len % 4 ~= 0 then return end
   for i = 1, len, 4 do
     self:write(data:sub(i, i + 3))
   end
 end
-function FileCompressor:write(dumped_num)
-  if #dumped_num ~= 4 then return self:writeAll(dumped_num) end
-  if dumped_num == "TRIE" then return end
-  local byte = dumped_num:byte(2)
+function ArrayCompressor:write(dumped_num, ...)
+  local num_len, byte, low_bytes
+  if ... == nil then
+    num_len = #dumped_num
+    byte = dumped_num:byte(2)
+    low_bytes = dumped_num:sub(3, 4)
+  else
+    num_len = #{...} + 1
+    local high_byte, low_byte1, low_byte2 = ...
+    byte, low_bytes = high_byte, string.char(low_byte1, low_byte2)
+  end
+  if num_len ~= 4 then return self:writeAll(dumped_num) end
+  if ... == nil and dumped_num == TAIL then return end
   if byte ~= self.last_byte or self.count >= 0xff then
-    _ = self.last_byte and self.file:write(string.char(self.count, self.last_byte), self.buffer)
-    self.buffer = dumped_num:sub(3, 4)
+    if self.last_byte then
+      self.writer:write(self.count, self.last_byte)
+      self.writer:write(self.buffer)
+    end
+    self.buffer = low_bytes
     self.count = 0
   else
-    self.buffer = self.buffer .. dumped_num:sub(3, 4)
+    self.buffer = self.buffer .. low_bytes
     self.count = self.count + 1
   end
   self.last_byte = byte
   return true
 end
-function FileCompressor:flush()
+function ArrayCompressor:flush()
   if self.buffer and self.buffer ~= '' and self.last_byte then
-    self.file:write(string.char(self.count, self.last_byte), self.buffer)
+    self.writer:write(self.count, self.last_byte)
+    self.writer:write(self.buffer)
     self.buffer, self.last_byte, self.count = nil, nil, nil
   end
 end
-local FileDecompressor = Class()
-function FileDecompressor:init(file)
-  self.file = file
+local ArrayDecompressor = Class()
+function ArrayDecompressor:init(file)
+  self.reader = file
   self.count = 0
 end
-function FileDecompressor:readAllTo(writer)
+function ArrayDecompressor:readAllTo(file)
   for _ = 1, self.count do
-    writer:write(self.header, self.file:read(2))
+    file:write(self.header, self.reader:read(2))
   end
   self.count = 0
-  local fin = self.file
+  local fin = self.reader
   while true do
     local current = fin:read(4)
-    if current and current == "TRIE" then break end -- TODO: replace with const
+    if current and current == TAIL then break end
     local count, byte = current:byte(1, 2)
     local high = byte >= 0x80 and 0xff or 0x00
     local header = string.char(high, byte)
-    writer:write(header, current:sub(3, 4))
+    file:write(header, current:sub(3, 4))
     for _ = 1, count do
-      writer:write(header, fin:read(2))
+      file:write(header, fin:read(2))
     end
   end
 end
@@ -475,9 +502,9 @@ function Farray:len()
   assert(self.length)
   return self.length
 end
-function Farray:dump(file)
+function Farray:dump(writer)
   self.file:seek("set", (self.anchor + 1) * 4)
-  file:write(self.file:read(self.length and (self.length * 4) or "*a"))
+  writer:write(self.file:read(self.length and (self.length * 4) or "*a"))
 end
 local Marray = Class({ type = "Marray", close = NoopOperator })
 function Marray:init(_, default, anchor, length, buf)
@@ -504,32 +531,14 @@ function Marray:len()
   end
   return maxn
 end
-function Marray:dump(file)
-  local len, start = self:len(), 1
-  file:write(Bytes.dumpInt(len))
-  if self.buf then
-    for i = 1, self.buf_len do
-      if not self.arr[i] then
-        local tail = 4 * (self.anchor + i + 1)
-        file:write(self.buf:sub(tail - 3, tail))
-      else file:write(Bytes.dumpInt(self.arr[i]))
-      end
-    end
-    start = self.buf_len + 1
-  end
-  for i = start, len do
-    file:write(Bytes.dumpInt(self.arr[i] or 0))
-  end
-end
-function Marray:updateHasher(hasher)
-  local writer = BufferedWriter(hasher)
+function Marray:dump(writer)
   local len, start = self:len(), 1
   writer:write(Bytes.getBytesBE(len))
   if self.buf then
     for i = 1, self.buf_len do
       if not self.arr[i] then
         local tail = 4 * (self.anchor + i + 1)
-        writer:write(self.buf:sub(tail - 3, tail):byte(1, -1))
+        writer:write(self.buf:sub(tail - 3, tail))
       else writer:write(Bytes.getBytesBE(self.arr[i]))
       end
     end
@@ -538,7 +547,6 @@ function Marray:updateHasher(hasher)
   for i = start, len do
     writer:write(Bytes.getBytesBE(self.arr[i] or 0))
   end
-  writer:flush()
 end
 local Sarray = Class({ type = "Sarray", close = NoopOperator, set = NoopOperator })
 function Sarray:init(_, _, anchor, length, buf)
@@ -553,8 +561,8 @@ end
 function Sarray:len()
   return self.length
 end
-function Sarray:dump(file)
-  file:write(self.buf:sub(self.anchor, self.anchor + self.length + 1))
+function Sarray:dump(writer)
+  writer:write(self.buf:sub(self.anchor, self.anchor + self.length + 1))
 end
 local Datrie = Class({ INITIAL_STATE = 1, ROOT_CHECK = -2 })
 function Datrie:init(file, mode, anchor, length, buffer_or_cache)
@@ -567,7 +575,7 @@ function Datrie:close()
   self.check:close()
 end
 local counter = 0
-function Datrie:dump(file, need_compress)
+function Datrie:dump(writer, need_compress)
   local len, spare = self.base:len(), 0
   for state = 1, len do
     if self:isSpare(state) then spare = spare + 1 end
@@ -575,18 +583,14 @@ function Datrie:dump(file, need_compress)
   print(("(%s): %d/%d -> %f%%"):format(self.base.type, spare, len, spare / len * 100))
   print(counter)
   if need_compress then
-    local writer = FileCompressor(file)
+    local compressor = ArrayCompressor(writer)
+    self.base:dump(compressor)
+    self.check:dump(compressor)
+    compressor:flush()
+  else
     self.base:dump(writer)
     self.check:dump(writer)
-    writer:flush()
-  else
-    self.base:dump(file)
-    self.check:dump(file)
   end
-end
-function Datrie:updateHasher(hasher)
-  self.base:updateHasher(hasher)
-  self.check:updateHasher(hasher)
 end
 function Datrie:isSpare(state, b, c)
   local base, check = (b or self.base:get(state)), (c or self.check:get(state))
@@ -830,8 +834,6 @@ function Dict:init(db_mode, dict_path, origin_dict)
   self.dict_mode = db_mode
   self.origin_dict = origin_dict
 end
-local HEADER_SIZE = 4
-local TAIL = "TRIE"
 function Dict:load()
   if self.origin_dict and not self.origin_dict:isLoaded() then
     self.origin_dict:load()
@@ -843,7 +845,7 @@ function Dict:load()
     local f = io.tmpfile()
     assert(f, "Cannot open tmpfile")
     f:write(header)
-    FileDecompressor(file):readAllTo(f)
+    ArrayDecompressor(file):readAllTo(f)
     f:write(TAIL) -- TODO: replace with const
     f:flush()
     file:close()
@@ -944,23 +946,16 @@ function Dict:dump(filename, need_compress)
     flags = flags + 16
   end
   header = header .. string.char(data_size_trie_num, flags)
-  print("counting hash...")
-  local hasher = XXH64()
-  hasher:update({ (header .. ("\x00"):rep(8)):byte(1, -1) })
-  self.key:updateHasher(hasher)
+  print("counting hash while writing to file...")
+  local writer = HasherWriter(XXH64(), file)
+  writer:write(header)
+  writer:write(("\x00"):rep(8))
+  self.key:dump(writer, need_compress)
   if not self.origin_dict then
-    self.value:updateHasher(hasher)
+    self.value:dump(writer, need_compress)
   end
-  hasher:update({ TAIL:byte(1, -1) })
-  header = header .. hasher:finish():hexBE()
-  assert(#header == HEADER_SIZE * 4, "Invalid header!")
-  file:write(header)
-  self.key:dump(file, need_compress)
-  if not self.origin_dict then
-    self.value:dump(file, need_compress)
-  end
-  file:write(TAIL)
-  file:close()
+  writer:write(TAIL)
+  writer:close()
   print(("Dumped to %s!"):format(filename))
   return self
 end
