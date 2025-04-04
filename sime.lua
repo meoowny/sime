@@ -571,6 +571,81 @@ function BufferedWriter:flush()
   self.hasher:update(self.buffer)
 end
 
+--- Compressor -------------------------------------------------- {{{2
+
+---@class FileCompressor
+---@field private file file*
+---@field private buffer string
+---@field private last_byte integer
+---@field private count integer
+local FileCompressor = Class()
+
+function FileCompressor:init(file)
+  self.file = file
+end
+
+function FileCompressor:writeAll(data)
+  local len = #data
+  if len % 4 ~= 0 then return end
+  for i = 1, len, 4 do
+    self:write(data:sub(i, i + 3))
+  end
+end
+
+function FileCompressor:write(dumped_num)
+  if #dumped_num ~= 4 then return self:writeAll(dumped_num) end
+  if dumped_num == "TRIE" then return end
+  local byte = dumped_num:byte(2)
+  if byte ~= self.last_byte or self.count >= 0xff then
+    -- last_byte 为 nil 即为第一轮循环，在下面初始化相关变量
+    _ = self.last_byte and self.file:write(string.char(self.count, self.last_byte), self.buffer)
+    self.buffer = dumped_num:sub(3, 4)
+    self.count = 0
+  else
+    self.buffer = self.buffer .. dumped_num:sub(3, 4)
+    self.count = self.count + 1
+  end
+  self.last_byte = byte
+  return true
+end
+
+function FileCompressor:flush()
+  if self.buffer and self.buffer ~= '' and self.last_byte then
+    self.file:write(string.char(self.count, self.last_byte), self.buffer)
+    self.buffer, self.last_byte, self.count = nil, nil, nil
+  end
+end
+
+---@class FileDecompressor
+---@field private file file*
+---@field private header string
+---@field private count integer
+local FileDecompressor = Class()
+
+function FileDecompressor:init(file)
+  self.file = file
+  self.count = 0
+end
+
+function FileDecompressor:readAllTo(writer)
+  for _ = 1, self.count do
+    writer:write(self.header, self.file:read(2))
+  end
+  self.count = 0
+  local fin = self.file
+  while true do
+    local current = fin:read(4)
+    if current and current == "TRIE" then break end -- TODO: replace with const
+    local count, byte = current:byte(1, 2)
+    local high = byte >= 0x80 and 0xff or 0x00
+    local header = string.char(high, byte)
+    writer:write(header, current:sub(3, 4))
+    for _ = 1, count do
+      writer:write(header, fin:read(2))
+    end
+  end
+end
+
 --- Arrays ------------------------------------------------------ {{{1
 --- Farray ------------------------------------------------------ {{{2
 
@@ -751,7 +826,7 @@ function Datrie:close()
 end
 
 local counter = 0
-function Datrie:dump(file)
+function Datrie:dump(file, need_compress)
   local len, spare = self.base:len(), 0
   for state = 1, len do
     if self:isSpare(state) then spare = spare + 1 end
@@ -759,8 +834,15 @@ function Datrie:dump(file)
   print(("(%s): %d/%d -> %f%%"):format(self.base.type, spare, len, spare / len * 100))
   print(counter)
 
-  self.base:dump(file)
-  self.check:dump(file)
+  if need_compress then
+    local writer = FileCompressor(file)
+    self.base:dump(writer)
+    self.check:dump(writer)
+    writer:flush()
+  else
+    self.base:dump(file)
+    self.check:dump(file)
+  end
 end
 
 function Datrie:updateHasher(hasher)
@@ -1087,6 +1169,7 @@ end
 --- Load, close and dump ---------------------------------------- {{{2
 
 local HEADER_SIZE = 4
+local TAIL = "TRIE"
 
 ---@private
 function Dict:load()
@@ -1094,7 +1177,20 @@ function Dict:load()
     self.origin_dict:load()
   end
   local file = io.open(self.dict_path, "rb") or io.tmpfile()
-  assert(file, "Cannot open file and tmpfile")
+  assert(file, "Cannot open tmpfile")
+  local header = file:read(HEADER_SIZE * 4)
+  if header and #header == HEADER_SIZE * 4 and header:byte(8) % 32 >= 16 then
+    -- NOTE: 解压到临时文件中使用
+    local f = io.tmpfile()
+    assert(f, "Cannot open tmpfile")
+    f:write(header)
+    FileDecompressor(file):readAllTo(f)
+    f:write(TAIL) -- TODO: replace with const
+    f:flush()
+    file:close()
+    file = f
+  end
+  file:seek("set")
   local buffer_or_cache, keys_len, values_len, value_anchor
   if self.dict_mode == "r" or self.dict_mode == "w" then
     buffer_or_cache = file:read("*a") or ""
@@ -1181,29 +1277,40 @@ function Dict:push(key, value)
   end
 end
 
-function Dict:dump(filename)
+function Dict:dump(filename, need_compress)
   if not self:isLoaded() then self:load() end
   local file = io.open(filename or "trie.bin", "wb")
   if file == nil then return self end
+  -- TODO: 配置构建字典时是否需要压缩存储
+  local flags, data_size_trie_num = 0, 0x40
+  local header = "DA\x00\x03U8"
+  if self.origin_dict then
+    data_size_trie_num = data_size_trie_num + 1
+    flags = flags + 2
+  else
+    data_size_trie_num = data_size_trie_num + 2
+  end
+  if need_compress then
+    flags = flags + 16
+  end
+  header = header .. string.char(data_size_trie_num, flags)
   print("counting hash...")
   local hasher = XXH64()
-  -- local header = self.origin_dict and "DA\x00\x02U8\x41\x02ssssssss" or "DA\x00\x02U8\x42\x00ssssssss"
-  local header = self.origin_dict and "DA\x00\x02U8\x41\x02" or "DA\x00\x02U8\x42\x00"
   hasher:update({ (header .. ("\x00"):rep(8)):byte(1, -1) })
   self.key:updateHasher(hasher)
   if not self.origin_dict then
     self.value:updateHasher(hasher)
   end
-  hasher:update({ ("TRIE"):byte(1, -1) })
+  hasher:update({ TAIL:byte(1, -1) })
   header = header .. hasher:finish():hexBE()
   assert(#header == HEADER_SIZE * 4, "Invalid header!")
   file:write(header)
   -- TODO: Farray 与 Sarray 的 dump 逻辑似乎不完善
-  self.key:dump(file)
+  self.key:dump(file, need_compress)
   if not self.origin_dict then
-    self.value:dump(file)
+    self.value:dump(file, need_compress)
   end
-  file:write("TRIE")
+  file:write(TAIL)
   file:close()
   print(("Dumped to %s!"):format(filename))
   return self
@@ -1452,11 +1559,13 @@ end
 
 function DictTools.buildWith(filename, dicts, opts, reverse_opts)
   local set = DictTools.loadSet(dicts, opts)
-  local origin_dict = Dict("w"):build(set:build()):dump(filename)
+  local origin_dict = Dict("w"):build(set:build()):dump(filename, opts and opts.compress)
   if not reverse_opts then return end
   print("Building Reverse Lookup Dict...")
   local reverse_set = DictTools.loadSet(reverse_opts.dicts, reverse_opts.opts, set)
-  Dict("w", nil, origin_dict):build(reverse_set:build()):dump(reverse_opts.filename)
+  Dict("w", nil, origin_dict)
+    :build(reverse_set:build())
+    :dump(reverse_opts.filename, reverse_opts.opts and reverse_opts.opts.compress)
 end
 
 -- TODO: 不完善，直接从 Nvim 侧复制过来，未完整支持配置化构建功能

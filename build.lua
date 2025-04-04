@@ -2,10 +2,10 @@
 local dt = require("sime").DictTools
 
 print("Building Chinese dict...")
-dt.buildWith("db/cn.bin", "dicts/new-yulight.txt")
+dt.buildWith("db/cn.bin", "dicts/new-yulight.txt", { compress = true })
 
 print("Building English dict...")
-dt.buildWith("db/br.bin", "dicts/total.txt")
+dt.buildWith("db/br.bin", "dicts/total.txt", { compress = true })
 
 print("Building Test English dict...")
 dt.buildWith("db/en.bin", {
@@ -13,6 +13,7 @@ dt.buildWith("db/en.bin", {
   "dicts/rime_ice.en_ext.dict.yaml",
   "dicts/rime_ice.en.dict.yaml",
 }, {
+  compress = true,
   columns = { "text", "code" },
   algebra = {
     -- 符号派生
@@ -61,6 +62,7 @@ dt.buildWith("db/zh.bin", {
       "dicts/yuhao_pinyin.dict.yaml",
     },
     opts = {
+      compress = true,
       columns = { "text", "code" },
       algebra = {
         -- Lua 正则的一些坑： https://www.cnblogs.com/meamin9/p/4502461.html
