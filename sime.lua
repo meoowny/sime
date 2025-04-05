@@ -71,7 +71,7 @@ function Num64:__tostring()
 end
 
 function Num64:hexBE()
-  return Bytes.dumpInt(self.hi) .. Bytes.dumpInt(self.lo)
+  return string.char(Bytes.getBytesBE(self.hi)) .. string.char(Bytes.getBytesBE(self.lo))
 end
 
 ---@private
@@ -407,10 +407,6 @@ function Bytes.getBytesBE(num)
   local b3 = bit.band(rshift(num, 8), 0xff)
   local b4 = bit.band(rshift(num, 0), 0xff)
   return b1, b2, b3, b4
-end
-
-function Bytes.dumpInt(num)
-  return string.char(Bytes.getBytesBE(num))
 end
 
 --- UTF-8 Utils ------------------------------------------------- {{{2
