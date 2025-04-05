@@ -47,15 +47,8 @@ local Utf8 = Module()
 
 --- XXH64 Implements -------------------------------------------- {{{2
 
-local bnot, band, bor, bxor = bit.bnot, bit.band, bit.bor, bit.bxor
-
--- 原生 bit 库会先将 n 取余
-local function llshift(x, n)
-  return n >= 32 and 0 or bit.lshift(x, n)
-end
-local function lrshift(x, n)
-  return n >= 32 and 0 or bit.rshift(x, n)
-end
+-- NOTE: 原生 bit 库中的 lshift 与 rshift 会先将 n 取余
+local bnot, band, bor, bxor, lshift, rshift = bit.bnot, bit.band, bit.bor, bit.bxor, bit.lshift, bit.rshift
 
 ---@class Num64
 ---@field private hi integer
@@ -102,19 +95,17 @@ end
 ---@param n integer
 ---@return boolean
 function Num64:hasBit(n)
-  if n < 32 then return band(self.lo, llshift(1, n)) ~= 0
-  else return band(self.hi, llshift(1, n - 32)) ~= 0 -- n >= 64 时 lshift 结果为零
+  if n < 32 then return band(self.lo, lshift(1, n)) ~= 0
+  elseif n < 64 then return band(self.hi, lshift(1, n - 32)) ~= 0
+  else return false
   end
 end
 
 ---@param other Num64
 ---@return Num64
 function Num64:add(other)
-  self:standarlize()
-  other:standarlize()
-  local lo = self.positive(self.lo) + self.positive(other.lo)
-  local hi = self.hi + other.hi + self.carry(lo)
-  self.hi, self.lo = hi, lo
+  self.lo = self.positive(self.lo) + self.positive(other.lo)
+  self.hi = (self.hi + other.hi + self.carry(self.lo)) % 0x100000000
   return self
 end
 
@@ -132,8 +123,9 @@ function Num64:mul(other)
   self.hi, self.lo = 0, 0
   for offset = 0, 63 do
     if other:hasBit(offset) then
-      self:add(multiplicand:lshift(offset))
+      self:add(multiplicand)
     end
+    multiplicand:lshiftOne()
   end
   return self
 end
@@ -142,6 +134,28 @@ end
 ---@return Num64
 function Num64:xor(other)
   self.hi, self.lo = bxor(self.hi, other.hi), bxor(self.lo, other.lo)
+  return self
+end
+
+--- self = self xor (self >> n)
+---@param n integer
+---@return Num64
+function Num64:xorRshift(n)
+  self:standarlize()
+  if n < 32 then
+    self.lo = bxor(self.lo, bor(rshift(self.lo, n), lshift(self.hi, 32 - n)))
+    self.hi = bxor(self.hi, rshift(self.hi, n))
+  else
+    self.lo = bxor(self.lo, rshift(self.hi, n - 32))
+    self.hi = bxor(self.hi, 0)
+  end
+  return self
+end
+
+---@return Num64
+function Num64:lshiftOne()
+  self.hi = bor(lshift(self.hi, 1), rshift(self.lo, 31))
+  self.lo = lshift(self.lo, 1)
   return self
 end
 
@@ -155,65 +169,45 @@ function Num64:__lt(other)
       and self.positive(self.lo) < self.positive(other.lo)
 end
 
----@param hi integer
----@param lo integer
----@return Num64
-function Num64:bareBorInSitu(hi, lo)
-  self.hi = bor(self.hi, hi)
-  self.lo = bor(self.lo, lo)
-  return self
-end
-
----@param n integer
----@return Num64
-function Num64:lshift(n)
-  self:standarlize()
-  if n < 32 then
-    return Num64(bor(llshift(self.hi, n), lrshift(self.lo, 32 - n)), llshift(self.lo, n))
-  else
-    return Num64(llshift(self.lo, n - 32), 0)
-  end
-end
-
----@param n integer
----@return Num64
-function Num64:rshift(n)
-  self:standarlize()
-  if n < 32 then
-    return Num64(lrshift(self.hi, n), bor(lrshift(self.lo, n), llshift(self.hi, 32 - n)))
-  else
-    return Num64(0, lrshift(self.hi, n - 32))
-  end
-end
-
 ---@param n integer
 ---@return Num64
 function Num64:rotl(n)
-  local a = self:lshift(n)
-  local b = self:rshift(64 - n)
-  self.hi, self.lo = bor(a.hi, b.hi), bor(a.lo, b.lo)
+  local hi, lo = self.lo, self.hi
+  if n < 32 then
+    hi = bor(lshift(self.hi, n), rshift(self.lo, 32 - n))
+    lo = bor(lshift(self.lo, n), rshift(self.hi, 32 - n))
+  elseif n > 32 then
+    hi = bor(lshift(self.lo, n - 32), rshift(self.hi, 64 - n))
+    lo = bor(lshift(self.hi, n - 32), rshift(self.lo, 64 - n))
+  end
+  self.hi, self.lo = hi, lo
   return self
+end
+
+---@param data integer[]: size=16
+---@param pos integer
+---@return integer
+function Num64.readUintLE(data, pos)
+  return bor(
+    lshift(data[pos + 0], 0),
+    lshift(data[pos + 1], 8),
+    lshift(data[pos + 2], 16),
+    lshift(data[pos + 3], 24)
+  )
 end
 
 ---@param data integer[]: size=16
 ---@param pos integer
 ---@return Num64
 function Num64.readU32LE(data, pos)
-  return Num64(0, data[pos + 0])
-      :bareBorInSitu(0, llshift(data[pos + 1], 8))
-      :bareBorInSitu(0, llshift(data[pos + 2], 16))
-      :bareBorInSitu(0, llshift(data[pos + 3], 24))
+  return Num64(0, Num64.readUintLE(data, pos))
 end
 
 ---@param data integer[]: size=32
 ---@param pos integer
 ---@return Num64
 function Num64.readU64LE(data, pos)
-  return Num64.readU32LE(data, pos)
-      :bareBorInSitu(llshift(data[pos + 4], 0), 0)
-      :bareBorInSitu(llshift(data[pos + 5], 8), 0)
-      :bareBorInSitu(llshift(data[pos + 6], 16), 0)
-      :bareBorInSitu(llshift(data[pos + 7], 24), 0)
+  return Num64(Num64.readUintLE(data, pos + 4), Num64.readUintLE(data, pos))
 end
 
 ---@class XXH64
@@ -325,9 +319,7 @@ function XXH64:finish()
     pos = pos + 1
   end
 
-  return acc:xor(acc:rshift(33))
-      :mul(PRIME64_2):xor(acc:rshift(29))
-      :mul(PRIME64_3):xor(acc:rshift(32)) -- 强依赖于求值顺序
+  return acc:xorRshift(33):mul(PRIME64_2):xorRshift(29):mul(PRIME64_3):xorRshift(32)
 end
 
 --- Miscellaneous ----------------------------------------------- {{{2
@@ -406,14 +398,14 @@ local NoopOperator = function() end
 function Bytes.parseInt(str)
   if not str or #str < 4 then return end
   local b1, b2, b3, b4 = str:byte(1, 4)
-  return bit.lshift(b1, 24) + bit.lshift(b2, 16) + bit.lshift(b3, 8) + b4
+  return lshift(b1, 24) + lshift(b2, 16) + lshift(b3, 8) + b4
 end
 
 function Bytes.getBytesBE(num)
-  local b1 = bit.band(bit.rshift(num, 24), 0xff)
-  local b2 = bit.band(bit.rshift(num, 16), 0xff)
-  local b3 = bit.band(bit.rshift(num, 8), 0xff)
-  local b4 = bit.band(bit.rshift(num, 0), 0xff)
+  local b1 = bit.band(rshift(num, 24), 0xff)
+  local b2 = bit.band(rshift(num, 16), 0xff)
+  local b3 = bit.band(rshift(num, 8), 0xff)
+  local b4 = bit.band(rshift(num, 0), 0xff)
   return b1, b2, b3, b4
 end
 
@@ -524,7 +516,7 @@ function LRUCache:_remove_node(node)
 end
 
 function LRUCache:check(pos)
-  local page_id = bit.rshift(pos, 10)
+  local page_id = rshift(pos, 10)
   local anc = pos * 4 % self.page_size + 1
   local node = self.hashmap[page_id]
   self.ins_counter = self.ins_counter + 1
