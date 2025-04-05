@@ -1179,7 +1179,7 @@ function Dict:load()
     assert(f, "Cannot open tmpfile")
     f:write(header)
     ArrayDecompressor(file):readAllTo(f)
-    f:write(TAIL) -- TODO: replace with const
+    f:write(TAIL)
     f:flush()
     file:close()
     file = f
@@ -1624,6 +1624,31 @@ function DictTools.erase(pattern)
 end
 
 --- Dict Manager ------------------------------------------------ {{{1
+
+---@class DictManagerFactory Singleton
+---@field private dict_pool table<string, Dict>
+---@field private dict_ref_counters table<string, integer>
+local DictManagerFactory = Class({ dict_pool = {}, dict_ref_counters = {} })
+
+function DictManagerFactory:create(db_mode, dict_path)
+  _, _ = db_mode, dict_path
+  -- TODO:
+  -- 读取文件头，获取哈希
+  -- 如果已加载，且模式相符，则返回该词典，引用计数加一
+  -- （如何管理多种模式的同一词典？还是假定同一词典不会以不同模式重复打开？）
+  -- 查看是否为反查码表，如果是，则加载原码表（原码表哈希值还未放入）
+  --
+  -- 调整 DictManager 的初始化方式，直接传入一组 Dict 对象
+  -- 调整 Dict 的初始化方式，传入解析到的文件头
+  -- 未传入则可以认为是新创建的词典
+end
+
+function DictManagerFactory:close(dict_hash)
+  _ = dict_hash
+  -- TODO:
+  -- 由 DictManager 的 close 方法调用
+  -- 减少引用计数，计数为零则释放
+end
 
 ---@class DictManager
 ---@field private dicts Dict[]
