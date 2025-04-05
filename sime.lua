@@ -16,7 +16,7 @@ local KeyCode = {
   Delete = '\b',
   Tab = '\t',
   Cr = '\n',
-  Shift = '\015', -- TODO: 无理码
+  Shift = '\015',
 }
 
 --- Utils ------------------------------------------------------- {{{1
@@ -1643,6 +1643,7 @@ function DictManagerFactory:create(db_mode, dict_path)
   -- 查看是否为反查码表，如果是，则加载原码表（原码表哈希值还未放入）
   --
   -- 调整 DictManager 的初始化方式，直接传入一组 Dict 对象
+  -- 相应地，调整各 State 的 init 方法
   -- 调整 Dict 的初始化方式，传入解析到的文件头
   -- 未传入则可以认为是新创建的词典
 end
@@ -1663,7 +1664,6 @@ local DictManager = Class()
 ---@param db_mode "f"|"r"|"w"
 ---@param dict_path string?
 function DictManager:init(db_mode, dict_path, origin_dict)
-  -- TODO: 奇怪初始化带来的奇怪的参数与参数传递写法
   self.current_dict = Dict(db_mode, dict_path, origin_dict and origin_dict.current_dict)
   self.dicts = {self.current_dict}
 end
@@ -2258,7 +2258,6 @@ function Context:init(user_config)
   ChineseState:init(user_config.zh or {})
   EnglishState:init(user_config.en or {})
   MacroState:init(user_config.macros or {})
-  -- TODO: 别扭的初始化
   ReverseLookupState:init(user_config.reverse_lookup or {}, ChineseState.db)
 
   self.punc_state = {}
