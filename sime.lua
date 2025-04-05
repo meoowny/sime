@@ -572,9 +572,11 @@ function HasherWriter:close()
     table.remove(self.buffer, i)
   end
   self.hasher:update(self.buffer)
+  local hash = self.hasher:finish()
   self.file:seek("set", 8)
-  self.file:write(self.hasher:finish():hexBE())
+  self.file:write(hash:hexBE())
   self.file:close()
+  return hash
 end
 
 --- Compressor -------------------------------------------------- {{{2
@@ -1297,8 +1299,10 @@ function Dict:dump(filename, need_compress)
     self.value:dump(writer, need_compress)
   end
   writer:write(TAIL)
-  writer:close()
-  print(("Dumped to %s!"):format(filename))
+  local hash = writer:close()
+  -- TODO: Dict 对象记录自身哈希值，反查码表 dump 时在文件头写入原码表哈希值
+  -- 需要修改 HEADER_SIZE 相关的代码，读取反查码表时文件头大小有变
+  print(("Dumped to %s with <%s>!"):format(filename, hash))
   return self
 end
 
