@@ -48,7 +48,7 @@ A simple input method with datrie based on file IO, instead of loading into memo
     - [ ] 提供批量处理接口，可以额外提供一个用户指令以支持 ctrl-r= 下以命令行同款方式进行输入（主要是应对命令模式下无法默认启用 lmap）
 - [ ] 使用 vim.re 改善当前 algebra 的性能（作为可选项）
 - [ ] 完善 DictManager
-    - [ ] 为 DictManager 提供一个缓存池（或称字典生命周期管理），用字典哈希索引
+    - [ ] 为 DictManager 提供一个缓存池（或称字典生命周期管理），用字典哈希的 Base64 作为索引
     - [ ] load 时优先检查是否命中缓存（但只针对只读的情况）
     - [ ] 如何处理可写的字典
     - [ ] 更加优雅地加载反查码表
