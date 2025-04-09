@@ -1436,9 +1436,9 @@ function KeyValueSet:pushLine(line, skipped_head, opts)
     for _, algebra in ipairs(opts.algebra) do
       for _ = 1, #codes do
         local c = table.remove(codes, 1)
-        for new_code in algebra(c) do
-          table.insert(codes, new_code)
-        end
+        local new_code1, new_code2 = algebra(c)
+        table.insert(codes, new_code1)
+        table.insert(codes, new_code2)
       end
     end
     for _, c in ipairs(codes) do
@@ -1579,33 +1579,17 @@ end
 
 -- 处理码表中的码，code(pattern) -> new code(repl)
 -- fuzz 和 abbrev 不予实现
-local function generateOnceAlgebra(handlers)
+function DictTools.xform(pattern, repl)
   return function(code)
-    local i = 0
-    return function()
-      i = i + 1
-      if handlers[i] then
-        return handlers[i](code)
-      end
-    end
+    return code:gsub(pattern, repl), nil
   end
 end
 
-function DictTools.xform(pattern, repl)
-  return generateOnceAlgebra({function(code)
-    return code:gsub(pattern, repl)
-  end})
-end
-
 function DictTools.derive(pattern, repl)
-  return generateOnceAlgebra({
-    function(code)
-      return code
-    end, function(code)
-      local new_code = code:gsub(pattern, repl)
-      return new_code ~= code and new_code or nil
-    end
-  })
+  return function(code)
+    local new_code = code:gsub(pattern, repl)
+    return code, new_code ~= code and new_code or nil
+  end
 end
 
 function DictTools.xlit(pattern, repl)
@@ -1613,18 +1597,18 @@ function DictTools.xlit(pattern, repl)
   for char in pattern:gmatch(".") do
     map[char] = repl_iter()
   end
-  return generateOnceAlgebra({function(code)
+  return function(code)
     for p, r in pairs(map) do
       code = code:gsub(p, r)
     end
-    return code
-  end})
+    return code, nil
+  end
 end
 
 function DictTools.erase(pattern)
-  return generateOnceAlgebra({function(code)
-    return not code:match(pattern) and code or nil
-  end})
+  return function(code)
+    return not code:match(pattern) and code or nil, nil
+  end
 end
 
 --- Dict Manager ------------------------------------------------ {{{1
