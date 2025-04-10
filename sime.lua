@@ -1241,15 +1241,19 @@ end
 function Dict:buildMap(map, key)
   if not map or not map[1] then return end
   local key_state = self.key:insert(Datrie.INITIAL_STATE, { (key .. '\t'):byte(1, -1) })
-  local value_set, value_dict = {}, (self.origin_dict and self.origin_dict.key or self.value)
+  local i, value_set, value_dict = 0, {}, (self.origin_dict and self.origin_dict.key or self.value)
   assert(value_dict)
-  for i, value in ipairs(map) do
+  for _, value in ipairs(map) do
     local value_state = value_dict:walk(value)
     if value_state and not value_set[value_state] then
       value_set[value_state] = true
-      -- 不能用注释内容，循环疑似被优化展开了
-      local state = self.key:insertByte(key_state, i)--#self.key:getChildBytes(key_state))
+      local state = self.key:insertByte(key_state, i)
       state = self.key:setLeafBase(state, -value_state, true)
+      i = i + 1 -- NOTE: i 的处理过程应同 KeyValueSet:build
+      if i >= 0xff then
+        key_state = self.key:insertByte(key_state, i)
+        i = 0
+      end
     end
   end
 end
@@ -1516,9 +1520,14 @@ function KeyValueSet:build()
   end
   if not self.origin_set then
     for _, key in ipairs(self.keys) do
-      for i, value in ipairs(self.map[key] or {}) do
-        self.reverse_map[value] = self.reverse_map[value] or {}
-        table.insert(self.reverse_map[value], ("%s\t%s"):format(key, string.char(i)))
+      local i, value_set = 0, {}
+      for _, value in ipairs(self.map[key] or {}) do
+        if not value_set[value] then
+          value_set[value] = true
+          self.reverse_map[value] = self.reverse_map[value] or {}
+          table.insert(self.reverse_map[value], ("%s\t%s"):format(key, string.char(i)))
+          i = (i + 1) % 256 -- NOTE: i 的处理过程同 buildMap
+        end
       end
     end
   end
