@@ -1525,8 +1525,8 @@ function KeyValueSet:build()
         if not value_set[value] then
           value_set[value] = true
           self.reverse_map[value] = self.reverse_map[value] or {}
-          table.insert(self.reverse_map[value], ("%s\t%s"):format(key, string.char(i)))
-          i = (i + 1) % 256 -- NOTE: i 的处理过程同 buildMap
+          table.insert(self.reverse_map[value], ("%s\t%s%s"):format(key, string.char(0xff):rep(math.floor(i / 255)), string.char(i % 255)))
+          i = i + 1 -- NOTE: i 的处理过程同 buildMap
         end
       end
     end
