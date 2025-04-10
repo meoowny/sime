@@ -1241,19 +1241,15 @@ end
 function Dict:buildMap(map, key)
   if not map or not map[1] then return end
   local key_state = self.key:insert(Datrie.INITIAL_STATE, { (key .. '\t'):byte(1, -1) })
-  local i, value_set, value_dict = 0, {}, (self.origin_dict and self.origin_dict.key or self.value)
+  local value_dict = (self.origin_dict and self.origin_dict.key or self.value)
   assert(value_dict)
-  for _, value in ipairs(map) do
+  for i, value in ipairs(map) do -- NOTE: i 的处理过程应同 KeyValueSet:build
     local value_state = value_dict:walk(value)
-    if value_state and not value_set[value_state] then
-      value_set[value_state] = true
-      local state = self.key:insertByte(key_state, i)
-      state = self.key:setLeafBase(state, -value_state, true)
-      i = i + 1 -- NOTE: i 的处理过程应同 KeyValueSet:build
-      if i >= 0xff then
-        key_state = self.key:insertByte(key_state, i)
-        i = 0
-      end
+    assert(value_state, ("Value '%s' not found"):format(value))
+    local state = self.key:insertByte(key_state, (i - 1) % 0xff)
+    state = self.key:setLeafBase(state, -value_state, true)
+    if i % 0xff == 0 then
+      key_state = self.key:insertByte(key_state, 0xff)
     end
   end
 end
@@ -1518,16 +1514,21 @@ function KeyValueSet:build()
       postponeUncommonWord(tbl, set)
     end
   end
+  for _, key in ipairs(self.keys) do
+    local map, value_set = {}, {}
+    for _, value in ipairs(self.map[key] or {}) do
+      if not value_set[value] then
+        value_set[value] = true
+        table.insert(map, value)
+      end
+    end
+    self.map[key] = map
+  end
   if not self.origin_set then
     for _, key in ipairs(self.keys) do
-      local i, value_set = 0, {}
-      for _, value in ipairs(self.map[key] or {}) do
-        if not value_set[value] then
-          value_set[value] = true
-          self.reverse_map[value] = self.reverse_map[value] or {}
-          table.insert(self.reverse_map[value], ("%s\t%s%s"):format(key, string.char(0xff):rep(math.floor(i / 255)), string.char(i % 255)))
-          i = i + 1 -- NOTE: i 的处理过程同 buildMap
-        end
+      for i, value in ipairs(self.map[key] or {}) do -- NOTE: i 的处理过程同 buildMap
+        self.reverse_map[value] = self.reverse_map[value] or {}
+        table.insert(self.reverse_map[value], ("%s\t%s%s"):format(key, string.char(0xff):rep(math.floor((i - 1) / 0xff)), string.char((i - 1) % 0xff)))
       end
     end
   end
