@@ -21,6 +21,9 @@ local KeyCode = {
 
 --- Utils ------------------------------------------------------- {{{1
 
+-- NOTE: 原生 bit 库中的 lshift 与 rshift 会先将 n 取余
+local bnot, band, bor, bxor, lshift, rshift = bit.bnot, bit.band, bit.bor, bit.bxor, bit.lshift, bit.rshift
+
 local function Module()
   return {}
 end
@@ -42,13 +45,73 @@ local function Class(static_members, parent)
   return setmetatable(class, meta_class)
 end
 
+--- Bytecode Handler -------------------------------------------- {{{2
+
+local NoopOperator = function() end
 local Bytes = Module()
+
+---@param str string
+---@return integer?
+function Bytes.parseInt(str)
+  if not str or #str < 4 then return end
+  local b1, b2, b3, b4 = str:byte(1, 4)
+  return lshift(b1, 24) + lshift(b2, 16) + lshift(b3, 8) + b4
+end
+
+function Bytes.getBytesBE(num)
+  local b1 = bit.band(rshift(num, 24), 0xff)
+  local b2 = bit.band(rshift(num, 16), 0xff)
+  local b3 = bit.band(rshift(num, 8), 0xff)
+  local b4 = bit.band(rshift(num, 0), 0xff)
+  return b1, b2, b3, b4
+end
+
+--- UTF-8 Utils ------------------------------------------------- {{{2
+
 local Utf8 = Module()
 
---- XXH64 Implements -------------------------------------------- {{{2
+function Utf8.charLen(str, start)
+  local byte = str:byte(start)
+  if byte == nil then return nil
+  elseif byte >= 0xf8 then return nil
+  elseif byte >= 0xf0 then return 4
+  elseif byte >= 0xe0 then return 3
+  elseif byte >= 0xc0 then return 2
+  elseif byte >= 0x80 then return nil
+  else return 1
+  end
+end
 
--- NOTE: 原生 bit 库中的 lshift 与 rshift 会先将 n 取余
-local bnot, band, bor, bxor, lshift, rshift = bit.bnot, bit.band, bit.bor, bit.bxor, bit.lshift, bit.rshift
+function Utf8.strLen(str, start, tail)
+  start = start or 1
+  tail = tail or #str
+  local i, cnt = start, 0
+  while i <= tail do
+    local len = Utf8.charLen(str, i)
+    if len == nil then break end
+    cnt = cnt + 1
+    i = i + len
+  end
+  return cnt
+end
+
+function Utf8.readStr(str, start, tail)
+  start = start or 1
+  tail = tail or #str
+  local cur, i = start, 0
+
+  return function()
+    if cur > tail then return end
+    local len = Utf8.charLen(str, cur)
+    if len == nil or cur + len - 1 > tail then return end
+    local s = str:sub(cur, cur + len - 1)
+    cur = cur + len
+    i = i + 1
+    return i, s
+  end
+end
+
+--- XXH64 Implements -------------------------------------------- {{{2
 
 ---@class Num64
 ---@field private hi integer
@@ -386,69 +449,6 @@ local function simeDebug(...)
   if f then
     f:write(message, '\n')
     f:close()
-  end
-end
-
---- Bytecode Handler -------------------------------------------- {{{2
-
-local NoopOperator = function() end
-
----@param str string
----@return integer?
-function Bytes.parseInt(str)
-  if not str or #str < 4 then return end
-  local b1, b2, b3, b4 = str:byte(1, 4)
-  return lshift(b1, 24) + lshift(b2, 16) + lshift(b3, 8) + b4
-end
-
-function Bytes.getBytesBE(num)
-  local b1 = bit.band(rshift(num, 24), 0xff)
-  local b2 = bit.band(rshift(num, 16), 0xff)
-  local b3 = bit.band(rshift(num, 8), 0xff)
-  local b4 = bit.band(rshift(num, 0), 0xff)
-  return b1, b2, b3, b4
-end
-
---- UTF-8 Utils ------------------------------------------------- {{{2
-
-function Utf8.charLen(str, start)
-  local byte = str:byte(start)
-  if byte == nil then return nil
-  elseif byte >= 0xf8 then return nil
-  elseif byte >= 0xf0 then return 4
-  elseif byte >= 0xe0 then return 3
-  elseif byte >= 0xc0 then return 2
-  elseif byte >= 0x80 then return nil
-  else return 1
-  end
-end
-
-function Utf8.strLen(str, start, tail)
-  start = start or 1
-  tail = tail or #str
-  local i, cnt = start, 0
-  while i <= tail do
-    local len = Utf8.charLen(str, i)
-    if len == nil then break end
-    cnt = cnt + 1
-    i = i + len
-  end
-  return cnt
-end
-
-function Utf8.readStr(str, start, tail)
-  start = start or 1
-  tail = tail or #str
-  local cur, i = start, 0
-
-  return function()
-    if cur > tail then return end
-    local len = Utf8.charLen(str, cur)
-    if len == nil or cur + len - 1 > tail then return end
-    local s = str:sub(cur, cur + len - 1)
-    cur = cur + len
-    i = i + 1
-    return i, s
   end
 end
 
