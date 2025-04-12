@@ -1417,16 +1417,10 @@ local function getColumns(iter, order)
   return columns.text, columns.code, columns.weight, columns.stem, columns.other
 end
 
-function KeyValueSet:pushLine(line, skipped_head, opts)
-  if not skipped_head then
-    return line == opts.read_from
-  elseif line:match("^#") then return true
-  end
+function KeyValueSet:pushLine(line, opts)
   local text, code, weight, stem, other = getColumns(line:gmatch("[^\t]+"), opts.columns)
   _, _ = weight, other -- TODO: 权重、其他
-  if self.origin_set and not self.origin_set.reverse_map[text] then
-    return true
-  end
+  if self.origin_set and not self.origin_set.reverse_map[text] then return end
   if text == nil or code == nil then
     if text ~= nil and opts.auto_encode then
       self:push(self:encode(text), text)
@@ -1449,7 +1443,6 @@ function KeyValueSet:pushLine(line, skipped_head, opts)
     self:updateReverse(stem or code, text)
     self:push(code, text)
   end
-  return true
 end
 
 function KeyValueSet:loadOpts(opts)
@@ -1465,7 +1458,11 @@ function KeyValueSet:load(filename, opts)
   opts = self:loadOpts(opts)
   local skipped_head = not opts.read_from
   for line in io.lines(filename) do
-    skipped_head = self:pushLine(line, skipped_head, opts)
+    if not skipped_head then
+      skipped_head = line == opts.read_from
+    elseif line:match("^#") then
+    else self:pushLine(line, opts)
+    end
   end
   return self
 end
@@ -1477,8 +1474,13 @@ function KeyValueSet:asyncLoadStep(filename, opts, timer, callback)
   local function run_step()
     local line = getNextLine()
     if line then
-      skipped_head = self:pushLine(line, skipped_head, opts)
-      timer:start(0, 0, run_step)
+      if not skipped_head then
+        skipped_head = line == opts.read_from
+      elseif line:match("^#") then
+      else
+        self:pushLine(line, opts)
+        timer:start(0, 0, run_step)
+      end
     else callback()
     end
   end
