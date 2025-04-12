@@ -144,6 +144,13 @@ u64 finish(Xxh *self) {
   return acc;
 }
 
+void toHexBE(u64 hash, char *buf) {
+  for (int i = 7; i >= 0; i--) {
+    buf[i] = hash % 256;
+    hash = hash >> 8;
+  }
+}
+
 int main() {
   {
     Xxh hasher = newHasher(0);
