@@ -2367,7 +2367,7 @@ end
 
 --- }}}
 
-if arg[1] or not vim.fn then
+if vim.uv.thread_getname(vim.uv.thread_self()) == 'nvim' and (arg[1] or not vim.fn) then
   if #arg >= 3 and ("dump"):match(arg[1]) then
     print("building key-value set...")
     DictTools.buildWith(arg[2], arg[3])
