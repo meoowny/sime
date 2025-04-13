@@ -1354,11 +1354,12 @@ function Dict:getValue(state)
   return string.char(unpack(self.value:getValue(id)))
 end
 
+---@param state integer
+---@return integer[]?
 function Dict:getReverseKey(state)
   if not self:isReverseLookup() then return end
   local value_state = self.key:getBase(state)
-  local origin_key = self.origin_dict.key:getValue(value_state)
-  return string.char(unpack(origin_key)):sub(1, -3)
+  return self.origin_dict.key:getValue(value_state)
 end
 
 --- Key Value Set ----------------------------------------------- {{{1
@@ -1702,12 +1703,11 @@ function DictManager:getValue(state)
 end
 
 function DictManager:getCurrentComment()
-  if not self.current_dict:isReverseLookup() then
-    local bytes = self.candidate:getBytes()
-    return #bytes > 2 and string.char(unpack(bytes)):sub(1, -3) or nil
-  else
-    return self.current_dict:getReverseKey(self.candidate:peek())
-  end
+  local bytes = self.current_dict:isReverseLookup()
+                and self.current_dict:getReverseKey(self.candidate:peek())
+                or self.candidate:getBytes()
+  local comment = string.char(unpack(bytes)):match("[^\t]*")
+  return #comment > 0 and comment or nil
 end
 
 function DictManager:isCandidateAvailable()
