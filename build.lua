@@ -1,7 +1,7 @@
 #!/usr/bin/env -S nvim -ll
 
-local start = vim.uv.now()
 local function new_work(func)
+  local start = vim.uv.now()
   vim.uv.new_work(func, function(filename)
     print(("==== %s used %fs ===="):format(filename, (vim.uv.now() - start) / 1000))
   end):queue()
