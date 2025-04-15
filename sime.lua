@@ -925,7 +925,13 @@ function Datrie:insertByte(state, byte)
     return next_state
   elseif not self:isSpare(next_state) then
     local conflict_state = self.check:get(next_state)
-    local child_bytes, conflict_child_bytes = self:getChildBytes(state), self:getChildBytes(conflict_state)
+    local child_bytes, conflict_child_bytes = {}, {}
+    self:forEachChildByte(state, function(bt)
+      table.insert(child_bytes, bt)
+    end)
+    self:forEachChildByte(conflict_state, function(bt)
+      table.insert(conflict_child_bytes, bt)
+    end)
 
     if self.check:get(state) ~= conflict_state and #conflict_child_bytes < #child_bytes then
       local new_base = self:findAvailableBase(conflict_state, conflict_child_bytes)
@@ -995,9 +1001,9 @@ function Datrie:migrate(old_state, new_state, parent_state)
   self.check:set(new_state, parent_state)
 
   old_base = math.abs(old_base)
-  for _, byte in ipairs(self:getChildBytes(old_state)) do
+  self:forEachChildByte(old_state, function(byte)
     self.check:set(old_base + byte, new_state)
-  end
+  end)
   self.base:set(old_state, nil)
   self.check:set(old_state, nil)
 end
@@ -1015,17 +1021,15 @@ function Datrie:walk(prefix)
   return state
 end
 
-function Datrie:getChildBytes(state)
-  local result = {}
+function Datrie:forEachChildByte(state, callback)
   local base = self:getBase(state)
-  if base == nil then return result end
+  if base == nil then return end
   for child_state = base + 255, base, -1 do
     if self.check:get(child_state) == state then
       local byte = child_state - base
-      table.insert(result, byte)
+      callback(byte)
     end
   end
-  return result
 end
 
 function Datrie:getNextChild(state, ignore_leaf, anchor_byte)
