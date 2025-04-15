@@ -428,21 +428,6 @@ local function postponeUncommonWord(tbl, charset)
   end
 end
 
-local function asyncIpairsStep(tbl, timer, block, callback)
-  local getVar, t, i = ipairs(tbl)
-  local function run_step()
-    local idx, var = getVar(t, i)
-    i = idx
-    if i then
-      block(i, var)
-      timer:start(0, 0, run_step)
-    else
-      callback()
-    end
-  end
-  return run_step
-end
-
 local function simeDebug(...)
   local message = table.concat({...}, '\t')
   local f = io.open("ime.log", "a")
@@ -829,7 +814,6 @@ function Datrie:close()
   self.check:close()
 end
 
-local counter = 0
 ---@param writer HasherWriter
 ---@param need_compress boolean
 function Datrie:dump(writer, need_compress)
@@ -838,7 +822,6 @@ function Datrie:dump(writer, need_compress)
     if self:isSpare(state) then spare = spare + 1 end
   end
   print(("(%s): %d/%d -> %f%%"):format(self.base.type, spare, len, spare / len * 100))
-  print(counter)
 
   if need_compress then
     local compressor = ArrayCompressor(writer)
@@ -995,7 +978,6 @@ end
 
 ---@private
 function Datrie:migrate(old_state, new_state, parent_state)
-  counter = counter + 1
   local old_base = self.base:get(old_state)
   self.base:set(new_state, old_base)
   self.check:set(new_state, parent_state)
@@ -1230,18 +1212,6 @@ function Dict:build(key_value)
   return self
 end
 
-function Dict:asyncBuildStep(key_value, timer, callback)
-  if not self:isLoaded() then self:load() end
-  return asyncIpairsStep(key_value.values, timer, function (_, value)
-    self.value:insert(Datrie.INITIAL_STATE, {value:byte(1, -1)})
-  end, function()
-    print("building keys...")
-    timer:start(0, 0, asyncIpairsStep(key_value.keys, timer, function(_, key)
-      self:buildMap(key_value.map[key], key)
-    end, callback))
-  end)
-end
-
 function Dict:buildMap(map, key)
   if not map or not map[1] then return end
   local key_state = self.key:insert(Datrie.INITIAL_STATE, { (key .. '\t'):byte(1, -1) })
@@ -1472,26 +1442,6 @@ function KeyValueSet:load(filename, opts)
   return self
 end
 
-function KeyValueSet:asyncLoadStep(filename, opts, timer, callback)
-  opts = self:loadOpts(opts)
-  local skipped_head = not opts.read_from
-  local getNextLine = io.lines(filename)
-  local function run_step()
-    local line = getNextLine()
-    if line then
-      if not skipped_head then
-        skipped_head = line == opts.read_from
-      elseif line:match("^#") then
-      else
-        self:pushLine(line, opts)
-        timer:start(0, 0, run_step)
-      end
-    else callback()
-    end
-  end
-  return run_step
-end
-
 function KeyValueSet:push(key, value)
   if not self.origin_set then
     self.map[key] = self.map[key] or {}
@@ -1573,25 +1523,6 @@ function DictTools.buildWith(filename, dicts, opts, reverse_opts)
   Dict("w", nil, origin_dict)
     :build(reverse_set:build())
     :dump(reverse_opts.filename, reverse_opts.opts and reverse_opts.opts.compress)
-end
-
--- TODO: 不完善，直接从 Nvim 侧复制过来，未完整支持配置化构建功能
--- 具体用法参见 Nvim 侧
-function DictTools.asyncBuildWith(filename, dicts, opts, timer)
-  local set = KeyValueSet(opts)
-  print("Building dict...")
-  set:asyncLoadStep(dicts, nil, timer, function()
-    set:build()
-    print("Dict has been built.")
-    local dict = Dict("w")
-    print("building values...")
-    dict:asyncBuildStep(set, timer, function()
-      print("Dumping dict...")
-      dict:dump(filename)
-      timer:close()
-      timer:stop()
-    end)()
-  end)()
 end
 
 -- 处理码表中的码，code(pattern) -> new code(repl)

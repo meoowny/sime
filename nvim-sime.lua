@@ -5,6 +5,7 @@ local Engine = Sime.Engine
 local Macro = Sime.Macro
 local SwitchMacro = Macro.SwitchMacro
 local EvalMacro = Macro.EvalMacro
+local uv = vim.uv
 
 local M = { buf_id = 0, win_id = 0, buildDict = DictTools.buildWith, newWord = Engine.newWord }
 local config = {
@@ -237,9 +238,18 @@ function M.setup(user_config)
 end
 
 vim.api.nvim_create_user_command("SimeDump", function(opts)
-  local timer = vim.uv.new_timer()
-  assert(timer)
-  DictTools.asyncBuildWith(opts.fargs[2], opts.fargs[1], nil, timer)
+  local function new_work(func)
+    local start = uv.now()
+    uv.new_work(func, function(filename)
+      print(("==== %s used %fs ===="):format(filename, (uv.now() - start) / 1000))
+    end):queue(opts.fargs[2], opts.fargs[1])
+  end
+
+  new_work(function(filename, dicts)
+    print("Building Chinese dict...")
+    require("sime").DictTools.buildWith(filename, dicts, { compress = true })
+    return filename
+  end)
 end, { nargs = "+", complete = "file" })
 
 vim.api.nvim_create_autocmd("VimLeavePre", {
