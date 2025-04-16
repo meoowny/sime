@@ -1,0 +1,2419 @@
+#!/usr/bin/env -S nvim -ll
+local bit = require "bit" -- used for signed 32 bit numbers
+local ffi = require "ffi"
+
+--- Constants --------------------------------------------------- {{{1
+
+local HEADER_SIZE = 4
+local TAIL = "TRIE"
+
+---@enum KeyCode
+local KeyCode = {
+  Left = '\02',
+  Right = '\06',
+  Up = '\016',
+  Down = '\014',
+  Esc = '\027',
+  Delete = '\b',
+  Tab = '\t',
+  Cr = '\n',
+  Shift = '\015',
+}
+
+--- Utils ------------------------------------------------------- {{{1
+
+-- NOTE: 原生 bit 库中的 lshift 与 rshift 会先将 n 取余
+local bnot, band, bor, bxor, lshift, rshift = bit.bnot, bit.band, bit.bor, bit.bxor, bit.lshift, bit.rshift
+
+local function Module()
+  return {}
+end
+
+---@class Object
+local Object = {}
+function Object:init() end
+
+local function Class(static_members, parent)
+  local class = static_members or {}
+  class.__index = class
+  local meta_class = { __index = parent or Object }
+  class.mt = meta_class -- 用于优化 __call，如 Num64 处可以减少一次 init 调用
+  function meta_class:__call(...)
+    local obj = setmetatable({}, class)
+    obj:init(...)
+    return obj
+  end
+  return setmetatable(class, meta_class)
+end
+
+--- Bytecode Handler -------------------------------------------- {{{2
+
+local NoopOperator = function() end
+local Bytes = Module()
+
+---@param str string
+---@return integer?
+function Bytes.parseInt(str)
+  if not str or #str < 4 then return end
+  local b1, b2, b3, b4 = str:byte(1, 4)
+  return lshift(b1, 24) + lshift(b2, 16) + lshift(b3, 8) + b4
+end
+
+function Bytes.getBytesBE(num)
+  local b1 = bit.band(rshift(num, 24), 0xff)
+  local b2 = bit.band(rshift(num, 16), 0xff)
+  local b3 = bit.band(rshift(num, 8), 0xff)
+  local b4 = bit.band(rshift(num, 0), 0xff)
+  return b1, b2, b3, b4
+end
+
+--- UTF-8 Utils ------------------------------------------------- {{{2
+
+local Utf8 = Module()
+
+function Utf8.charLen(str, start)
+  local byte = str:byte(start)
+  if byte == nil then return nil
+  elseif byte >= 0xf8 then return nil
+  elseif byte >= 0xf0 then return 4
+  elseif byte >= 0xe0 then return 3
+  elseif byte >= 0xc0 then return 2
+  elseif byte >= 0x80 then return nil
+  else return 1
+  end
+end
+
+function Utf8.strLen(str, start, tail)
+  start = start or 1
+  tail = tail or #str
+  local i, cnt = start, 0
+  while i <= tail do
+    local len = Utf8.charLen(str, i)
+    if len == nil then break end
+    cnt = cnt + 1
+    i = i + len
+  end
+  return cnt
+end
+
+function Utf8.readStr(str, start, tail)
+  start = start or 1
+  tail = tail or #str
+  local cur, i = start, 0
+
+  return function()
+    if cur > tail then return end
+    local len = Utf8.charLen(str, cur)
+    if len == nil or cur + len - 1 > tail then return end
+    local s = str:sub(cur, cur + len - 1)
+    cur = cur + len
+    i = i + 1
+    return i, s
+  end
+end
+
+--- XXH64 Implements -------------------------------------------- {{{2
+
+---@class Num64
+---@field private hi integer
+---@field private lo integer
+local Num64 = Class()
+
+---@param hi integer
+---@param lo integer
+---@return Num64
+function Num64.mt:__call(hi, lo)
+  return setmetatable({ hi = hi, lo = lo }, Num64)
+end
+
+function Num64:clone()
+  return setmetatable({ hi = self.hi, lo = self.lo }, Num64)
+end
+
+function Num64:__tostring()
+  return ("%08X"):format(self.hi):sub(-8, -1) .. ("%08X"):format(self.lo):sub(-8, -1)
+end
+
+function Num64:hexBE()
+  return string.char(Bytes.getBytesBE(self.hi)) .. string.char(Bytes.getBytesBE(self.lo))
+end
+
+---@private
+function Num64:standarlize()
+  self.hi = band(self.hi, 0xffffffff)
+  self.lo = band(self.lo, 0xffffffff)
+  return self
+end
+
+---@private
+function Num64.carry(n)
+  return n > 0xffffffff and 1 or 0
+end
+
+---@private
+function Num64.positive(n)
+  return n % 0x100000000 -- Lua 的取模运算会直接将负数处理为正数
+end
+
+---@private
+---@param n integer
+---@return boolean
+function Num64:hasBit(n)
+  if n < 32 then return band(self.lo, lshift(1, n)) ~= 0
+  elseif n < 64 then return band(self.hi, lshift(1, n - 32)) ~= 0
+  else return false
+  end
+end
+
+---@param other Num64
+---@return Num64
+function Num64:add(other)
+  self.lo = self.positive(self.lo) + self.positive(other.lo)
+  self.hi = (self.hi + other.hi + self.carry(self.lo)) % 0x100000000
+  return self
+end
+
+function Num64:neg()
+  self:standarlize()
+  local lo = self.positive(bnot(self.lo)) + 1
+  local hi = bnot(self.hi) + self.carry(lo)
+  return Num64(hi, lo)
+end
+
+---@param other Num64
+---@return Num64
+function Num64:mul(other)
+  local multiplicand = self:clone()
+  self.hi, self.lo = 0, 0
+  for offset = 0, 63 do
+    if other:hasBit(offset) then
+      self:add(multiplicand)
+    end
+    multiplicand:lshiftOne()
+  end
+  return self
+end
+
+---@param other Num64
+---@return Num64
+function Num64:xor(other)
+  self.hi, self.lo = bxor(self.hi, other.hi), bxor(self.lo, other.lo)
+  return self
+end
+
+--- self = self xor (self >> n)
+---@param n integer
+---@return Num64
+function Num64:xorRshift(n)
+  self:standarlize()
+  if n < 32 then
+    self.lo = bxor(self.lo, bor(rshift(self.lo, n), lshift(self.hi, 32 - n)))
+    self.hi = bxor(self.hi, rshift(self.hi, n))
+  else
+    self.lo = bxor(self.lo, rshift(self.hi, n - 32))
+    self.hi = bxor(self.hi, 0)
+  end
+  return self
+end
+
+---@return Num64
+function Num64:lshiftOne()
+  self.hi = bor(lshift(self.hi, 1), rshift(self.lo, 31))
+  self.lo = lshift(self.lo, 1)
+  return self
+end
+
+---@param other Num64
+---@return boolean
+function Num64:__lt(other)
+  self:standarlize()
+  other:standarlize()
+  return self.positive(self.hi) < self.positive(other.hi)
+      or self.hi == other.hi
+      and self.positive(self.lo) < self.positive(other.lo)
+end
+
+---@param n integer
+---@return Num64
+function Num64:rotl(n)
+  local hi, lo = self.lo, self.hi
+  if n < 32 then
+    hi = bor(lshift(self.hi, n), rshift(self.lo, 32 - n))
+    lo = bor(lshift(self.lo, n), rshift(self.hi, 32 - n))
+  elseif n > 32 then
+    hi = bor(lshift(self.lo, n - 32), rshift(self.hi, 64 - n))
+    lo = bor(lshift(self.hi, n - 32), rshift(self.lo, 64 - n))
+  end
+  self.hi, self.lo = hi, lo
+  return self
+end
+
+---@param data integer[]: size=16
+---@param pos integer
+---@return integer
+function Num64.readUintLE(data, pos)
+  return bor(
+    lshift(data[pos + 0], 0),
+    lshift(data[pos + 1], 8),
+    lshift(data[pos + 2], 16),
+    lshift(data[pos + 3], 24)
+  )
+end
+
+---@param data integer[]: size=16
+---@param pos integer
+---@return Num64
+function Num64.readU32LE(data, pos)
+  return Num64(0, Num64.readUintLE(data, pos))
+end
+
+---@param data integer[]: size=32
+---@param pos integer
+---@return Num64
+function Num64.readU64LE(data, pos)
+  return Num64(Num64.readUintLE(data, pos + 4), Num64.readUintLE(data, pos))
+end
+
+---@class XXH64
+---@field private seed Num64
+---@field private acc Num64[]: size=4
+---@field private total_len Num64
+---@field private buf_ptr integer
+---@field private buf integer[]: size=32
+local XXH64 = Class()
+
+local PRIME64_1 = Num64(0x9E3779B1, 0x85EBCA87)
+local PRIME64_2 = Num64(0xC2B2AE3D, 0x27D4EB4F)
+local PRIME64_3 = Num64(0x165667B1, 0x9E3779F9)
+local PRIME64_4 = Num64(0x85EBCA77, 0xC2B2AE63)
+local PRIME64_5 = Num64(0x27D4EB2F, 0x165667C5)
+
+---@param seed Num64?
+function XXH64:init(seed)
+  seed = seed or Num64(0, 0)
+  self.seed = seed
+  self.acc = {
+    seed:clone():add(PRIME64_1):add(PRIME64_2),
+    seed:clone():add(PRIME64_2),
+    seed:clone(),
+    seed:clone():add(PRIME64_1:neg()),
+  }
+  self.total_len = Num64(0, 0)
+  self.buf, self.buf_ptr = {}, 1
+end
+
+---@private
+---@param acc Num64
+---@param lane Num64
+---@return Num64
+function XXH64.round(acc, lane)
+  return acc:add(lane:mul(PRIME64_2)):rotl(31):mul(PRIME64_1)
+end
+
+function XXH64:processStripe()
+  local lane1 = Num64.readU64LE(self.buf, 1)
+  self.acc[1] = XXH64.round(self.acc[1], lane1)
+  local lane2 = Num64.readU64LE(self.buf, 9)
+  self.acc[2] = XXH64.round(self.acc[2], lane2)
+  local lane3 = Num64.readU64LE(self.buf, 17)
+  self.acc[3] = XXH64.round(self.acc[3], lane3)
+  local lane4 = Num64.readU64LE(self.buf, 25)
+  self.acc[4] = XXH64.round(self.acc[4], lane4)
+end
+
+---@private
+---@param acc Num64
+---@param accN Num64
+---@return Num64
+function XXH64.mergeAccumulator(acc, accN)
+  return acc:xor(XXH64.round(Num64(0, 0), accN:clone())):mul(PRIME64_1):add(PRIME64_4)
+end
+
+---@return Num64
+function XXH64:convergenceAccumulator()
+  local acc = self.acc[1]:clone():rotl(1):add(self.acc[2]:clone():rotl(7))
+      :add(self.acc[3]:clone():rotl(12)):add(self.acc[4]:clone():rotl(18))
+  acc = XXH64.mergeAccumulator(acc, self.acc[1])
+  acc = XXH64.mergeAccumulator(acc, self.acc[2])
+  acc = XXH64.mergeAccumulator(acc, self.acc[3])
+  acc = XXH64.mergeAccumulator(acc, self.acc[4])
+  return acc
+end
+
+---@param data integer[]
+function XXH64:update(data)
+  for pos = 1, #data do
+    self.buf[self.buf_ptr] = data[pos]
+    self.buf_ptr = self.buf_ptr + 1
+    if self.buf_ptr > 32 then
+      self:processStripe()
+      self.buf_ptr = 1
+    end
+  end
+  self.total_len:add(Num64(0, #data))
+  return self
+end
+
+---@return Num64
+function XXH64:finish()
+  local acc = self.total_len < Num64(0, 32)
+      and self.seed:clone():add(PRIME64_5)
+      or self:convergenceAccumulator()
+
+  acc:add(self.total_len)
+
+  local pos = 1
+  local remaining_len = self.buf_ptr - 1
+  while remaining_len >= 8 do
+    local lane = Num64.readU64LE(self.buf, pos)
+    acc:xor(XXH64.round(Num64(0, 0), lane)):rotl(27):mul(PRIME64_1):add(PRIME64_4)
+    remaining_len = remaining_len - 8
+    pos = pos + 8
+  end
+  if remaining_len >= 4 then
+    local lane = Num64.readU32LE(self.buf, pos)
+    acc:xor(lane:mul(PRIME64_1)):rotl(23):mul(PRIME64_2):add(PRIME64_3)
+    remaining_len = remaining_len - 4
+    pos = pos + 4
+  end
+  while remaining_len >= 1 do
+    local lane = Num64(0, self.buf[pos])
+    acc:xor(lane:mul(PRIME64_5)):rotl(11):mul(PRIME64_1)
+    remaining_len = remaining_len - 1
+    pos = pos + 1
+  end
+
+  return acc:xorRshift(33):mul(PRIME64_2):xorRshift(29):mul(PRIME64_3):xorRshift(32)
+end
+
+--- Miscellaneous ----------------------------------------------- {{{2
+
+local function sortAndUniquifyTable(tbl)
+  if type(tbl) ~= "table" then return end
+  table.sort(tbl)
+  local slow, len = 1, #tbl
+  for fast = 2, len do
+    if tbl[slow] ~= tbl[fast] then
+      tbl[slow + 1] = tbl[fast]
+      slow = slow + 1
+    end
+  end
+  for i = slow + 1, len do
+    tbl[i] = nil
+  end
+end
+
+local function hasUncommonChar(word, charset)
+  for _, ch in Utf8.readStr(word) do
+    if not charset[ch] then return true end
+  end
+  return false
+end
+
+local function postponeUncommonWord(tbl, charset)
+  local is_uncommon_word, start = {}, nil
+  for i, word in ipairs(tbl) do
+    is_uncommon_word[i] = hasUncommonChar(word, charset)
+    start = start or is_uncommon_word[i] and i or nil
+  end
+  if not start then return end
+  local len, slow = #tbl, start
+  for fast = start + 1, len do
+    if not is_uncommon_word[fast] then
+      for i = fast - 1, slow, -1 do
+        tbl[i], tbl[i+1] = tbl[i+1], tbl[i]
+        is_uncommon_word[i], is_uncommon_word[i+1] = is_uncommon_word[i+1], is_uncommon_word[i]
+      end
+      slow = slow + 1
+    end
+  end
+end
+
+local function simeDebug(...)
+  local message = table.concat({...}, '\t')
+  local f = io.open("ime.log", "a")
+  if f then
+    f:write(message, '\n')
+    f:close()
+  end
+end
+
+--- LRU Cache --------------------------------------------------- {{{2
+
+---@class LRUNode
+---@field key any
+---@field value any
+---@field prev LRUNode?
+---@field next LRUNode?
+local LRUNode = Class()
+
+function LRUNode.mt:__call(key, value)
+  return setmetatable({ key = key, value = value }, LRUNode)
+end
+
+---@class LRUCache
+---@field private file file*
+---@field private capacity integer
+---@field private size integer
+---@field private hashmap table<integer, LRUNode>
+---@field private head LRUNode
+---@field private tail LRUNode
+---@field public ins_counter integer
+---@field public page_fault_counter integer
+---@field page_size integer: static const
+local LRUCache = Class({ page_size = 4096 })
+
+function LRUCache:init(file, capacity)
+  assert(capacity > 0, "Capacity must be positive")
+  self.file = file
+  self.capacity, self.size = capacity, 0
+  self.hashmap = {}
+  self.head = LRUNode(nil, nil)
+  self.tail = LRUNode(nil, nil)
+  self.ins_counter, self.page_fault_counter = 0, 0
+  self.head.next = self.tail
+  self.tail.prev = self.head
+  return self
+end
+
+function LRUCache:_insert_to_head(node)
+  node.prev = self.head
+  node.next = self.head.next
+  self.head.next.prev = node
+  self.head.next = node
+end
+
+function LRUCache:_move_to_head(node)
+  if node.prev == self.head then return end
+  self:_remove_node(node)
+  self:_insert_to_head(node)
+end
+
+function LRUCache:_remove_node(node)
+  node.prev.next = node.next
+  node.next.prev = node.prev
+  node.prev = nil
+  node.next = nil
+  return node
+end
+
+function LRUCache:check(pos)
+  local page_id = rshift(pos, 10)
+  local anc = pos * 4 % self.page_size + 1
+  local node = self.hashmap[page_id]
+  self.ins_counter = self.ins_counter + 1
+  if node then self:_move_to_head(node)
+  else
+    self.page_fault_counter = self.page_fault_counter + 1
+    self.file:seek("set", page_id * self.page_size)
+    local block = self.file:read(self.page_size)
+    node = LRUNode(page_id, block)
+    self.hashmap[page_id] = node
+    self:_insert_to_head(node)
+    if self.size >= self.capacity then
+      local removed = self:_remove_node(self.tail.prev)
+      self.hashmap[removed.key] = nil
+    else self.size = self.size + 1
+    end
+  end
+  return node.value and node.value:sub(anc, anc + 3)
+end
+
+--- Buffer ------------------------------------------------------ {{{2
+
+---@class HasherWriter
+---@field private ptr integer
+---@field private buffer integer[]
+---@field private hasher XXH64
+---@field private file file*
+---@field size integer: static const
+local HasherWriter = Class({size = 4096})
+
+function HasherWriter:init(hasher, file)
+  self.ptr, self.buffer, self.hasher, self.file = 1, {}, hasher, file
+end
+
+function HasherWriter:write(str_or_byte, ...)
+  local bytes, data
+  if ... == nil then
+    data = str_or_byte
+    bytes = { str_or_byte:byte(1, -1) }
+  else
+    data = string.char(str_or_byte, ...)
+    bytes = {str_or_byte, ...}
+  end
+  self.file:write(data)
+  for _, byte in ipairs(bytes) do
+    self.buffer[self.ptr] = byte
+    self.ptr = self.ptr + 1
+    if self.ptr > self.size then
+      self.hasher:update(self.buffer)
+      self.ptr = 1
+    end
+  end
+end
+
+function HasherWriter:close()
+  for i = self.size, self.ptr, -1 do
+    table.remove(self.buffer, i)
+  end
+  self.hasher:update(self.buffer)
+  local hash = self.hasher:finish()
+  self.file:seek("set", 8)
+  self.file:write(hash:hexBE())
+  self.file:close()
+  return hash
+end
+
+--- Compressor -------------------------------------------------- {{{2
+
+---@class ArrayCompressor
+---@field private writer HasherWriter
+---@field private buffer string
+---@field private last_byte integer
+---@field private count integer
+local ArrayCompressor = Class()
+
+function ArrayCompressor:init(writer)
+  self.writer = writer
+end
+
+function ArrayCompressor:writeAll(data)
+  local len = #data
+  if len % 4 ~= 0 then return end
+  for i = 1, len, 4 do
+    self:write(data:sub(i, i + 3))
+  end
+end
+
+function ArrayCompressor:write(dumped_num, ...)
+  local num_len, byte, low_bytes
+  if ... == nil then
+    num_len = #dumped_num
+    byte = dumped_num:byte(2)
+    low_bytes = dumped_num:sub(3, 4)
+  else
+    num_len = #{...} + 1
+    local high_byte, low_byte1, low_byte2 = ...
+    byte, low_bytes = high_byte, string.char(low_byte1, low_byte2)
+  end
+  if num_len ~= 4 then return self:writeAll(dumped_num) end
+  if ... == nil and dumped_num == TAIL then return end
+  if byte ~= self.last_byte or self.count >= 0xff then
+    -- last_byte 为 nil 即为第一轮循环，在下面初始化相关变量
+    if self.last_byte then
+      self.writer:write(self.count, self.last_byte)
+      self.writer:write(self.buffer)
+    end
+    self.buffer = low_bytes
+    self.count = 0
+  else
+    self.buffer = self.buffer .. low_bytes
+    self.count = self.count + 1
+  end
+  self.last_byte = byte
+  return true
+end
+
+function ArrayCompressor:flush()
+  if self.buffer and self.buffer ~= '' and self.last_byte then
+    self.writer:write(self.count, self.last_byte)
+    self.writer:write(self.buffer)
+    self.buffer, self.last_byte, self.count = nil, nil, nil
+  end
+end
+
+---@class ArrayDecompressor
+---@field private reader file*
+---@field private header string
+---@field private count integer
+local ArrayDecompressor = Class()
+
+function ArrayDecompressor:init(file)
+  self.reader = file
+  self.count = 0
+end
+
+---@param file file*
+function ArrayDecompressor:readAllTo(file)
+  for _ = 1, self.count do
+    file:write(self.header, self.reader:read(2))
+  end
+  self.count = 0
+  local fin = self.reader
+  while true do
+    local current = fin:read(4)
+    if current and current == TAIL then break end
+    local count, byte = current:byte(1, 2)
+    local high = byte >= 0x80 and 0xff or 0x00
+    local header = string.char(high, byte)
+    file:write(header, current:sub(3, 4))
+    for _ = 1, count do
+      file:write(header, fin:read(2))
+    end
+  end
+end
+
+--- Arrays ------------------------------------------------------ {{{1
+--- Farray ------------------------------------------------------ {{{2
+
+---@class Farray
+---@field private file file*
+---@field private anchor integer
+---@field private length integer?
+---@field private cache LRUCache
+---@field get fun(Farray, integer): integer
+---@field set fun(Farray, integer, integer)
+---@field type string: static const
+---@field set fun(self):nil static const
+local Farray = Class({ type = "Farray", set = NoopOperator })
+
+function Farray:init(file, _, anchor, length, cache)
+  self.file = file
+  self.cache = cache
+  self.anchor = anchor
+  self.length = length
+end
+
+function Farray:close()
+  self.file:close()
+end
+
+function Farray:get(key)
+  simeDebug("try get:", self.anchor + key, self.cache.page_fault_counter, self.cache.ins_counter, self.cache.page_fault_counter / self.cache.ins_counter, self.cache.size)
+  return Bytes.parseInt(self.cache:check(self.anchor + key)) or 0
+end
+
+function Farray:len()
+  assert(self.length)
+  return self.length
+end
+
+---@param writer HasherWriter|ArrayCompressor
+function Farray:dump(writer)
+  self.file:seek("set", (self.anchor + 1) * 4)
+  writer:write(self.file:read(self.length and (self.length * 4) or "*a"))
+end
+
+--- Marray ------------------------------------------------------ {{{2
+
+---@class Marray
+---@field private arr integer[]
+---@field private anchor integer?
+---@field private buf_len integer?
+---@field private buf string?
+---@field get fun(Farray, integer): integer
+---@field set fun(Farray, integer, integer)
+---@field type string: static const
+---@field close fun(self):nil static const
+local Marray = Class({ type = "Marray", close = NoopOperator })
+
+function Marray:init(_, default, anchor, length, buf)
+  if length == nil or length ~= 0 then
+    self.arr, self.buf = {}, buf
+    self.anchor, self.buf_len = anchor, length
+  else self.arr = default
+  end
+end
+
+function Marray:get(key)
+  if not self.arr[key] and self.buf and key <= self.buf_len then
+    local tail = 4 * (self.anchor + key + 1)
+    self.arr[key] = Bytes.parseInt(self.buf:sub(tail - 3, tail))
+  end
+  return self.arr[key] or 0
+end
+
+function Marray:set(key, value)
+  self.arr[key] = value
+end
+
+function Marray:len()
+  local maxn = table.maxn(self.arr)
+  if self.buf_len and self.buf_len > maxn then
+    maxn = self.buf_len
+  end
+  return maxn
+end
+
+---@param writer HasherWriter|ArrayCompressor
+function Marray:dump(writer)
+  local len, start = self:len(), 1
+  writer:write(Bytes.getBytesBE(len))
+  if self.buf then
+    for i = 1, self.buf_len do
+      if not self.arr[i] then
+        local tail = 4 * (self.anchor + i + 1)
+        writer:write(self.buf:sub(tail - 3, tail))
+      else writer:write(Bytes.getBytesBE(self.arr[i]))
+      end
+    end
+    start = self.buf_len + 1
+  end
+  for i = start, len do
+    writer:write(Bytes.getBytesBE(self.arr[i] or 0))
+  end
+end
+
+--- Barray ------------------------------------------------------ {{{2
+
+---@class Barray
+---@field private arr ffi.cdata*
+---@field private size integer
+---@field get fun(Farray, integer): integer
+---@field set fun(Farray, integer, integer)
+---@field type string: static const
+---@field close fun(self):nil static const
+local Barray = Class({ type = "Barray", close = NoopOperator })
+
+function Barray:init(_, default)
+  self.size = math.max(20, #default)
+  self.arr = ffi.new("int[?]", self.size + 1)
+  for i, v in ipairs(default or {}) do
+    self.arr[i] = v
+  end
+end
+
+function Barray:resize(size)
+  local arr = ffi.new("int[?]", size + 1)
+  ffi.copy(arr, self.arr, math.min(self.size, size) * 4 + 4)
+  self.arr = arr
+  self.size = size
+end
+
+function Barray:scaleDown()
+  for i = self.size, 0, -1 do
+    if self.arr[i] ~= 0 then
+      self:resize(i)
+      break
+    end
+  end
+end
+
+function Barray:get(key)
+  if key > self.size then return 0 end
+  return self.arr[key]
+end
+
+function Barray:set(key, value)
+  if key > self.size then return end
+  self.arr[key] = value or 0
+end
+
+function Barray:len()
+  return self.size
+end
+
+---@param writer HasherWriter|ArrayCompressor
+function Barray:dump(writer)
+  local len = self:len()
+  writer:write(Bytes.getBytesBE(len))
+  for i = 1, len do
+    writer:write(Bytes.getBytesBE(self.arr[i]))
+  end
+end
+
+--- Sarray ------------------------------------------------------ {{{2
+
+---@class Sarray
+---@field private buf string
+---@field private anchor integer
+---@field private length integer?
+---@field get fun(Farray, integer): integer
+---@field set fun(Farray, integer, integer)
+---@field type string: static const
+---@field set fun(self):nil static const
+---@field close fun(self):nil static const
+local Sarray = Class({ type = "Sarray", close = NoopOperator, set = NoopOperator })
+
+function Sarray:init(_, _, anchor, length, buf)
+  self.buf = buf
+  self.anchor = anchor
+  self.length = length
+end
+
+function Sarray:get(key)
+  local tail = 4 * (self.anchor + key + 1)
+  -- 去除检查提高性能
+  -- if key > self.length then return 0 end
+  return Bytes.parseInt(self.buf:sub(tail - 3, tail)) or 0
+end
+
+function Sarray:len()
+  return self.length
+end
+
+---@param writer HasherWriter|ArrayCompressor
+function Sarray:dump(writer)
+  writer:write(self.buf:sub(self.anchor, self.anchor + self.length + 1))
+end
+
+--- Datrie ------------------------------------------------------ {{{1
+
+---@class Datrie
+---@field private base Farray|Marray|Sarray|Barray
+---@field private check Farray|Marray|Sarray|Barray
+---@field INITIAL_STATE integer: static const
+---@field ROOT_CHECK integer: static const
+local Datrie = Class({ INITIAL_STATE = 1, ROOT_CHECK = -2 })
+
+---@param file file*
+---@param mode? "f"|"r"|"w": default as 'f'
+---@param anchor integer
+---@param length integer
+---@param buffer_or_cache string|LRUCache
+function Datrie:init(file, mode, anchor, length, buffer_or_cache)
+  local Array = mode == "r" and Sarray or mode == "w" and Marray or mode == "b" and Barray or Farray
+  self.base = Array(file, { 1 }, anchor, length, buffer_or_cache)
+  self.check = Array(file, { Datrie.ROOT_CHECK }, anchor + length + 1, length, buffer_or_cache)
+end
+
+function Datrie:close()
+  self.base:close()
+  self.check:close()
+end
+
+---@param writer HasherWriter
+---@param need_compress boolean
+function Datrie:dump(writer, need_compress)
+  self:scaleDown()
+  local len, spare = self.base:len(), 0
+  for state = 1, len do
+    if self:isSpare(state) then spare = spare + 1 end
+  end
+  print(("(%s): %d/%d -> %f%%"):format(self.base.type, spare, len, spare / len * 100))
+
+  if need_compress then
+    local compressor = ArrayCompressor(writer)
+    self.base:dump(compressor)
+    self.check:dump(compressor)
+    compressor:flush()
+  else
+    self.base:dump(writer)
+    self.check:dump(writer)
+  end
+end
+
+function Datrie:resize(size)
+  if self.base.resize and self.base:len() <= size then
+    local s = size * 2
+    self.base:resize(s)
+    self.check:resize(s)
+  end
+end
+
+function Datrie:scaleDown()
+  if self.base.scaleDown then
+    self.base:scaleDown()
+    self.check:scaleDown()
+  end
+end
+
+--- Utils ------------------------------------------------------- {{{2
+
+function Datrie:isSpare(state, b, c)
+  local base, check = (b or self.base:get(state)), (c or self.check:get(state))
+  return (base == nil or base == 0) and (check == nil or check == 0)
+end
+
+function Datrie:isLeaf(state)
+  local base = self.base:get(state)
+  return (base and base < 0), base
+end
+
+function Datrie:isRoot(state, check)
+  return (check or self.check:get(state)) == Datrie.ROOT_CHECK
+end
+
+function Datrie:markLeaf(state)
+  local base = self.base:get(state)
+  if base and base > 0 then
+    self.base:set(state, -base)
+  end
+end
+
+function Datrie:getBase(state)
+  local base = self.base:get(state) or 0
+  if self:isSpare(state, base) then return end
+  return math.abs(base)
+end
+
+function Datrie:getCheck(state)
+  if self:isSpare(state) then return end
+  return self.check:get(state)
+end
+
+function Datrie:setLeafBase(state, value, makesure_leaf)
+  if self:isSpare(state) or value >= 0 then return end
+  if not makesure_leaf then
+    local base = math.abs(self.base:get(state))
+    for child_state = base + 255, base, -1 do
+      if self.check:get(child_state) == state then
+        return
+      end
+    end
+  end
+  self.base:set(state, value)
+end
+
+---@param state integer
+---@param byte integer
+---@param base integer?: for optimization
+---@return integer?
+function Datrie:step(state, byte, base)
+  local next_state = (base or math.abs(self.base:get(state))) + byte
+  return self.check:get(next_state) == state and next_state or nil
+end
+
+--- Build ------------------------------------------------------- {{{2
+
+function Datrie:insert(init_state, bytes)
+  local state = init_state
+  for _, byte in ipairs(bytes) do
+    state = self:insertByte(state, byte)
+  end
+  return state
+end
+
+function Datrie:insertByte(state, byte)
+  local next_base = math.abs(self.base:get(state))
+  local next_state = next_base + byte
+  self:resize(next_state)
+
+  if self.check:get(next_state) == state then
+    return next_state
+  elseif not self:isSpare(next_state) then
+    local conflict_state = self.check:get(next_state)
+    local child_bytes, conflict_child_bytes = {}, {}
+    self:forEachChildByte(state, function(bt)
+      table.insert(child_bytes, bt)
+    end)
+    self:forEachChildByte(conflict_state, function(bt)
+      table.insert(conflict_child_bytes, bt)
+    end)
+
+    if self.check:get(state) ~= conflict_state and #conflict_child_bytes < #child_bytes then
+      local new_base = self:findAvailableBase(conflict_state, conflict_child_bytes)
+      self:rebase(conflict_state, new_base, conflict_child_bytes)
+    else
+      next_base = self:findAvailableBase(state, child_bytes, byte)
+      self:rebase(state, next_base, child_bytes)
+      next_state = next_base + byte
+      self:resize(next_state)
+    end
+  end
+  self.check:set(next_state, state)
+  self.base:set(next_state, next_base)
+
+  return next_state
+end
+
+---@private
+function Datrie:findAvailableBase(state, child_bytes, byte)
+  local old_base = self.base:get(state)
+  local new_base = math.abs(old_base) + 1 - 100
+  new_base = new_base > 0 and new_base or 1
+  while byte and not self:isSpare(new_base + byte)
+    or not self:isUsable(child_bytes, new_base) or new_base == old_base do
+    new_base = new_base + 1
+  end
+  return new_base
+end
+
+---@private
+function Datrie:isUsable(child_bytes, new_base)
+  for _, byte in ipairs(child_bytes) do
+    if not self:isSpare(new_base + byte) then
+      return false
+    end
+  end
+  return true
+end
+
+---@private
+function Datrie:rebase(state, new_base, child_bytes)
+  local old_base = math.abs(self.base:get(state))
+  if new_base > old_base then
+    for i = 1, #child_bytes do
+      local byte = child_bytes[i]
+      local old_state, new_state = old_base + byte, new_base + byte
+      self:resize(new_state)
+      self:migrate(old_state, new_state, state)
+    end
+  else
+    for i = #child_bytes, 1, -1 do
+      local byte = child_bytes[i]
+      local old_state, new_state = old_base + byte, new_base + byte
+      self:migrate(old_state, new_state, state)
+    end
+  end
+  local is_leaf = self:isLeaf(state)
+  self.base:set(state, new_base)
+  if is_leaf then
+    self:markLeaf(state)
+  end
+end
+
+---@private
+function Datrie:migrate(old_state, new_state, parent_state)
+  local old_base = self.base:get(old_state)
+  self.base:set(new_state, old_base)
+  self.check:set(new_state, parent_state)
+
+  old_base = math.abs(old_base)
+  self:forEachChildByte(old_state, function(byte)
+    self.check:set(old_base + byte, new_state)
+  end)
+  self.base:set(old_state, nil)
+  self.check:set(old_state, nil)
+end
+
+--- Query & Getter ---------------------------------------------- {{{2
+
+function Datrie:walk(prefix)
+  if prefix == nil then return end
+  ---@type integer?
+  local state = self.INITIAL_STATE
+  for _, byte in ipairs { prefix:byte(1, -1) } do
+    if state == nil then break end
+    state = self:step(state, byte)
+  end
+  return state
+end
+
+function Datrie:forEachChildByte(state, callback)
+  local base = self:getBase(state)
+  if base == nil then return end
+  for child_state = base + 255, base, -1 do
+    if self.check:get(child_state) == state then
+      local byte = child_state - base
+      callback(byte)
+    end
+  end
+end
+
+function Datrie:getNextChild(state, ignore_leaf, anchor_byte)
+  local is_leaf, base = self:isLeaf(state)
+  if ignore_leaf and is_leaf then return nil end
+  base = math.abs(base or 0)
+  for byte = anchor_byte or 0, 255 do
+    local child_state = self:step(state, byte, base)
+    if child_state then
+      return child_state, byte
+    end
+  end
+  return nil
+end
+
+---@private
+function Datrie:getByte(state, check)
+  if self:isSpare(state, nil, check) then return end
+  local base = math.abs(self.base:get(check or self.check:get(state)))
+  return state - base
+end
+
+function Datrie:getValue(state, delimiter, n)
+  local d = delimiter and string.byte(delimiter)
+  local result, cnt, check = {}, 0, self.check:get(state)
+  while not self:isRoot(state, check) do
+    local byte = self:getByte(state, check)
+    if byte == nil or d and byte == d or n and cnt >= n then break end
+    table.insert(result, 1, byte)
+    cnt = cnt + 1
+    state = check
+    check = self.check:get(state)
+  end
+  return result
+end
+
+--- Iterator ---------------------------------------------------- {{{1
+
+---@class DatrieIterator
+---@field private trie Datrie
+---@field private root_state integer?
+---@field private current_state integer?
+---@field private bytes integer[]
+local Iterator = Class()
+
+function Iterator:init(trie, root_state)
+  self.trie, self.bytes = trie, {}
+  self.root_state, self.current_state = root_state, root_state
+end
+
+function Iterator:reroot(root_state)
+  self.root_state = root_state
+  self.current_state = root_state
+  self.bytes = {}
+  return self
+end
+
+function Iterator:move(byte)
+  simeDebug("move to:", string.char(byte), byte, string.char(unpack(self.bytes)))
+  if self.current_state == nil then return self end
+  self.current_state = self.trie:step(self.current_state, byte)
+  self.root_state = self.current_state
+  self.bytes = {}
+  return self
+end
+
+function Iterator:next()
+  if self.current_state == nil then return end
+  repeat
+    local next_state, new_byte = self.trie:getNextChild(self.current_state, true)
+
+    if next_state and new_byte then
+      table.insert(self.bytes, new_byte)
+      self.current_state = next_state
+    else
+      if not self.bytes[1] then self.current_state = nil end
+      while self.bytes[1] do
+        local current_byte = table.remove(self.bytes)
+        local parent_state = self.trie:getCheck(self.current_state)
+        assert(parent_state, "Invalid state")
+        local sibling_state, sibling_byte = self.trie:getNextChild(parent_state, true, current_byte + 1)
+        if sibling_state then
+          table.insert(self.bytes, sibling_byte)
+          self.current_state = sibling_state
+          break
+        else
+          self.current_state = parent_state ~= self.root_state and parent_state or nil
+        end
+      end
+    end
+  until self.current_state == nil or self.trie:isLeaf(self.current_state)
+  simeDebug("next state:", self.current_state)
+  return self.current_state
+end
+
+function Iterator:skip(n)
+  for _ = 1, n do
+    if self:next() == nil then break end
+  end
+  return self
+end
+
+function Iterator:peek()
+  return self.current_state
+end
+
+function Iterator:isConsumed()
+  return self.current_state == nil
+end
+
+function Iterator:reset()
+  self.current_state = self.root_state
+  self.bytes = {}
+  return self
+end
+
+function Iterator:getBytes()
+  return self.bytes
+end
+
+--- Generic Dict ------------------------------------------------ {{{1
+
+---@class Dict
+---@field private key Datrie?
+---@field private value Datrie?
+---@field private dict_path string
+---@field private dict_mode "f"|"r"|"w"
+---@field private origin_dict Dict
+local Dict = Class()
+
+---@param db_mode "f"|"r"|"w"
+---@param dict_path string?
+function Dict:init(db_mode, dict_path, origin_dict)
+  -- lazy loading
+  self.dict_path = dict_path or "trie.bin"
+  self.dict_mode = db_mode
+  self.origin_dict = origin_dict
+end
+
+--- Load, close and dump ---------------------------------------- {{{2
+
+---@private
+function Dict:load()
+  if self.origin_dict and not self.origin_dict:isLoaded() then
+    self.origin_dict:load()
+  end
+  local file = io.open(self.dict_path, "rb") or io.tmpfile()
+  assert(file, "Cannot open tmpfile")
+  local header = file:read(HEADER_SIZE * 4)
+  if header and #header == HEADER_SIZE * 4 and header:byte(8) % 32 >= 16 then
+    -- NOTE: 解压到临时文件中使用
+    local f = io.tmpfile()
+    assert(f, "Cannot open tmpfile")
+    f:write(header)
+    ArrayDecompressor(file):readAllTo(f)
+    f:write(TAIL)
+    f:flush()
+    file:close()
+    file = f
+  end
+  file:seek("set")
+  local buffer_or_cache, keys_len, values_len, value_anchor
+  if self.dict_mode == "r" or self.dict_mode == "w" then
+    buffer_or_cache = file:read("*a") or ""
+    keys_len = Bytes.parseInt(buffer_or_cache:sub(HEADER_SIZE * 4 + 1, HEADER_SIZE * 4 + 4)) or 0
+    value_anchor = HEADER_SIZE + 2 * keys_len + 2
+    values_len = Bytes.parseInt(buffer_or_cache:sub(value_anchor * 4 + 1, value_anchor * 4 + 4)) or 0
+    file:close()
+  else
+    buffer_or_cache = LRUCache(file, 128)
+    keys_len = Bytes.parseInt(buffer_or_cache:check(HEADER_SIZE)) or 0
+    value_anchor = HEADER_SIZE + 2 * keys_len + 2
+    values_len = Bytes.parseInt(buffer_or_cache:check(value_anchor)) or 0
+  end
+  self.key = Datrie(file, self.dict_mode, HEADER_SIZE, keys_len, buffer_or_cache)
+  self.value = self.origin_dict and self.origin_dict.value or Datrie(file, self.dict_mode, value_anchor, values_len, buffer_or_cache)
+  assert(self.key and self.value, "Lookup table open failed.")
+end
+
+function Dict:close()
+  if not self:isLoaded() then return end
+  self.key:close()
+  self.value:close()
+end
+
+function Dict:build(key_value)
+  if not self:isLoaded() then self:load() end
+  if not self.origin_dict then
+    print("building values...")
+    for _, value in ipairs(key_value.values) do
+      self.value:insert(Datrie.INITIAL_STATE, {value:byte(1, -1)})
+    end
+  end
+  print("building keys...")
+  for _, key in ipairs(key_value.keys) do
+    self:buildMap(key_value.map[key], key)
+  end
+  return self
+end
+
+function Dict:buildMap(map, key)
+  if not map or not map[1] then return end
+  local key_state = self.key:insert(Datrie.INITIAL_STATE, { (key .. '\t'):byte(1, -1) })
+  local value_dict = (self.origin_dict and self.origin_dict.key or self.value)
+  assert(value_dict)
+  for i, value in ipairs(map) do -- NOTE: i 的处理过程应同 KeyValueSet:build
+    local value_state = value_dict:walk(value)
+    assert(value_state, ("Value '%s' not found"):format(value))
+    local state = self.key:insertByte(key_state, (i - 1) % 0xff)
+    state = self.key:setLeafBase(state, -value_state, true)
+    if i % 0xff == 0 then
+      key_state = self.key:insertByte(key_state, 0xff)
+    end
+  end
+end
+
+-- TODO: 一个不完善的用户造词，在 Engine.newWord 处调用
+function Dict:push(key, value)
+  if not self:isLoaded() then self:load() end
+  local value_state = self.value:insert(Datrie.INITIAL_STATE, {value:byte(1, -1)})
+  local key_state = self.key:insert(Datrie.INITIAL_STATE, { (key .. '\t'):byte(1, -1) })
+  local leaf_byte = 0
+  while true do
+    local leaf_state, byte = self.key:getNextChild(key_state, true, leaf_byte)
+    if leaf_state and self.key:getBase(leaf_state) == value_state then
+      break
+    elseif byte then leaf_byte = byte + 1
+    else
+      key_state = self.key:insertByte(key_state, leaf_byte + 1)
+      key_state = self.key:setLeafBase(key_state, -value_state, true)
+      break
+    end
+  end
+end
+
+function Dict:dump(filename, need_compress)
+  if not self:isLoaded() then self:load() end
+  local file = io.open(filename or "trie.bin", "wb")
+  if file == nil then return self end
+  local flags, data_size_trie_num = 0, 0x40
+  local header = "DA\x00\x03U8"
+  if self.origin_dict then
+    data_size_trie_num = data_size_trie_num + 1
+    flags = flags + 2
+  else
+    data_size_trie_num = data_size_trie_num + 2
+  end
+  if need_compress then
+    flags = flags + 16
+  end
+  header = header .. string.char(data_size_trie_num, flags)
+  print("counting hash while writing to file...")
+  local writer = HasherWriter(XXH64(), file)
+  writer:write(header)
+  writer:write(("\x00"):rep(8))
+  -- TODO: Farray 与 Sarray 的 dump 逻辑似乎不完善
+  self.key:dump(writer, need_compress)
+  if not self.origin_dict then
+    self.value:dump(writer, need_compress)
+  end
+  writer:write(TAIL)
+  local hash = writer:close()
+  -- TODO: Dict 对象记录自身哈希值，反查码表 dump 时在文件头写入原码表哈希值
+  -- 需要修改 HEADER_SIZE 相关的代码，读取反查码表时文件头大小有变
+  print(("Dumped to %s with <%s>!"):format(filename, hash))
+  return self
+end
+
+-- TODO: 待优化，未被调用
+function Dict:convert(filename)
+  if not self:isLoaded() then self:load() end
+  local f = io.open(filename, "w")
+  if not f then return end
+  local iter = self:getNewCandidate()
+  assert(iter)
+  iter:reroot(Datrie.INITIAL_STATE)
+  while not iter:isConsumed() do
+    local state = iter:next()
+    if not state then break end
+    local key = string.char(unpack(self.key:getValue(state))):sub(1, -3)
+    local value = self:getValue(state)
+    f:write(key .. '\t' .. value .. '\n')
+  end
+  f:close()
+end
+
+--- Application Layer ------------------------------------------- {{{2
+
+function Dict:isLoaded()
+  return self.key and self.value
+end
+
+function Dict:isReverseLookup()
+  return self.origin_dict ~= nil
+end
+
+function Dict:getNewCandidate()
+  if not self:isLoaded() then self:load() end
+  return Iterator(self.key)
+end
+
+function Dict:lookup(input)
+  -- lazy loading
+  if not self:isLoaded() then self:load() end
+  simeDebug("walk to:", input)
+  return self.key:walk(input)
+end
+
+function Dict:getValue(state)
+  local id = self.key:getBase(state)
+  if self:isReverseLookup() then
+    id = self.origin_dict.key:getBase(id)
+  end
+  return string.char(unpack(self.value:getValue(id)))
+end
+
+---@param state integer
+---@return integer[]?
+function Dict:getReverseKey(state)
+  if not self:isReverseLookup() then return end
+  local value_state = self.key:getBase(state)
+  return self.origin_dict.key:getValue(value_state)
+end
+
+--- Key Value Set ----------------------------------------------- {{{1
+
+---@class KeyValueSet
+---@field keys string[]
+---@field values string[]
+---@field map table<string, string[]>
+---@field encoder_map table<string, string>
+---@field reverse_map table<string, string[]>
+---@field opts table<string, any>
+---@field origin_set KeyValueSet
+local KeyValueSet = Class()
+
+function KeyValueSet:init(opts, origin_set)
+  self.keys = {}
+  self.values = {}
+  self.map = {}
+  self.encoder_map = {}
+  self.reverse_map = {}
+  self.opts = opts or {}
+  self.origin_set = origin_set
+end
+
+function KeyValueSet:updateReverse(key, value)
+  local key_len = #key
+  if Utf8.strLen(value) == 1 and key_len >= 3
+    and (not self.encoder_map[value] or #self.encoder_map[value] < key_len) then
+      self.encoder_map[value] = key
+  end
+end
+
+function KeyValueSet:encode(word)
+  local codes = {}
+  for _, ch in Utf8.readStr(word) do
+    local code = self.encoder_map[ch]
+    if code == nil then return nil end
+    table.insert(codes, code)
+  end
+  local len = #codes
+  -- TODO: 自定义编码规则
+  if len == 1 then return codes[1]
+  elseif len == 2 then return codes[1]:sub(1, 2) .. codes[2]:sub(1, 2)
+  elseif len == 3 then return codes[1]:sub(1, 1) .. codes[2]:sub(1, 1) .. codes[3]:sub(1, 2)
+  elseif len > 3 then return codes[1]:sub(1, 1) .. codes[2]:sub(1, 1) .. codes[3]:sub(1, 1) .. codes[len]:sub(1, 1)
+  else return nil
+  end
+end
+
+local function getColumns(iter, order)
+  local columns = {}
+  for _, name in ipairs(order) do
+    columns[name] = iter()
+  end
+  -- 文字、编码、权重、造词码、其他
+  return columns.text, columns.code, columns.weight, columns.stem, columns.other
+end
+
+function KeyValueSet:pushLine(line, opts)
+  local text, code, weight, stem, other = getColumns(line:gmatch("[^\t]+"), opts.columns)
+  _, _ = weight, other -- TODO: 权重、其他
+  if self.origin_set and not self.origin_set.reverse_map[text] then return end
+  if text == nil or code == nil then
+    if text ~= nil and opts.auto_encode then
+      self:push(self:encode(text), text)
+    end
+  elseif opts.algebra then
+    local codes = { code }
+    for _, algebra in ipairs(opts.algebra) do
+      for _ = 1, #codes do
+        local c = table.remove(codes, 1)
+        local new_code1, new_code2 = algebra(c)
+        table.insert(codes, new_code1)
+        table.insert(codes, new_code2)
+      end
+    end
+    for _, c in ipairs(codes) do
+      self:updateReverse(stem or c, text)
+      self:push(c, text)
+    end
+  else
+    self:updateReverse(stem or code, text)
+    self:push(code, text)
+  end
+end
+
+function KeyValueSet:loadOpts(opts)
+  opts = opts or {}
+  for k, v in pairs(self.opts) do
+    opts[k] = opts[k] or v
+  end
+  opts.columns = opts.columns or { "code", "text" }
+  return opts
+end
+
+function KeyValueSet:load(filename, opts)
+  opts = self:loadOpts(opts)
+  local skipped_head = not opts.read_from
+  for line in io.lines(filename) do
+    if not skipped_head then
+      skipped_head = line == opts.read_from
+    elseif line:match("^#") then
+    else self:pushLine(line, opts)
+    end
+  end
+  return self
+end
+
+function KeyValueSet:push(key, value)
+  if not self.origin_set then
+    self.map[key] = self.map[key] or {}
+    table.insert(self.map[key], value)
+    table.insert(self.values, value)
+  else
+    local reverse_keys = self.origin_set.reverse_map[value]
+    if not reverse_keys then return self end
+    self.map[key] = self.map[key] or {}
+    for _, reverse_key in ipairs(reverse_keys) do
+      table.insert(self.map[key], reverse_key)
+    end
+  end
+  table.insert(self.keys, key)
+  return self
+end
+
+function KeyValueSet:build()
+  sortAndUniquifyTable(self.keys)
+  sortAndUniquifyTable(self.values)
+  if self.opts.common_charset then
+    local set = {}
+    for line in io.lines(self.opts.common_charset) do
+      set[line] = true
+    end
+    for _, tbl in pairs(self.map) do
+      postponeUncommonWord(tbl, set)
+    end
+  end
+  for _, key in ipairs(self.keys) do
+    local map, value_set = {}, {}
+    for _, value in ipairs(self.map[key] or {}) do
+      if not value_set[value] then
+        value_set[value] = true
+        table.insert(map, value)
+      end
+    end
+    self.map[key] = map
+  end
+  if not self.origin_set then
+    for _, key in ipairs(self.keys) do
+      for i, value in ipairs(self.map[key] or {}) do -- NOTE: i 的处理过程同 buildMap
+        self.reverse_map[value] = self.reverse_map[value] or {}
+        table.insert(self.reverse_map[value], ("%s\t%s%s"):format(key, string.char(0xff):rep(math.floor((i - 1) / 0xff)), string.char((i - 1) % 0xff)))
+      end
+    end
+  end
+  return self
+end
+
+--- Build Tools ------------------------------------------------- {{{1
+
+---@class DictTools
+local DictTools = Module()
+
+---@private
+function DictTools.loadSet(dicts, opts, origin_set)
+  local set = KeyValueSet(opts, origin_set)
+  if type(dicts) == "string" then
+    set:load(dicts)
+  elseif type(dicts) == "table" then
+    for _, dict in ipairs(dicts) do
+      if type(dict) == "string" then
+        set:load(dict)
+      elseif type(dict) == "table" then
+        set:load(dict[1], dict[2])
+      end
+    end
+  end
+  return set
+end
+
+function DictTools.buildWith(filename, dicts, opts, reverse_opts)
+  local set = DictTools.loadSet(dicts, opts)
+  local origin_dict = Dict("w"):build(set:build()):dump(filename, opts and opts.compress)
+  if not reverse_opts then return end
+  print("Building Reverse Lookup Dict...")
+  local reverse_set = DictTools.loadSet(reverse_opts.dicts, reverse_opts.opts, set)
+  Dict("w", nil, origin_dict)
+    :build(reverse_set:build())
+    :dump(reverse_opts.filename, reverse_opts.opts and reverse_opts.opts.compress)
+end
+
+-- 处理码表中的码，code(pattern) -> new code(repl)
+-- fuzz 和 abbrev 不予实现
+function DictTools.xform(pattern, repl)
+  return function(code)
+    return code:gsub(pattern, repl), nil
+  end
+end
+
+function DictTools.derive(pattern, repl)
+  return function(code)
+    local new_code = code:gsub(pattern, repl)
+    return code, new_code ~= code and new_code or nil
+  end
+end
+
+function DictTools.xlit(pattern, repl)
+  local map, repl_iter = {}, repl:gmatch(".")
+  for char in pattern:gmatch(".") do
+    map[char] = repl_iter()
+  end
+  return function(code)
+    for p, r in pairs(map) do
+      code = code:gsub(p, r)
+    end
+    return code, nil
+  end
+end
+
+function DictTools.erase(pattern)
+  return function(code)
+    return not code:match(pattern) and code or nil, nil
+  end
+end
+
+--- Dict Manager ------------------------------------------------ {{{1
+
+---@class DictManagerFactory Singleton
+---@field private dict_pool table<string, Dict>
+---@field private dict_ref_counters table<string, integer>
+local DictManagerFactory = Class({ dict_pool = {}, dict_ref_counters = {} })
+
+function DictManagerFactory:create(db_mode, dict_path)
+  _, _ = db_mode, dict_path
+  -- TODO:
+  -- 读取文件头，获取哈希
+  -- 如果已加载，且模式相符，则返回该词典，引用计数加一
+  -- （如何管理多种模式的同一词典？还是假定同一词典不会以不同模式重复打开？）
+  -- 查看是否为反查码表，如果是，则加载原码表（原码表哈希值还未放入）
+  --
+  -- 调整 DictManager 的初始化方式，直接传入一组 Dict 对象
+  -- 相应地，调整各 State 的 init 方法
+  -- 调整 Dict 的初始化方式，传入解析到的文件头
+  -- 未传入则可以认为是新创建的词典
+end
+
+function DictManagerFactory:close(dict_hash)
+  _ = dict_hash
+  -- TODO:
+  -- 由 DictManager 的 close 方法调用
+  -- 减少引用计数，计数为零则释放
+end
+
+---@class DictManager
+---@field private dicts Dict[]
+---@field private current_dict Dict
+---@field private candidate DatrieIterator?: all output items
+local DictManager = Class()
+
+---@param db_mode "f"|"r"|"w"
+---@param dict_path string?
+function DictManager:init(db_mode, dict_path, origin_dict)
+  self.current_dict = Dict(db_mode, dict_path, origin_dict and origin_dict.current_dict)
+  self.dicts = {self.current_dict}
+end
+
+function DictManager:close()
+  for _, dict in ipairs(self.dicts) do
+    dict:close()
+  end
+end
+
+---@private
+function DictManager:load()
+  self.candidate = self.current_dict:getNewCandidate() -- `load` current_dict in `getNewCandidate`
+end
+
+function DictManager:reset()
+  self.candidate:reroot()
+end
+
+function DictManager:renewCandidate(ctx, input)
+  -- lazy loading
+  if not self.candidate then self:load() end
+  local state = self.current_dict:lookup(input)
+  if state == nil then return end
+  self.candidate:reroot(state)
+  ctx:loadCandidate(self)
+end
+
+function DictManager:refineCandidate(ctx, byte)
+  self.candidate:reset():move(byte)
+  ctx:loadCandidate(self)
+end
+
+function DictManager:getNextCandidate()
+  return self.candidate:next()
+end
+
+function DictManager:getValue(state)
+  return self.current_dict:getValue(state)
+end
+
+function DictManager:getCurrentComment()
+  local bytes = self.current_dict:isReverseLookup()
+                and self.current_dict:getReverseKey(self.candidate:peek())
+                or self.candidate:getBytes()
+  local comment = string.char(unpack(bytes)):match("[^\t]*")
+  return #comment > 0 and comment or nil
+end
+
+function DictManager:isCandidateAvailable()
+  return not self.candidate:isConsumed()
+end
+
+function DictManager:seekCandidate(offset)
+  -- TODO: use buffer to optimize
+  self.candidate:reset():skip(offset)
+end
+
+--- Macro Dict -------------------------------------------------- {{{1
+
+local function parseMacroCommand(input)
+  local iter = input:gmatch("[^/]+")
+  local cmd, args = iter(), {}
+  while true do
+    local arg = iter()
+    if not arg then break end
+    table.insert(args, arg)
+  end
+  return cmd, args
+end
+
+---@class MacroDict
+---@field private anchor integer
+---@field private macros table<string, Macro[]>
+---@field command table<string, any>
+---@field hijack boolean
+local MacroDict = Class()
+
+function MacroDict:init(macros)
+  self.macros = macros or {}
+  self.anchor, self.hijack = 1, true
+end
+
+function MacroDict:renewCandidate(ctx, input)
+  ctx.menu.display = {}
+  local cmd, args = parseMacroCommand(input)
+
+  local macros = self.macros[cmd]
+  if macros then
+    -- TODO: 待调整为复用 Context 的逻辑
+    self.hijack = false
+    for i, macro in ipairs(macros) do
+      ctx.menu.display[i] = macro:display(ctx, args)
+      self.hijack = macro.hijack or self.hijack
+    end
+    self.command = { macros = macros, args = args }
+  else self.command = nil
+  end
+end
+
+function MacroDict:isCandidateAvailable() return false end
+
+function MacroDict:reset()
+  self.hijack, self.anchor, self.command = true, 1, nil
+end
+
+--- Simple FSM Implements --------------------------------------- {{{1
+--- Utils ------------------------------------------------------- {{{2
+
+---@class Candidate
+---@field private text string
+---@field comment string
+---@field getText fun(self): string
+
+---@param text any?
+---@param comment string?
+---@return Candidate
+local function NewCandidate(text, comment, getTextFunc)
+  return {
+    text = text or "",
+    comment = comment,
+    getText = getTextFunc or function(self)
+      return self.text
+    end,
+  }
+end
+
+---@class Macro
+---@field name string
+---@field catagory string
+---@field hijack boolean
+---@field display fun(Macro, Context, table):Candidate
+---@field trigger fun(Macro, Context, table):boolean
+
+---@class SwitchMacro: Macro
+---@field switch string
+local SwitchMacro = Class({ catagory = "switch" })
+
+function SwitchMacro:init(switch)
+  self.switch = switch
+end
+
+function SwitchMacro:display(ctx, _)
+  if ctx.switches[self.switch] ~= nil then
+    return NewCandidate(self, tostring(ctx.switches[self.switch]), function (cand)
+      return cand.text.switch
+    end)
+  else
+    return NewCandidate("")
+  end
+end
+
+function SwitchMacro:trigger(ctx, _)
+  -- TODO: 处理非布尔值属性
+  local switch = ctx.switches[self.switch]
+  if switch ~= nil and type(switch) == "boolean" then
+    ctx.switches[self.switch] = not switch
+  end
+  return false
+end
+
+---@class EvalMacro: Macro
+---@field hijack boolean
+---@field expr fun(table):string
+local EvalMacro = Class({ catagory = "eval" })
+
+function EvalMacro:init(expr, hijack)
+  self.expr, self.hijack = expr, hijack
+end
+
+function EvalMacro:display(_, args)
+  return NewCandidate(self, self.catagory, function(cand)
+    return cand.text.expr(args)
+  end)
+end
+
+function EvalMacro:trigger(ctx, args)
+  -- TODO: 当前使用方案的 eval 宏支持配置显示与结果计算分离
+  -- 如果 expr 为 table 则在 display 与 trigger 阶段调用不同的函数
+  ctx.menu.output = tostring(self.expr(args))
+  return true
+end
+
+--- Base State -------------------------------------------------- {{{2
+
+---@class State
+---@field private db DictManager?
+local State = Class()
+
+function State:getProcessor(input) _ = input end
+function State:get_ascii_composer(ctx, input)
+  if input == KeyCode.Shift then return { 'toggle' }
+  elseif ctx.switches.ascii_mode then return { 'normalProcess' }
+  elseif not ctx.menu.is_composing then
+    -- INFO: 必为空状态
+    if input >= '0' and input <= '9' then return { 'number' }
+    elseif input == 'z' then return { 'lookup' }
+    elseif input >= 'a' and input <= 'z' then return { 'letter' }
+    elseif input >= 'A' and input <= 'Z' then return { 'english' }
+    elseif input == '/' then return { 'toMacro' }
+    elseif input >= '!' and input <= '~' then return { 'punct' }
+    end
+  elseif input == KeyCode.Esc then return { 'clear' }
+  elseif input == KeyCode.Delete then return { 'backspace' }
+  elseif input == KeyCode.Cr then return { 'enter' }
+  elseif input == KeyCode.Up then return { 'navigate', params = { is_forward = false } }
+  elseif input == KeyCode.Down then return { 'navigate', params = { is_forward = true } }
+  end
+end
+
+function State:process(ctx, input)
+  local func = State:get_ascii_composer(ctx, input) or self:getProcessor(input) or {}
+  local f = func[1] and self[func[1]] or self.normalProcess
+  return f(self, ctx, func.params or input)
+end
+
+---@class EmptyState: State
+local EmptyState = Class({}, State)
+---@class ChineseState: State
+---@field private db DictManager
+---@field private max_code_len integer
+local ChineseState = Class({}, State)
+---@class MacroState: State
+---@field private db MacroDict
+local MacroState = Class({}, State)
+---@class NumberState: State
+local NumberState = Class({}, State)
+---@class EnglishState: ChineseState
+---@field private db DictManager
+local EnglishState = Class({}, ChineseState)
+---@class ReverseLookupState: ChineseState
+---@field private db DictManager
+local ReverseLookupState = Class({}, ChineseState)
+
+function State:loadCandidate(ctx)
+  if self.db then
+    self.db:renewCandidate(ctx, ctx.menu.input)
+  end
+end
+
+-- For output the original input chars
+-- 可见字符（不含空格）除了数字模式可能不处理，其他模式都会处理掉
+-- 因此该函数仅用于处理不可见字符，但本意是用于处理输入法不处理的按键的
+function State:normalProcess(ctx, input)
+  ctx.menu.output = nil
+  return self:clear(ctx, input)
+end
+
+function State:clear(ctx, _)
+  ctx.menu.confirm = true
+  ctx.menu:reset()
+  if self.db then self.db:reset() end
+  return EmptyState
+end
+
+function State:toggle(ctx, input)
+  ctx:toggle()
+  return self:clear(ctx, input)
+end
+
+function State:backspace(ctx, input)
+  if ctx.menu:backspace() then
+    self:loadCandidate(ctx)
+    return self
+  else return self:clear(ctx, input)
+  end
+end
+
+function State:navigate(ctx, input)
+  ctx.menu:navigate(ctx, input and input.is_forward, self.db)
+  return self
+end
+
+function State:enter(ctx, input)
+  ctx.menu.output = ctx.menu.input
+  return self:clear(ctx, input)
+end
+
+function State:punct(ctx, input)
+  local punct = ctx.punct
+  ctx.menu.confirm = true
+
+  if ctx.switches.ascii_punct then
+    ctx:appendOutput(input)
+  elseif type(punct[input]) == 'table' then
+    local state = ctx.punc_state[input] or 1
+    ctx.punc_state[input] = state % #punct[input] + 1
+    ctx:appendOutput(punct[input][state])
+  else
+    ctx:appendOutput(punct[input])
+  end
+  return EmptyState
+end
+
+--- Empty State ------------------------------------------------- {{{2
+
+function EmptyState:letter(ctx, input)
+  return ChineseState:letter(ctx, input)
+end
+function EmptyState:number(ctx, input)
+  return NumberState:number(ctx, input)
+end
+function EmptyState:english(ctx, input)
+  return EnglishState:letter(ctx, input)
+end
+function EmptyState:toMacro(ctx, input)
+  return MacroState:slash(ctx, input)
+end
+function EmptyState:lookup(ctx, input)
+  return ReverseLookupState:letter(ctx, input)
+end
+
+--- Chinese State ----------------------------------------------- {{{2
+
+function ChineseState:init(schema, db)
+  self.db = DictManager(schema.db_mode, schema.db_path, db)
+  self.max_code_len = schema.max_code_len or 0
+end
+
+function ChineseState:getProcessor(input)
+  if input >= '0' and input <= '9' then return { 'select', params = { id = input - '0' } }
+  elseif input == ' ' then return { 'select' }
+  elseif input == ';' then return { 'select', params = { id = 2 } }
+  elseif input == '\'' then return { 'select', params = { id = 3 } }
+  elseif input == KeyCode.Tab then return { 'select', params = { id = 4 } }
+  elseif input == '[' then return { 'page', params = { is_up = false } }
+  elseif input == ']' then return { 'page', params = { is_up = true } }
+  elseif input >= 'a' and input <= 'z' then return { 'letter' }
+  elseif input >= 'A' and input <= 'Z' then return { 'caps' }
+  elseif input >= '!' and input <= '~' then return { 'punct' }
+  end
+end
+
+function ChineseState:refineCandidate(ctx, input)
+  self.db:refineCandidate(ctx, input:byte(1))
+end
+
+function ChineseState:letter(ctx, input)
+  local menu = ctx.menu
+  if self.max_code_len > 0 and #menu.input >= self.max_code_len then
+    self:select(ctx, { keep = true })
+  end
+
+  menu.page_offset = 0
+  menu.selected_candidate = 1
+  menu:pushInput(input)
+  if menu.is_composing then self:refineCandidate(ctx, input)
+  else self:loadCandidate(ctx)
+  end
+  menu.is_composing = true
+  return self
+end
+
+function ChineseState:caps(ctx, input)
+  self:select(ctx, input)
+  return EmptyState:english(ctx, input)
+end
+
+function ChineseState:punct(ctx, input)
+  self:select(ctx, input)
+  return State:punct(ctx, input)
+end
+
+function ChineseState:select(ctx, input)
+  local selected_cand = ctx.menu:getCandidate(input and input.id)
+  -- 无可选项时使键失效
+  if selected_cand == nil then
+    if ctx.switches.ignore_mismatch then selected_cand = NewCandidate("")
+    elseif input and input.keep then return self
+    else selected_cand = NewCandidate(ctx.menu.input)
+    end
+  end
+  ctx:appendOutput(selected_cand:getText())
+  return self:clear(ctx, input)
+end
+
+function ChineseState:page(ctx, input)
+  ctx.menu:page(self.db, ctx, not input or input.is_up)
+  return self
+end
+
+--- Macro State ------------------------------------------------- {{{2
+
+function MacroState:init(macros_set)
+  -- TODO: 添加 substate 用于处理宏中的中文输入
+  self.db = MacroDict(macros_set)
+end
+
+function MacroState:getProcessor(input)
+  if input == '/' then return { 'slash' }
+  elseif input == ' ' then return { 'confirm' }
+  elseif not self.db.hijack and input >= '1' and input <= '9' then return { 'confirm', params = { id = input - '0' } }
+  elseif input >= '!' and input <= '~' then return { 'letter' }
+  end
+end
+
+function MacroState:slash(ctx, input)
+  if ctx.menu.input == '/' or not self.db.hijack then
+    -- self:enter(ctx, input)
+    self:clear(ctx, input)
+    return State:punct(ctx, input)
+  else return self:letter(ctx, input) -- 含初始输入的情况，即输入为空
+  end
+end
+
+function MacroState:letter(ctx, input)
+  ctx.menu:pushInput(input)
+  ctx.menu.is_composing = true
+  self:loadCandidate(ctx)
+  return MacroState
+end
+
+function MacroState:confirm(ctx, input)
+  local id = input and input.id or ctx.menu.selected_candidate
+  local command = ctx.menu:getCandidate(input and input.id)
+  if command then
+    command = command.text
+    if command:trigger(ctx, self.db.command.args) then
+      return self:clear(ctx, input)
+    else
+      -- TODO: 为 candidate 添加 getComment 方法
+      ctx.menu.display[id] = command:display(ctx, self.db.command.args)
+    end
+  elseif not ctx.switches.ignore_mismatch then
+    ctx:appendOutput(ctx.menu.input)
+    return self:clear(ctx, input)
+  end
+  return MacroState
+end
+
+--- Number State ------------------------------------------------ {{{2
+
+function NumberState:getProcessor(input)
+  if input >= '0' and input <= '9' or input == '.' or input == ':' then return { 'number' }
+  elseif input == ' ' then return { 'enter' }
+  end
+end
+
+function NumberState:number(ctx, input)
+  ctx.menu:pushInput(input)
+  ctx.menu.is_composing = true
+  return NumberState
+end
+
+function NumberState:normalProcess(ctx, input)
+  self:enter(ctx, input)
+  return EmptyState:process(ctx, input)
+end
+
+--- English State ----------------------------------------------- {{{2
+
+-- 复用 init letter select punct page
+function EnglishState:getProcessor(input)
+  if input >= '0' and input <= '9' or input >= 'a' and input <= 'z'
+    or input >= 'A' and input <= 'Z' or input == '\'' or input == '-'
+    or input == '/' or input == '.' or input == '_' then return { 'letter' }
+  elseif input == ' ' then return { 'select' }
+  elseif input == ';' then return { 'select', params = { id = 2 } }
+  elseif input == '[' then return { 'page', params = { is_up = false } }
+  elseif input == ']' then return { 'page', params = { is_up = true } }
+  elseif input >= '!' and input <= '~' then return { 'punct' }
+  end
+end
+
+function EnglishState:refineCandidate(ctx, input)
+  self.db:refineCandidate(ctx, input:lower():byte(1))
+end
+
+function EnglishState:loadCandidate(ctx)
+  self.db:renewCandidate(ctx, ctx.menu.input:lower())
+end
+
+--- Reverse Lookup State ---------------------------------------- {{{2
+
+function ReverseLookupState:loadCandidate(ctx)
+  self.db:renewCandidate(ctx, ctx.menu.input:sub(2))
+end
+
+--- Menu & Context ---------------------------------------------- {{{1
+
+---@class Menu
+---@field input string: 与 is_composing 相关联，在 state 外 input 空则 is_composing 为假
+---                     但 state 内部处理时并不保持同步修改，如中英模式的 letter 中
+---@field selected_candidate integer
+---@field display Candidate[]: items to be displayed, include items to be selected and input chars.
+---@field is_composing boolean
+---@field output string?: nil for origin input and '' for empty output, when confirm is true the output is written on the screen
+---@field confirm boolean: whether the output should be written.
+---@field page_offset integer: work with display and candidate, which range of candidate items will be displayed
+local Menu = Class()
+
+function Menu:init()
+  self.input = ''
+  self.is_composing = false
+  self.selected_candidate = 1
+  self.display = {}
+  self.output = ''
+  self.confirm = false
+  self.page_offset = 0
+end
+
+function Menu:resetOutput()
+  self.output, self.confirm = '', false
+end
+
+function Menu:reset()
+  self.input, self.is_composing, self.selected_candidate = '', false, 1
+  self.page_offset = 0
+  for k = 1, #self.display do self.display[k] = nil end
+end
+
+function Menu:pushInput(input)
+  self.input = self.input .. input
+end
+
+function Menu:getSelectedCandidateId()
+  return self.selected_candidate > #self.display and #self.display or self.selected_candidate
+end
+
+---@param idx integer
+---@return Candidate?
+function Menu:getCandidate(idx)
+  return not idx and self.display[self:getSelectedCandidateId()] or self.display[idx]
+end
+
+function Menu:backspace()
+  if #self.input > 1 then
+    self.page_offset = 0
+    self.input = self.input:sub(1, -2)
+    self.selected_candidate = 1
+    return true
+  end
+  return false
+end
+
+---@param dict DictManager
+---@param ctx Context
+function Menu:navigate(ctx, is_forward, dict)
+  local display_len = #self.display
+  if is_forward then
+    if self.selected_candidate < display_len then
+      self.selected_candidate = self.selected_candidate + 1
+    elseif dict and self:page(dict, ctx, true) then
+      self.selected_candidate = 1
+    end
+  else
+    if self.selected_candidate > 1 then
+      if self.selected_candidate <= display_len then
+        self.selected_candidate = self.selected_candidate - 1
+      elseif display_len > 1 then
+        self.selected_candidate = display_len - 1
+      elseif display_len == 1 then
+        self.selected_candidate = 1
+      end
+    elseif dict and self:page(dict, ctx, false) then
+      self.selected_candidate = #self.display
+    end
+  end
+end
+
+---@param dict DictManager
+---@param ctx Context
+---@param is_up boolean
+function Menu:page(dict, ctx, is_up)
+  if is_up and dict:isCandidateAvailable() then
+    self.page_offset = self.page_offset + ctx.page_size
+    ctx:loadCandidate(dict)
+    return true
+  elseif not is_up and self.page_offset > 0 then
+    self.page_offset = self.page_offset - ctx.page_size
+    dict:seekCandidate(self.page_offset)
+    ctx:loadCandidate(dict)
+    return true
+  end
+  return false
+end
+
+---@class Context
+---@field punct table<string, string|string[]>
+---@field punc_state table<string, integer>
+---@field page_size integer
+---@field switches table<string, boolean|string>
+---@field menu Menu
+---@field toggle_event fun()[]
+---
+---@field current_schema string: TODO: 添加 Schema 类或 Dict 类加强，并可以
+---                                    通过方法获取到相关信息
+local Context = Class()
+
+function Context:init(user_config)
+  ChineseState:init(user_config.zh or {})
+  EnglishState:init(user_config.en or {})
+  MacroState:init(user_config.macros or {})
+  ReverseLookupState:init(user_config.reverse_lookup or {}, ChineseState.db)
+
+  self.punc_state = {}
+  self.punct = {  -- punct should include as much as keys
+    [' '] = ' ', ['\t'] = '\t', ['`'] = '`', ['~'] = '·',
+    ['.'] = '。', [','] = '，', ['/'] = '/', [';'] = '；', ['\''] = { '‘', '’' },
+    ['<'] = '《', ['>'] = '》', ['?'] = '？', [':'] = '：', ['\"'] = { '“', '”' },
+    ['['] = '【', [']'] = '】', ['\\'] = '、', ['-'] = '-', ['='] = '=',
+    ['{'] = '〖', ['}'] = '〗', ['|'] = '|', ['_'] = '——', ['+'] = '+',
+    ['!'] = '！', ['@'] = '@', ['#'] = '#', ['$'] = '￥', ['%'] = '%',
+    ['^'] = '……', ['&'] = '&', ['*'] = '*', ['('] = '（', [')'] = '）',
+  }
+  if user_config and user_config.punct then
+    local user_punct = user_config.punct
+    for k, v in pairs(self.punct) do
+      self.punct[k] = user_punct[k] or v
+    end
+  end
+
+  self.switches = {
+    ignore_mismatch = false,
+    ascii_punct = false,
+    ascii_mode = true,
+  }
+  if user_config and user_config.switches then
+    local user_switches = user_config.switches
+    for k, _ in pairs(self.switches) do
+      if user_switches[k] ~= nil then
+        self.switches[k] = user_switches[k]
+      end
+    end
+  end
+  self.toggle_event = user_config and user_config.toggle_event or {}
+  self.page_size = user_config and user_config.page_size or 5
+  self.menu = Menu()
+end
+
+function Context:loadCandidate(dict)
+  local getText = function(cand)
+    return dict:getValue(cand.text)
+  end
+  self.menu.display = {}
+  -- TODO: 去重逻辑待实现
+  for i = 1, self.page_size do
+    local state = dict:getNextCandidate()
+    if state == nil then break end
+    simeDebug("load value state:", tostring(state))
+    local comment = dict:getCurrentComment()
+    self.menu.display[i] = NewCandidate(state, comment, getText)
+  end
+end
+
+function Context:toggle()
+  self.switches.ascii_mode = not self.switches.ascii_mode
+  for _, event in ipairs(self.toggle_event) do event() end
+end
+
+function Context:appendOutput(output)
+  self.menu.output = self.menu.output .. output
+end
+-- TODO: help to simplify `clear` function of State
+-- function Context:commitText(output)
+--   self.menu.output = self.menu.output .. output
+--   self.menu.confirm = true
+--   self.menu:reset()
+-- end
+
+function Context:close()
+  ReverseLookupState.db:close()
+  EnglishState.db:close()
+  ChineseState.db:close()
+end
+
+--- Interface --------------------------------------------------- {{{1
+
+---@class Engine
+---@field private context Context
+---@field private state State
+local Engine = Class()
+
+---@param user_config table?
+function Engine:init(user_config)
+  self.state = EmptyState
+  self.context = Context(user_config)
+end
+
+function Engine:close()
+  simeDebug("Closing engine...")
+  self.context:close()
+  simeDebug("Close engine.")
+end
+
+---@param input string
+function Engine:processKey(input)
+  self.context.menu:resetOutput()
+  self.state = self.state:process(self.context, input)
+end
+
+function Engine:getMenu()
+  return self.context.menu
+end
+
+function Engine:getStatus()
+  return self.context.switches.ascii_mode and "En" or "中"
+end
+
+function Engine.newWord(key, value)
+  _ = key -- ChineseState.db:push(key, value)
+  _ = value -- ChineseState.db:dump("test.bin")
+end
+
+--- }}}
+
+if vim.uv.thread_getname(vim.uv.thread_self()) == 'nvim' and (arg[1] or not vim.fn) then
+  if #arg >= 3 and ("dump"):match(arg[1]) then
+    print("building key-value set...")
+    DictTools.buildWith(arg[2], arg[3])
+  elseif arg[2] and ("translate"):match(arg[1]) then
+    local im = Engine({
+      zh = {db_path = arg[3] or "db/zh.bin", db_mode="f", max_code_len = 4},
+      en = {db_path = arg[4] or "db/en.bin", db_mode="f"},
+      reverse_lookup = {db_path = arg[5] or "db/py.bin", db_mode="f"},
+      switches = {ascii_mode = false},
+    })
+    local menu, result = im:getMenu(), ""
+    for ch in arg[2]:gmatch(".") do
+      im:processKey(ch)
+      if menu.confirm then
+        result = result .. (menu.output or ch)
+      end
+    end
+
+    local display = menu.display
+    if #display == 0 then print(result) end
+    for _, cand in ipairs(display) do
+      print(result .. cand:getText())
+    end
+  end
+end
+
+return {
+  KeyCode = KeyCode,
+  Farray = Farray,
+  Marray = Marray,
+  Sarray = Sarray,
+  DictTools = DictTools,
+  Engine = Engine,
+  Macro = { SwitchMacro = SwitchMacro, EvalMacro = EvalMacro }
+}
+-- vim: set tw=75 ts=2 sw=2 et nu nuw=4 list lcs=eol\:$ fdm=marker:
