@@ -1262,6 +1262,7 @@ end
 ---@field private dict_mode "f"|"r"|"w"
 ---@field private origin_dict Dict
 ---@field meta_info DictMetaInfo
+---@field hash Num64
 local Dict = Class()
 
 ---@param db_mode "f"|"r"|"w"
@@ -1284,7 +1285,13 @@ function Dict:load()
   local file = io.open(self.dict_path, "rb") or io.tmpfile()
   assert(file, "Cannot open tmpfile")
   local header = file:read(HEADER_SIZE * 4)
-  if header and #header == HEADER_SIZE * 4 and header:byte(8) % 32 >= 16 then
+  local flags = header:byte(8)
+  local header_size = HEADER_SIZE
+  if flags % 4 >= 2 then
+    header_size = HEADER_SIZE + 2
+    header = header .. file:read(2 * 4)
+  end
+  if header and #header == header_size * 4 and flags % 32 >= 16 then
     -- NOTE: 解压到临时文件中使用
     local f = io.tmpfile()
     assert(f, "Cannot open tmpfile")
@@ -1299,17 +1306,17 @@ function Dict:load()
   local buffer_or_cache, keys_len, values_len, value_anchor
   if self.dict_mode == "r" or self.dict_mode == "w" then
     buffer_or_cache = file:read("*a") or ""
-    keys_len = Bytes.parseInt(buffer_or_cache:sub(HEADER_SIZE * 4 + 1, HEADER_SIZE * 4 + 4)) or 0
-    value_anchor = HEADER_SIZE + 2 * keys_len + 2
+    keys_len = Bytes.parseInt(buffer_or_cache:sub(header_size * 4 + 1, header_size * 4 + 4)) or 0
+    value_anchor = header_size + 2 * keys_len + 2
     values_len = Bytes.parseInt(buffer_or_cache:sub(value_anchor * 4 + 1, value_anchor * 4 + 4)) or 0
     file:close()
   else
     buffer_or_cache = LRUCache(file, 128)
-    keys_len = Bytes.parseInt(buffer_or_cache:check(HEADER_SIZE)) or 0
-    value_anchor = HEADER_SIZE + 2 * keys_len + 2
+    keys_len = Bytes.parseInt(buffer_or_cache:check(header_size)) or 0
+    value_anchor = header_size + 2 * keys_len + 2
     values_len = Bytes.parseInt(buffer_or_cache:check(value_anchor)) or 0
   end
-  self.key = Datrie(file, self.dict_mode, HEADER_SIZE, keys_len, buffer_or_cache)
+  self.key = Datrie(file, self.dict_mode, header_size, keys_len, buffer_or_cache)
   self.value = self.origin_dict and self.origin_dict.value or Datrie(file, self.dict_mode, value_anchor, values_len, buffer_or_cache)
   assert(self.key and self.value, "Lookup table open failed.")
 end
@@ -1376,9 +1383,12 @@ function Dict:dump(filename, need_compress)
   if file == nil then return self end
   local flags, data_size_trie_num = 0, 0x40
   local header = "DA\x00\x03U8"
+  local origin_dict_hash
   if self.origin_dict then
     data_size_trie_num = data_size_trie_num + 1
     flags = flags + 2
+    origin_dict_hash = self.origin_dict.hash
+    assert(origin_dict_hash, "Missing origin dict hash, the origin dict may be not built.")
   else
     data_size_trie_num = data_size_trie_num + 2
   end
@@ -1390,16 +1400,17 @@ function Dict:dump(filename, need_compress)
   local writer = HasherWriter(XXH64(), file)
   writer:write(header)
   writer:write(("\x00"):rep(8))
+  if origin_dict_hash then
+    writer:write(origin_dict_hash:hexBE())
+  end
   -- TODO: Farray 与 Sarray 的 dump 逻辑似乎不完善
   self.key:dump(writer, need_compress)
   if not self.origin_dict then
     self.value:dump(writer, need_compress)
   end
   writer:write(TAIL)
-  local hash = writer:close()
-  -- TODO: Dict 对象记录自身哈希值，反查码表 dump 时在文件头写入原码表哈希值
-  -- 需要修改 HEADER_SIZE 相关的代码，读取反查码表时文件头大小有变
-  print(("Dumped to %s with <%s>!"):format(filename, hash))
+  self.hash = writer:close()
+  print(("Dumped to %s with <%s>!"):format(filename, self.hash))
   return self
 end
 
