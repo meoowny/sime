@@ -1212,21 +1212,60 @@ end
 
 --- Generic Dict ------------------------------------------------ {{{1
 
+---@class DictMetaInfo
+---@field main_version integer
+---@field minor_version integer
+---@field encoding_type string
+---@field element_size integer
+---@field trie_number integer
+---@field flag_cps boolean
+---@field flag_vld boolean
+---@field flag_chk boolean
+---@field flag_rev boolean
+---@field flag_le boolean
+---@field hash string
+---@field origin_hash string?
+local DictMetaInfo = Class()
+
+function DictMetaInfo:init(header)
+  assert(#header == HEADER_SIZE * 4)
+  self.main_version = header:byte(3)
+  self.minor_version = header:byte(4)
+  self.encoding_type = header:sub(5, 6)
+  local size_number = header:byte(7)
+  self.trie_number = size_number % 16
+  self.element_size = math.floor(size_number / 16)
+  local flags = header:byte(8)
+  self.flag_le = flags % 2 == 1
+  flags = math.floor(flags / 2)
+  self.flag_rev = flags % 2 == 1
+  flags = math.floor(flags / 2)
+  self.flag_chk = flags % 2 == 1
+  flags = math.floor(flags / 2)
+  self.flag_vld = flags % 2 == 1
+  flags = math.floor(flags / 2)
+  self.flag_cps = flags % 2 == 1
+  self.hash = header:sub(9, 16)
+  -- TODO: load origin_hash
+end
+
 ---@class Dict
 ---@field private key Datrie?
 ---@field private value Datrie?
 ---@field private dict_path string
 ---@field private dict_mode "f"|"r"|"w"
 ---@field private origin_dict Dict
+---@field meta_info DictMetaInfo
 local Dict = Class()
 
 ---@param db_mode "f"|"r"|"w"
 ---@param dict_path string?
-function Dict:init(db_mode, dict_path, origin_dict)
+function Dict:init(db_mode, dict_path, origin_dict, meta_info)
   -- lazy loading
   self.dict_path = dict_path or "trie.bin"
   self.dict_mode = db_mode
   self.origin_dict = origin_dict
+  self.meta_info = meta_info
 end
 
 --- Load, close and dump ---------------------------------------- {{{2
@@ -1645,7 +1684,33 @@ end
 local DictManagerFactory = Class({ dict_pool = {}, dict_ref_counters = {} })
 
 function DictManagerFactory:create(db_mode, dict_path)
-  _, _ = db_mode, dict_path
+  local file = io.open(dict_path, "rb") or io.tmpfile()
+  assert(file, "Cannot open tmpfile")
+  ---@type DictMetaInfo
+  local meta_info = DictMetaInfo(file:read(HEADER_SIZE * 4))
+  file:close()
+
+  local dict = self.dict_pool[meta_info.hash]
+  if dict then
+    self.dict_ref_counters[meta_info.hash] = self.dict_ref_counters[meta_info.hash] + 1
+    return dict
+  end
+
+  -- TODO: use origin_hash
+  if meta_info.flag_rev then
+    local origin_dict = self.dict_pool[meta_info.origin_hash]
+    if origin_dict then
+      dict = Dict(db_mode, dict_path, origin_dict, meta_info)
+      self.dict_ref_counters[meta_info.origin_hash] = self.dict_ref_counters[meta_info.origin_hash] + 1
+    else
+      return nil
+    end
+  else
+    dict = Dict(db_mode, dict_path, nil, meta_info)
+  end
+  self.dict_pool[meta_info.hash] = dict
+  self.dict_ref_counters[meta_info.hash] = 1
+  return dict
   -- TODO:
   -- 读取文件头，获取哈希
   -- 如果已加载，且模式相符，则返回该词典，引用计数加一
@@ -1656,6 +1721,10 @@ function DictManagerFactory:create(db_mode, dict_path)
   -- 相应地，调整各 State 的 init 方法
   -- 调整 Dict 的初始化方式，传入解析到的文件头
   -- 未传入则可以认为是新创建的词典
+  --
+  -- TODO:
+  -- 管理新建字典，自建索引作为字典的临时索引
+  -- 倾向于运行时不修改字典，这会对哈希管理带来压力
 end
 
 function DictManagerFactory:close(dict_hash)

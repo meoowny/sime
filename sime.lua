@@ -817,6 +817,7 @@ end
 ---@param writer HasherWriter
 ---@param need_compress boolean
 function Datrie:dump(writer, need_compress)
+  -- self:scaleDown()
   local len, spare = self.base:len(), 0
   for state = 1, len do
     if self:isSpare(state) then spare = spare + 1 end
@@ -833,6 +834,21 @@ function Datrie:dump(writer, need_compress)
     self.check:dump(writer)
   end
 end
+
+-- function Datrie:resize(size)
+--   if self.base.resize and self.base:len() <= size then
+--     local s = size * 2
+--     self.base:resize(s)
+--     self.check:resize(s)
+--   end
+-- end
+--
+-- function Datrie:scaleDown()
+--   if self.base.scaleDown then
+--     self.base:scaleDown()
+--     self.check:scaleDown()
+--   end
+-- end
 
 --- Utils ------------------------------------------------------- {{{2
 
@@ -903,6 +919,7 @@ end
 function Datrie:insertByte(state, byte)
   local next_base = math.abs(self.base:get(state))
   local next_state = next_base + byte
+  -- self:resize(next_state)
 
   if self.check:get(next_state) == state then
     return next_state
@@ -923,6 +940,7 @@ function Datrie:insertByte(state, byte)
       next_base = self:findAvailableBase(state, child_bytes, byte)
       self:rebase(state, next_base, child_bytes)
       next_state = next_base + byte
+      -- self:resize(next_state)
     end
   end
   self.check:set(next_state, state)
@@ -960,6 +978,7 @@ function Datrie:rebase(state, new_base, child_bytes)
     for i = 1, #child_bytes do
       local byte = child_bytes[i]
       local old_state, new_state = old_base + byte, new_base + byte
+      -- self:resize(new_state)
       self:migrate(old_state, new_state, state)
     end
   else
