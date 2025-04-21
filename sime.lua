@@ -1643,6 +1643,10 @@ function DictManagerFactory:create(db_mode, dict_path)
   -- 相应地，调整各 State 的 init 方法
   -- 调整 Dict 的初始化方式，传入解析到的文件头
   -- 未传入则可以认为是新创建的词典
+  --
+  -- TODO:
+  -- 管理新建字典，自建索引作为字典的临时索引
+  -- 倾向于运行时不修改字典，这会对哈希管理带来压力
 end
 
 function DictManagerFactory:close(dict_hash)
