@@ -664,9 +664,11 @@ end
 ---@field private cache LRUCache
 ---@field get fun(Farray, integer): integer
 ---@field set fun(Farray, integer, integer)
+---@field resize fun(Farray, integer)
+---@field scaleDown fun(Farray)
 ---@field type string: static const
 ---@field set fun(self):nil static const
-local Farray = Class({ type = "Farray", set = NoopOperator })
+local Farray = Class({ type = "Farray", set = NoopOperator, resize = NoopOperator, scaleDown = NoopOperator })
 
 function Farray:init(file, _, anchor, length, cache)
   self.file = file
@@ -702,11 +704,13 @@ end
 ---@field private anchor integer?
 ---@field private buf_len integer?
 ---@field private buf string?
----@field get fun(Farray, integer): integer
----@field set fun(Farray, integer, integer)
+---@field get fun(Marray, integer): integer
+---@field set fun(Marray, integer, integer)
+---@field resize fun(Marray, integer)
+---@field scaleDown fun(Marray)
 ---@field type string: static const
 ---@field close fun(self):nil static const
-local Marray = Class({ type = "Marray", close = NoopOperator })
+local Marray = Class({ type = "Marray", close = NoopOperator, resize = NoopOperator, scaleDown = NoopOperator })
 
 function Marray:init(_, default, anchor, length, buf)
   if length == nil or length ~= 0 then
@@ -821,10 +825,12 @@ end
 ---@field private length integer?
 ---@field get fun(Farray, integer): integer
 ---@field set fun(Farray, integer, integer)
+---@field resize fun(Sarray, integer)
+---@field scaleDown fun(Sarray)
 ---@field type string: static const
 ---@field set fun(self):nil static const
 ---@field close fun(self):nil static const
-local Sarray = Class({ type = "Sarray", close = NoopOperator, set = NoopOperator })
+local Sarray = Class({ type = "Sarray", close = NoopOperator, set = NoopOperator, resize = NoopOperator, scaleDown = NoopOperator })
 
 function Sarray:init(_, _, anchor, length, buf)
   self.buf = buf
