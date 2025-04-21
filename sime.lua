@@ -1,5 +1,6 @@
 #!/usr/bin/env -S nvim -ll
 local bit = require "bit" -- used for signed 32 bit numbers
+local ffi = require "ffi"
 
 --- Constants --------------------------------------------------- {{{1
 
@@ -754,6 +755,64 @@ function Marray:dump(writer)
   end
 end
 
+--- Barray ------------------------------------------------------ {{{2
+
+---@class Barray
+---@field private arr ffi.cdata*
+---@field private size integer
+---@field get fun(Farray, integer): integer
+---@field set fun(Farray, integer, integer)
+---@field type string: static const
+---@field close fun(self):nil static const
+local Barray = Class({ type = "Barray", close = NoopOperator })
+
+function Barray:init(_, default)
+  self.size = math.max(20, #default)
+  self.arr = ffi.new("int[?]", self.size + 1)
+  for i, v in ipairs(default or {}) do
+    self.arr[i] = v
+  end
+end
+
+function Barray:resize(size)
+  local arr = ffi.new("int[?]", size + 1)
+  ffi.copy(arr, self.arr, math.min(self.size, size) * 4 + 4)
+  self.arr = arr
+  self.size = size
+end
+
+function Barray:scaleDown()
+  for i = self.size, 0, -1 do
+    if self.arr[i] ~= 0 then
+      self:resize(i)
+      break
+    end
+  end
+end
+
+function Barray:get(key)
+  if key > self.size then return 0 end
+  return self.arr[key]
+end
+
+function Barray:set(key, value)
+  if key > self.size then return end
+  self.arr[key] = value or 0
+end
+
+function Barray:len()
+  return self.size
+end
+
+---@param writer HasherWriter|ArrayCompressor
+function Barray:dump(writer)
+  local len = self:len()
+  writer:write(Bytes.getBytesBE(len))
+  for i = 1, len do
+    writer:write(Bytes.getBytesBE(self.arr[i]))
+  end
+end
+
 --- Sarray ------------------------------------------------------ {{{2
 
 ---@class Sarray
@@ -792,8 +851,8 @@ end
 --- Datrie ------------------------------------------------------ {{{1
 
 ---@class Datrie
----@field private base Farray|Marray|Sarray
----@field private check Farray|Marray|Sarray
+---@field private base Farray|Marray|Sarray|Barray
+---@field private check Farray|Marray|Sarray|Barray
 ---@field INITIAL_STATE integer: static const
 ---@field ROOT_CHECK integer: static const
 local Datrie = Class({ INITIAL_STATE = 1, ROOT_CHECK = -2 })
@@ -804,7 +863,7 @@ local Datrie = Class({ INITIAL_STATE = 1, ROOT_CHECK = -2 })
 ---@param length integer
 ---@param buffer_or_cache string|LRUCache
 function Datrie:init(file, mode, anchor, length, buffer_or_cache)
-  local Array = mode == "r" and Sarray or mode == "w" and Marray or Farray
+  local Array = mode == "r" and Sarray or mode == "w" and Marray or mode == "b" and Barray or Farray
   self.base = Array(file, { 1 }, anchor, length, buffer_or_cache)
   self.check = Array(file, { Datrie.ROOT_CHECK }, anchor + length + 1, length, buffer_or_cache)
 end
@@ -835,20 +894,20 @@ function Datrie:dump(writer, need_compress)
   end
 end
 
--- function Datrie:resize(size)
---   if self.base.resize and self.base:len() <= size then
---     local s = size * 2
---     self.base:resize(s)
---     self.check:resize(s)
---   end
--- end
---
--- function Datrie:scaleDown()
---   if self.base.scaleDown then
---     self.base:scaleDown()
---     self.check:scaleDown()
---   end
--- end
+function Datrie:resize(size)
+  if self.base.resize and self.base:len() <= size then
+    local s = size * 2
+    self.base:resize(s)
+    self.check:resize(s)
+  end
+end
+
+function Datrie:scaleDown()
+  if self.base.scaleDown then
+    self.base:scaleDown()
+    self.check:scaleDown()
+  end
+end
 
 --- Utils ------------------------------------------------------- {{{2
 
