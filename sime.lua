@@ -687,8 +687,7 @@ function Farray:get(key)
 end
 
 function Farray:len()
-  assert(self.length)
-  return self.length
+  return assert(self.length)
 end
 
 ---@param writer HasherWriter|ArrayCompressor
@@ -1174,8 +1173,7 @@ function Iterator:next()
       if not self.bytes[1] then self.current_state = nil end
       while self.bytes[1] do
         local current_byte = table.remove(self.bytes)
-        local parent_state = self.trie:getCheck(self.current_state)
-        assert(parent_state, "Invalid state")
+        local parent_state = assert(self.trie:getCheck(self.current_state), "Invalid state")
         local sibling_state, sibling_byte = self.trie:getNextChild(parent_state, true, current_byte + 1)
         if sibling_state then
           table.insert(self.bytes, sibling_byte)
@@ -1234,7 +1232,7 @@ end
 local DictMetaInfo = Class()
 
 function DictMetaInfo:init(header)
-  assert(#header == HEADER_SIZE * 4)
+  assert(#header >= HEADER_SIZE * 4)
   self.main_version = header:byte(3)
   self.minor_version = header:byte(4)
   self.encoding_type = header:sub(5, 6)
@@ -1252,7 +1250,12 @@ function DictMetaInfo:init(header)
   flags = math.floor(flags / 2)
   self.flag_cps = flags % 2 == 1
   self.hash = header:sub(9, 16)
-  -- TODO: load origin_hash
+  local header_size = HEADER_SIZE
+  if self.flag_rev then
+    header_size = header_size + 2
+  end
+  assert(#header == header_size * 4)
+  self.origin_hash = header:sub(17, 24)
 end
 
 ---@class Dict
@@ -1272,6 +1275,7 @@ function Dict:init(db_mode, dict_path, origin_dict, meta_info)
   self.dict_path = dict_path or "trie.bin"
   self.dict_mode = db_mode
   self.origin_dict = origin_dict
+  -- load 时会覆盖一份
   self.meta_info = meta_info
 end
 
@@ -1282,25 +1286,27 @@ function Dict:load()
   if self.origin_dict and not self.origin_dict:isLoaded() then
     self.origin_dict:load()
   end
-  local file = io.open(self.dict_path, "rb") or io.tmpfile()
-  assert(file, "Cannot open tmpfile")
-  local header = file:read(HEADER_SIZE * 4)
-  local flags = header:byte(8)
+  local file = assert(io.open(self.dict_path, "rb") or io.tmpfile(), "Cannot open tmpfile")
   local header_size = HEADER_SIZE
-  if flags % 4 >= 2 then
-    header_size = HEADER_SIZE + 2
-    header = header .. file:read(2 * 4)
-  end
-  if header and #header == header_size * 4 and flags % 32 >= 16 then
-    -- NOTE: 解压到临时文件中使用
-    local f = io.tmpfile()
-    assert(f, "Cannot open tmpfile")
-    f:write(header)
-    ArrayDecompressor(file):readAllTo(f)
-    f:write(TAIL)
-    f:flush()
-    file:close()
-    file = f
+  local header = file:read(header_size * 4)
+  if header then -- 从文件加载，而非新建字典
+    if header:byte(8) % 4 >= 2 then -- 反查码表额外读取一个哈希值数据
+      header_size = HEADER_SIZE + 2
+      local origin_dict_hash = file:read(2 * 4)
+      header = header .. origin_dict_hash
+      assert(origin_dict_hash == self.origin_dict.meta_info.hash, "Unmatched origin dict.")
+    end
+    self.meta_info = DictMetaInfo(header)
+    if self.meta_info.flag_cps then
+      -- NOTE: 解压到临时文件中使用
+      local f = assert(io.tmpfile(), "Cannot open tmpfile")
+      f:write(header)
+      ArrayDecompressor(file):readAllTo(f)
+      f:write(TAIL)
+      f:flush()
+      file:close()
+      file = f
+    end
   end
   file:seek("set")
   local buffer_or_cache, keys_len, values_len, value_anchor
@@ -1345,11 +1351,9 @@ end
 function Dict:buildMap(map, key)
   if not map or not map[1] then return end
   local key_state = self.key:insert(Datrie.INITIAL_STATE, { (key .. '\t'):byte(1, -1) })
-  local value_dict = (self.origin_dict and self.origin_dict.key or self.value)
-  assert(value_dict)
+  local value_dict = assert(self.origin_dict and self.origin_dict.key or self.value)
   for i, value in ipairs(map) do -- NOTE: i 的处理过程应同 KeyValueSet:build
-    local value_state = value_dict:walk(value)
-    assert(value_state, ("Value '%s' not found"):format(value))
+    local value_state = assert(value_dict:walk(value), ("Value '%s' not found"):format(value))
     local state = self.key:insertByte(key_state, (i - 1) % 0xff)
     state = self.key:setLeafBase(state, -value_state, true)
     if i % 0xff == 0 then
@@ -1387,8 +1391,7 @@ function Dict:dump(filename, need_compress)
   if self.origin_dict then
     data_size_trie_num = data_size_trie_num + 1
     flags = flags + 2
-    origin_dict_hash = self.origin_dict.hash
-    assert(origin_dict_hash, "Missing origin dict hash, the origin dict may be not built.")
+    origin_dict_hash = assert(self.origin_dict.hash, "Missing origin dict hash, the origin dict may be not built.")
   else
     data_size_trie_num = data_size_trie_num + 2
   end
@@ -1419,8 +1422,7 @@ function Dict:convert(filename)
   if not self:isLoaded() then self:load() end
   local f = io.open(filename, "w")
   if not f then return end
-  local iter = self:getNewCandidate()
-  assert(iter)
+  local iter = assert(self:getNewCandidate())
   iter:reroot(Datrie.INITIAL_STATE)
   while not iter:isConsumed() do
     local state = iter:next()
@@ -1701,8 +1703,7 @@ end
 local DictManagerFactory = Class({ dict_pool = {}, dict_ref_counters = {} })
 
 function DictManagerFactory:create(db_mode, dict_path)
-  local file = io.open(dict_path, "rb") or io.tmpfile()
-  assert(file, "Cannot open tmpfile")
+  local file = assert(io.open(dict_path, "rb") or io.tmpfile(), "Cannot open tmpfile")
   ---@type DictMetaInfo
   local meta_info = DictMetaInfo(file:read(HEADER_SIZE * 4))
   file:close()
