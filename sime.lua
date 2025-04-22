@@ -2089,8 +2089,8 @@ function ChineseState:getProcessor(input)
   elseif input == '[' then return { 'page', params = { is_up = false } }
   elseif input == ']' then return { 'page', params = { is_up = true } }
   elseif input >= 'a' and input <= 'z' then return { 'letter' }
-  elseif input >= 'A' and input <= 'Z' then return { 'caps' }
-  elseif input >= '!' and input <= '~' then return { 'punct' }
+    -- 含大写字母
+  elseif input >= '!' and input <= '~' then return { 'redirect' }
   end
 end
 
@@ -2114,14 +2114,9 @@ function ChineseState:letter(ctx, input)
   return self
 end
 
-function ChineseState:caps(ctx, input)
+function ChineseState:redirect(ctx, input)
   self:select(ctx, input)
-  return EmptyState:english(ctx, input)
-end
-
-function ChineseState:punct(ctx, input)
-  self:select(ctx, input)
-  return State:punct(ctx, input)
+  return EmptyState:process(ctx, input)
 end
 
 function ChineseState:select(ctx, input)
