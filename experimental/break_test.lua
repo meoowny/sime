@@ -2,10 +2,32 @@ local wordBreak = require "word_break"
 
 local input = "gexindeceshiduizhegexindeshurufaeryandequanceshihaishikeyidezhegesuduguandianshihaode"
 
+local function bw2(str)
+  local breaks = wordBreak(str, false, true)
+  print(vim.inspect(breaks))
+  local function wrapped_bw(anchor, result)
+    if anchor > #str then
+      print(table.concat(result, ","))
+      return
+    end
+
+    local tails = breaks[anchor]
+    for i = #tails, 1, -1 do
+      local tail = tails[i]
+      table.insert(result, str:sub(anchor, tail))
+      wrapped_bw(tail + 1, result)
+      table.remove(result)
+    end
+  end
+  wrapped_bw(1, {})
+end
+bw2(input)
+
 local function bw(str)
   local breaks = wordBreak(str, false)
   local stack = { { tail = #str, a = '', index = 1 } }
   local result = {}
+  print(vim.inspect(breaks))
   return coroutine.wrap(function()
     while #stack > 0 do
       local top = stack[#stack]

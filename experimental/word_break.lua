@@ -17,6 +17,30 @@ local function breakWord(input, word_dict)
   return record
 end
 
+local function breakWord2(input, word_dict)
+  local len = #input
+  local dp = {}
+  dp[len] = true
+  local record = {}
+  for i = len, 1, -1 do
+    record[i] = {}
+    -- TODO: 改用 Trie，直接用现在的反查码表
+    -- local state = INITIAL_STATE
+    for j = i, len do
+      -- TODO: 改用 Trie
+      -- state = word_dict:step(state, input:byte(j))
+      -- local leaf = word_dict:step(state, '\t')
+      -- if leaf and word_dict:isLeaf(leaf)
+      local piece = input:sub(i, j)
+      if dp[j] and word_dict[piece] then
+        dp[i - 1] = true
+        table.insert(record[i], j)
+      end
+    end
+  end
+  return record
+end
+
 -- 三种零声母方案：
 -- 1 单一零声母方案（固定零声母方案）：固定一个字母做零声母，加上韵母所在键
 -- 2 三分零声母方案（非固定零声母方案）：韵母首字母，加上韵母所在键
@@ -64,12 +88,12 @@ local SYLLABLES = {
 
 }
 
-return function(input, fuzzy)
+return function(input, fuzzy, use_trie)
   local syllables = {}
   for syllable in pairs(SYLLABLES) do
     for i = 1, #syllable do
       syllables[syllable:sub(1, i)] = true
     end
   end
-  return breakWord(input, fuzzy and syllables or SYLLABLES)
+  return (use_trie and breakWord2 or breakWord)(input, fuzzy and syllables or SYLLABLES)
 end
