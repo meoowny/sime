@@ -1240,15 +1240,11 @@ function DictMetaInfo:init(header)
   self.trie_number = size_number % 16
   self.element_size = math.floor(size_number / 16)
   local flags = header:byte(8)
-  self.flag_le = flags % 2 == 1
-  flags = math.floor(flags / 2)
-  self.flag_rev = flags % 2 == 1
-  flags = math.floor(flags / 2)
-  self.flag_chk = flags % 2 == 1
-  flags = math.floor(flags / 2)
-  self.flag_vld = flags % 2 == 1
-  flags = math.floor(flags / 2)
-  self.flag_cps = flags % 2 == 1
+  self.flag_le = band(flags, 1) ~= 0
+  self.flag_rev = band(flags, 2) ~= 0
+  self.flag_chk = band(flags, 4) ~= 0
+  self.flag_vld = band(flags, 8) ~= 0
+  self.flag_cps = band(flags, 16) ~= 0
   self.hash = header:sub(9, 16)
   local header_size = HEADER_SIZE
   if self.flag_rev then
@@ -1705,7 +1701,7 @@ local DictManagerFactory = Class({ dict_pool = {}, dict_ref_counters = {} })
 function DictManagerFactory:create(db_mode, dict_path)
   local file = assert(io.open(dict_path, "rb") or io.tmpfile(), "Cannot open tmpfile")
   ---@type DictMetaInfo
-  local meta_info = DictMetaInfo(file:read(HEADER_SIZE * 4))
+  local meta_info = DictMetaInfo(file:read((HEADER_SIZE + 2) * 4))
   file:close()
 
   local dict = self.dict_pool[meta_info.hash]
@@ -1714,7 +1710,6 @@ function DictManagerFactory:create(db_mode, dict_path)
     return dict
   end
 
-  -- TODO: use origin_hash
   if meta_info.flag_rev then
     local origin_dict = self.dict_pool[meta_info.origin_hash]
     if origin_dict then
