@@ -4,24 +4,36 @@ local input = "gexindeceshiduizhegexindeshurufaeryandequanceshihaishikeyidezhege
 
 local function bw2(str)
   local breaks = wordBreak(str, false, true)
+  local stack = { { anchor = 1, index = 1 } }
+  local result = {}
   print(vim.inspect(breaks))
-  local function wrapped_bw(anchor, result)
-    if anchor > #str then
-      print(table.concat(result, ","))
-      return
-    end
+  local wrapped_bw_incur = coroutine.wrap(function()
+    while #stack > 0 do
+      local top = stack[#stack]
 
-    local tails = breaks[anchor]
-    for i = #tails, 1, -1 do
-      local tail = tails[i]
-      table.insert(result, str:sub(anchor, tail))
-      wrapped_bw(tail + 1, result)
-      table.remove(result)
+      if top.anchor == stack.last_anchor then
+        table.remove(result)
+      end
+      local break_len = #breaks[top.anchor]
+      if top.index > break_len then
+        table.remove(stack)
+        stack.last_anchor = stack[#stack] and stack[#stack].anchor
+      else
+        local tail = breaks[top.anchor][break_len - top.index + 1]
+        stack.last_anchor = top.anchor
+        table.insert(result, str:sub(top.anchor, tail))
+
+        top.index = top.index + 1
+        if tail < #str then
+          table.insert(stack, { anchor = tail + 1, index = 1 })
+        elseif tail == #str then
+          coroutine.yield(result)
+        end
+      end
     end
-  end
-  wrapped_bw(1, {})
+  end)
+  return wrapped_bw_incur
 end
-bw2(input)
 
 local function bw(str)
   local breaks = wordBreak(str, false)
@@ -87,14 +99,13 @@ function LoopIter:next()
   end
 end
 
-local function manBreak(str)
+local function manBreak(str, use_trie)
   -- TODO: manual split words
   local slice = vim.split(str, "'")
-  return bw(slice[1])
+  return (use_trie and bw2 or bw)(slice[1])
 end
 
-for k in manBreak(input) do
-  -- table.concat(k, ',')
+for k in manBreak(input, true) do
   print(table.concat(k, ','))
 end
 
