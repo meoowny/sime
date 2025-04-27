@@ -79,6 +79,7 @@ A simple input method with datrie based on file IO, instead of loading into memo
 - 0.2 将 key 与 value 分离，修改文件头
 - 0.3 添加了一个简单朴素的压缩算法
 - 0.4 计划调整 key 的结构，引入 tail 数组，通过预处理后构建可以用于优化迭代器的实现，具体设计见结构说明。
+    - 新版本也可能是引入权重信息，用于整句输入
 
 ### 文件格式
 
@@ -95,6 +96,10 @@ A simple input method with datrie based on file IO, instead of loading into memo
  |                    XXHash64 (High 4 bytes)                    |
  +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
  |                    XXHash64 (Low 4 bytes)                     |
+ +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
+ |           Orginal XXHash64 (High 4 bytes, optional)           |
+ +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
+ |           Orginal XXHash64 (Low 4 bytes, optional)            |
  +-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+-+
  |                                                               :
  :                          Arrays Data                          :
@@ -123,12 +128,19 @@ CPS: 已压缩
 ```
 
 TODO: 文件头需要更多信息，如：
-- 反查字典和字典历史对应的原字典哈希
+- 字典历史对应的原字典哈希
 - 文件格式信息，即包含几个 trie 和几个 array（需要修改当前文件头设计）
+- 权重元信息
+    - key 的叶子是否按权重排序
+    - 文件是否包含 value 的权重信息
+    - 是否包含权重信息字段可以和 REV 字段合并：
+        - 是否包含 value（标志 1）
+        - 不含 value 时，是反查码表还是字典历史（标志 2）
+        - 含 value 时，value 树是否包含权重信息（标志 2）
 
 特殊说明：
 - 反查码表：反查码表仅有一个树，base 指向原码表对应叶子结点（详见后续说明）
-    - 计划为反查字典文件头添加原码表哈希，用于确认传入的原码表是否合法
+    - 反查字典文件头包含原码表哈希，用于确认传入的原码表是否合法
 - 校验和备选算法：
     - CRC-32：可以为每个数组添加一个校验和，文件头中不出现：https://www.cnblogs.com/shwzh1990/p/14287027.html
     - Adler-32：字节和与求字节和中的过程和之和：https://blog.csdn.net/wdkirchhoff/article/details/40514867
