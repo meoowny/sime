@@ -1,28 +1,7 @@
----@param input string
----@param word_dict Datrie
----@return integer[][]
-local function breakWord(input, word_dict)
-  local dp = { true }
-  local record = {}
-  for i = 1, #input do
-    record[i] = {}
-    for j = 1, i do
-      local piece = input:sub(j, i)
-      if dp[j] and word_dict[piece] then
-        dp[i + 1] = true
-        table.insert(record[i], j)
-      end
-    end
-  end
-  return record
-end
-
 -- alternative: AC 自动机，但没想到什么高效的应用
-local function breakWord2(input, word_dict, fuzzy)
+-- TODO: 增量更新
+local function breakWord(input, word_dict, fuzzy)
   local len = #input
-  -- dp 可有可无，主要是剪枝用
-  -- local dp = {}
-  -- dp[len] = true
   local record = {}
   for i = len, 1, -1 do
     record[i] = {}
@@ -32,61 +11,13 @@ local function breakWord2(input, word_dict, fuzzy)
       node = word_dict:step(node, input:byte(j))
       if not node then break end
       local leaf = word_dict:step(node, 9 --[[('\t'):byte(1)]])
-      if --[[dp[j] and]] (fuzzy or leaf and word_dict:isLeaf(leaf)) then
-        -- dp[i - 1] = true
+      if (fuzzy or leaf and word_dict:isLeaf(leaf)) then
         table.insert(record[i], j)
       end
     end
   end
   return record
 end
-
--- 三种零声母方案：
--- 1 单一零声母方案（固定零声母方案）：固定一个字母做零声母，加上韵母所在键
--- 2 三分零声母方案（非固定零声母方案）：韵母首字母，加上韵母所在键
--- 3 双字母音节保留全拼，其余与 2 相同，如此处的小鹤
-_G.XIAOHE = {
-  q = {'q', 'iu'}, w = {'w', 'ei'}, e = {'e'}, r = {'r', 'uan', 'van'}, t = {'t', 'ue', 've'}, y = {'y', 'un'}, u = {'sh', 'u'}, i = {'ch', 'i'}, o = {'o', 'uo'}, p = {'p', 'ie'},
-  a = {'a'}, s = {'s', 'ong', 'iong'}, d = {'d', 'ai'}, f = {'f', 'en'}, g = {'g', 'eng'}, h = {'h', 'ang'}, j = {'j', 'an'}, k = {'k', 'uai', 'ing'}, l = {'l', 'iang', 'uang'},
-  z = {'z', 'ou'}, x = {'x', 'ua', 'ia'}, c = {'c', 'ao'}, v = {'zh', 'v', 'ui'}, b = {'b', 'in'}, n = {'n', 'iao'}, m = {'m', 'ian'},
-}
-
-local SYLLABLES = {
-  a = true, ai = true, an = true, ang = true, ao = true, ba = true, bai = true, ban = true, bang = true, bao = true, bei = true, ben = true, beng = true, bi = true,
-  bian = true, biao = true, bie = true, bin = true, bing = true, bo = true, bu = true, ca = true, cai = true, can = true, cang = true, cao = true, ce = true,
-  cen = true, ceng = true, cha = true, chai = true, chan = true, chang = true, chao = true, che = true, chen = true, cheng = true, chi = true, chong = true,
-  chou = true, chu = true, chua = true, chuai = true, chuan = true, chuang = true, chui = true, chun = true, chuo = true, ci = true, cong = true, cou = true,
-  cu = true, cuan = true, cui = true, cun = true, cuo = true, da = true, dai = true, dan = true, dang = true, dao = true, de = true, dei = true, den = true,
-  deng = true, di = true, dia = true, dian = true, diao = true, die = true, ding = true, diu = true, dong = true, dou = true, du = true, duan = true, dui = true,
-  dun = true, duo = true, e = true, ei = true, en = true, eng = true, er = true, fa = true, fan = true, fang = true, fei = true, fen = true, feng = true, fiao = true,
-  fo = true, fou = true, fu = true, ga = true, gai = true, gan = true, gang = true, gao = true, ge = true, gei = true, gen = true, geng = true, gong = true,
-  gou = true, gu = true, gua = true, guai = true, guan = true, guang = true, gui = true, gun = true, guo = true, ha = true, hai = true, han = true, hang = true,
-  hao = true, he = true, hei = true, hen = true, heng = true, hong = true, hou = true, hu = true, hua = true, huai = true, huan = true, huang = true, hui = true,
-  hun = true, huo = true, ji = true, jia = true, jian = true, jiang = true, jiao = true, jie = true, jin = true, jing = true, jiong = true, jiu = true, ju = true,
-  juan = true, jue = true, jun = true, ka = true, kai = true, kan = true, kang = true, kao = true, ke = true, kei = true, ken = true, keng = true, kong = true,
-  kou = true, ku = true, kua = true, kuai = true, kuan = true, kuang = true, kui = true, kun = true, kuo = true, la = true, lai = true, lan = true, lang = true,
-  lao = true, le = true, lei = true, leng = true, li = true, lia = true, lian = true, liang = true, liao = true, lie = true, lin = true, ling = true, liu = true,
-  lo = true, long = true, lou = true, lu = true, luan = true, lue = true, lun = true, luo = true, lv = true, ma = true, mai = true, man = true, mang = true,
-  mao = true, me = true, mei = true, men = true, meng = true, mi = true, mian = true, miao = true, mie = true, min = true, ming = true, miu = true, mo = true,
-  mou = true, mu = true, na = true, nai = true, nan = true, nang = true, nao = true, ne = true, nei = true, nen = true, neng = true, ni = true, nian = true,
-  niang = true, niao = true, nie = true, nin = true, ning = true, niu = true, nong = true, nou = true, nu = true, nuan = true, nue = true, nun = true, nuo = true,
-  nv = true, o = true, ou = true, pa = true, pai = true, pan = true, pang = true, pao = true, pei = true, pen = true, peng = true, pi = true, pian = true, piao = true,
-  pie = true, pin = true, ping = true, po = true, pou = true, pu = true, qi = true, qia = true, qian = true, qiang = true, qiao = true, qie = true, qin = true,
-  qing = true, qiong = true, qiu = true, qu = true, quan = true, que = true, qun = true, ran = true, rang = true, rao = true, re = true, ren = true, reng = true,
-  ri = true, rong = true, rou = true, ru = true, rua = true, ruan = true, rui = true, run = true, ruo = true, sa = true, sai = true, san = true, sang = true,
-  sao = true, se = true, sen = true, seng = true, sha = true, shai = true, shan = true, shang = true, shao = true, she = true, shei = true, shen = true,
-  sheng = true, shi = true, shou = true, shu = true, shua = true, shuai = true, shuan = true, shuang = true, shui = true, shun = true, shuo = true,
-  si = true, song = true, sou = true, su = true, suan = true, sui = true, sun = true, suo = true, ta = true, tai = true, tan = true, tang = true, tao = true,
-  te = true, tei = true, teng = true, ti = true, tian = true, tiao = true, tie = true, ting = true, tong = true, tou = true, tu = true, tuan = true, tui = true,
-  tun = true, tuo = true, wa = true, wai = true, wan = true, wang = true, wei = true, wen = true, weng = true, wo = true, wu = true, xi = true, xia = true,
-  xian = true, xiang = true, xiao = true, xie = true, xin = true, xing = true, xiong = true, xiu = true, xu = true, xuan = true, xue = true, xun = true,
-  ya = true, yan = true, yang = true, yao = true, ye = true, yi = true, yin = true, ying = true, yo = true, yong = true, you = true, yu = true, yuan = true,
-  yue = true, yun = true, za = true, zai = true, zan = true, zang = true, zao = true, ze = true, zei = true, zen = true, zeng = true, zha = true, zhai = true,
-  zhan = true, zhang = true, zhao = true, zhe = true, zhei = true, zhen = true, zheng = true, zhi = true, zhong = true, zhou = true, zhu = true, zhua = true,
-  zhuai = true, zhuan = true, zhuang = true, zhui = true, zhun = true, zhuo = true, zi = true, zong = true, zou = true, zu = true, zuan = true, zui = true,
-  zun = true, zuo = true,
-
-}
 
 local SY = {
   -- "nga\t", "g\t",
@@ -133,6 +64,8 @@ local SY = {
   "zhuan\t", "zhuang\t", "zhui\t", "zhun\t", "zhuo\t", "zi\t", "zong\t", "zou\t", "zu\t", "zuan\t",
   "zui\t", "zun\t", "zuo\t",
 }
+
+----------------------------------------------------------------------
 
 local Object = {}
 function Object:init() end
@@ -219,6 +152,7 @@ function NHTrie:isLeaf(state)
   return self.node[state].is_leaf
 end
 
+---@type integer[]|string[]
 local chars = {'\t', 'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k', 'l', 'm', 'n', 'o', 'p', 'q', 'r', 's', 't', 'u', 'v', 'w', 'x', 'y', 'z'}
 for i = 1, #chars do
   chars[i] = chars[i]:byte(1)
@@ -270,13 +204,9 @@ function NHTrie:testPrint(state, prompt)
   end
 end
 
-return function(input, fuzzy, use_trie)
-  local syllables = {}
-  for syllable in pairs(SYLLABLES) do
-    for i = 1, #syllable do
-      syllables[syllable:sub(1, i)] = true
-    end
-  end
+----------------------------------------------------------------------
+
+local function wordBreak(input, fuzzy)
   local trie = NHTrie()
   for _, syllable in ipairs(SY) do
     trie:push({syllable:byte(1, -1)})
@@ -304,9 +234,94 @@ return function(input, fuzzy, use_trie)
     trie:testPrint(state, "test")
   end
 
-  if use_trie then
-    return breakWord2(input, trie, fuzzy)
+  return breakWord(input, trie, fuzzy)
+end
+
+local function bw2(str)
+  local breaks = wordBreak(str, false)
+  local stack = { { anchor = 1, index = 1 } }
+  local result = {}
+  print(vim.inspect(breaks))
+  local wrapped_bw_incur = coroutine.wrap(function()
+    while #stack > 0 do
+      local top = stack[#stack]
+
+      if top.anchor == stack.last_anchor then
+        table.remove(result)
+      end
+      local break_len = #breaks[top.anchor]
+      if top.index > break_len then
+        table.remove(stack)
+        stack.last_anchor = stack[#stack] and stack[#stack].anchor
+      else
+        local tail = breaks[top.anchor][break_len - top.index + 1]
+        stack.last_anchor = top.anchor
+        table.insert(result, str:sub(top.anchor, tail))
+
+        top.index = top.index + 1
+        if tail < #str then
+          table.insert(stack, { anchor = tail + 1, index = 1 })
+        elseif tail == #str then
+          coroutine.yield(result)
+        end
+      end
+    end
+  end)
+  return wrapped_bw_incur
+end
+
+----------------------------------------------------------------------
+
+local LoopIter = {}
+
+function LoopIter.new(iter)
+  local tbl = {
+    iter = iter,
+    is_consumed = false,
+    buffer = {},
+    current_index = 0,
+  }
+  return setmetatable(tbl, {
+    __index = LoopIter,
+    __call = LoopIter.next,
+  })
+end
+
+function LoopIter:next()
+  ::consumed::
+  if self.is_consumed then
+    self.current_index = self.current_index % #self.buffer + 1
+    return self.buffer[self.current_index]
   else
-    return breakWord(input, fuzzy and syllables or SYLLABLES)
+    local result = self.iter()
+    if result == nil then
+      self.is_consumed = true
+      goto consumed
+    end
+    result = table.concat(result, ',')
+    self.current_index = self.current_index + 1
+    table.insert(self.buffer, result)
+    return result
   end
+end
+
+----------------------------------------------------------------------
+
+local function manBreak(str)
+  -- TODO: manual split words
+  local slice = vim.split(str, "'")
+  return bw2(slice[1])
+end
+
+local input = "gexindeceshiduizhegexindeshurufaeryandequanceshihaishikeyidezhegesuduguandianshihaode"
+
+for k in manBreak(input) do
+  print(table.concat(k, ','))
+end
+
+local i = 0
+for k in LoopIter.new(manBreak("ceshi")) do
+  print(k)
+  i = i + 1
+  if i > 5 then break end
 end
