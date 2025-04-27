@@ -1,5 +1,6 @@
 #!/usr/bin/env -S nvim -ll
 local bit = require "bit" -- used for signed 32 bit numbers
+local ffi = require "ffi"
 local HEADER_SIZE = 4
 local TAIL = "TRIE"
 local KeyCode = {
@@ -11,8 +12,9 @@ local KeyCode = {
   Delete = '\b',
   Tab = '\t',
   Cr = '\n',
-  Shift = '\015', -- TODO: 无理码
+  Shift = '\015',
 }
+local bnot, band, bor, bxor, lshift, rshift = bit.bnot, bit.band, bit.bor, bit.bxor, bit.lshift, bit.rshift
 local Object = {}
 function Object:init() end
 local function Class(static_members, parent)
@@ -27,14 +29,57 @@ local function Class(static_members, parent)
   end
   return setmetatable(class, meta_class)
 end
+local NoopOperator = function() end
 local Bytes = {}
-local Utf8 = {}
-local bnot, band, bor, bxor = bit.bnot, bit.band, bit.bor, bit.bxor
-local function llshift(x, n)
-  return n >= 32 and 0 or bit.lshift(x, n)
+function Bytes.parseInt(str)
+  if not str or #str < 4 then return end
+  local b1, b2, b3, b4 = str:byte(1, 4)
+  return lshift(b1, 24) + lshift(b2, 16) + lshift(b3, 8) + b4
 end
-local function lrshift(x, n)
-  return n >= 32 and 0 or bit.rshift(x, n)
+function Bytes.getBytesBE(num)
+  local b1 = bit.band(rshift(num, 24), 0xff)
+  local b2 = bit.band(rshift(num, 16), 0xff)
+  local b3 = bit.band(rshift(num, 8), 0xff)
+  local b4 = bit.band(rshift(num, 0), 0xff)
+  return b1, b2, b3, b4
+end
+local Utf8 = {}
+function Utf8.charLen(str, start)
+  local byte = str:byte(start)
+  if byte == nil then return nil
+  elseif byte >= 0xf8 then return nil
+  elseif byte >= 0xf0 then return 4
+  elseif byte >= 0xe0 then return 3
+  elseif byte >= 0xc0 then return 2
+  elseif byte >= 0x80 then return nil
+  else return 1
+  end
+end
+function Utf8.strLen(str, start, tail)
+  start = start or 1
+  tail = tail or #str
+  local i, cnt = start, 0
+  while i <= tail do
+    local len = Utf8.charLen(str, i)
+    if len == nil then break end
+    cnt = cnt + 1
+    i = i + len
+  end
+  return cnt
+end
+function Utf8.readStr(str, start, tail)
+  start = start or 1
+  tail = tail or #str
+  local cur, i = start, 0
+  return function()
+    if cur > tail then return end
+    local len = Utf8.charLen(str, cur)
+    if len == nil or cur + len - 1 > tail then return end
+    local s = str:sub(cur, cur + len - 1)
+    cur = cur + len
+    i = i + 1
+    return i, s
+  end
 end
 local Num64 = Class()
 function Num64.mt:__call(hi, lo)
@@ -47,7 +92,7 @@ function Num64:__tostring()
   return ("%08X"):format(self.hi):sub(-8, -1) .. ("%08X"):format(self.lo):sub(-8, -1)
 end
 function Num64:hexBE()
-  return Bytes.dumpInt(self.hi) .. Bytes.dumpInt(self.lo)
+  return string.char(Bytes.getBytesBE(self.hi)) .. string.char(Bytes.getBytesBE(self.lo))
 end
 function Num64:standarlize()
   self.hi = band(self.hi, 0xffffffff)
@@ -61,16 +106,14 @@ function Num64.positive(n)
   return n % 0x100000000 -- Lua 的取模运算会直接将负数处理为正数
 end
 function Num64:hasBit(n)
-  if n < 32 then return band(self.lo, llshift(1, n)) ~= 0
-  else return band(self.hi, llshift(1, n - 32)) ~= 0 -- n >= 64 时 lshift 结果为零
+  if n < 32 then return band(self.lo, lshift(1, n)) ~= 0
+  elseif n < 64 then return band(self.hi, lshift(1, n - 32)) ~= 0
+  else return false
   end
 end
 function Num64:add(other)
-  self:standarlize()
-  other:standarlize()
-  local lo = self.positive(self.lo) + self.positive(other.lo)
-  local hi = self.hi + other.hi + self.carry(lo)
-  self.hi, self.lo = hi, lo
+  self.lo = self.positive(self.lo) + self.positive(other.lo)
+  self.hi = (self.hi + other.hi + self.carry(self.lo)) % 0x100000000
   return self
 end
 function Num64:neg()
@@ -84,13 +127,30 @@ function Num64:mul(other)
   self.hi, self.lo = 0, 0
   for offset = 0, 63 do
     if other:hasBit(offset) then
-      self:add(multiplicand:lshift(offset))
+      self:add(multiplicand)
     end
+    multiplicand:lshiftOne()
   end
   return self
 end
 function Num64:xor(other)
   self.hi, self.lo = bxor(self.hi, other.hi), bxor(self.lo, other.lo)
+  return self
+end
+function Num64:xorRshift(n)
+  self:standarlize()
+  if n < 32 then
+    self.lo = bxor(self.lo, bor(rshift(self.lo, n), lshift(self.hi, 32 - n)))
+    self.hi = bxor(self.hi, rshift(self.hi, n))
+  else
+    self.lo = bxor(self.lo, rshift(self.hi, n - 32))
+    self.hi = bxor(self.hi, 0)
+  end
+  return self
+end
+function Num64:lshiftOne()
+  self.hi = bor(lshift(self.hi, 1), rshift(self.lo, 31))
+  self.lo = lshift(self.lo, 1)
   return self
 end
 function Num64:__lt(other)
@@ -100,45 +160,31 @@ function Num64:__lt(other)
       or self.hi == other.hi
       and self.positive(self.lo) < self.positive(other.lo)
 end
-function Num64:bareBorInSitu(hi, lo)
-  self.hi = bor(self.hi, hi)
-  self.lo = bor(self.lo, lo)
-  return self
-end
-function Num64:lshift(n)
-  self:standarlize()
-  if n < 32 then
-    return Num64(bor(llshift(self.hi, n), lrshift(self.lo, 32 - n)), llshift(self.lo, n))
-  else
-    return Num64(llshift(self.lo, n - 32), 0)
-  end
-end
-function Num64:rshift(n)
-  self:standarlize()
-  if n < 32 then
-    return Num64(lrshift(self.hi, n), bor(lrshift(self.lo, n), llshift(self.hi, 32 - n)))
-  else
-    return Num64(0, lrshift(self.hi, n - 32))
-  end
-end
 function Num64:rotl(n)
-  local a = self:lshift(n)
-  local b = self:rshift(64 - n)
-  self.hi, self.lo = bor(a.hi, b.hi), bor(a.lo, b.lo)
+  local hi, lo = self.lo, self.hi
+  if n < 32 then
+    hi = bor(lshift(self.hi, n), rshift(self.lo, 32 - n))
+    lo = bor(lshift(self.lo, n), rshift(self.hi, 32 - n))
+  elseif n > 32 then
+    hi = bor(lshift(self.lo, n - 32), rshift(self.hi, 64 - n))
+    lo = bor(lshift(self.hi, n - 32), rshift(self.lo, 64 - n))
+  end
+  self.hi, self.lo = hi, lo
   return self
+end
+function Num64.readUintLE(data, pos)
+  return bor(
+    lshift(data[pos + 0], 0),
+    lshift(data[pos + 1], 8),
+    lshift(data[pos + 2], 16),
+    lshift(data[pos + 3], 24)
+  )
 end
 function Num64.readU32LE(data, pos)
-  return Num64(0, data[pos + 0])
-      :bareBorInSitu(0, llshift(data[pos + 1], 8))
-      :bareBorInSitu(0, llshift(data[pos + 2], 16))
-      :bareBorInSitu(0, llshift(data[pos + 3], 24))
+  return Num64(0, Num64.readUintLE(data, pos))
 end
 function Num64.readU64LE(data, pos)
-  return Num64.readU32LE(data, pos)
-      :bareBorInSitu(llshift(data[pos + 4], 0), 0)
-      :bareBorInSitu(llshift(data[pos + 5], 8), 0)
-      :bareBorInSitu(llshift(data[pos + 6], 16), 0)
-      :bareBorInSitu(llshift(data[pos + 7], 24), 0)
+  return Num64(Num64.readUintLE(data, pos + 4), Num64.readUintLE(data, pos))
 end
 local XXH64 = Class()
 local PRIME64_1 = Num64(0x9E3779B1, 0x85EBCA87)
@@ -220,9 +266,7 @@ function XXH64:finish()
     remaining_len = remaining_len - 1
     pos = pos + 1
   end
-  return acc:xor(acc:rshift(33))
-      :mul(PRIME64_2):xor(acc:rshift(29))
-      :mul(PRIME64_3):xor(acc:rshift(32)) -- 强依赖于求值顺序
+  return acc:xorRshift(33):mul(PRIME64_2):xorRshift(29):mul(PRIME64_3):xorRshift(32)
 end
 local function sortAndUniquifyTable(tbl)
   if type(tbl) ~= "table" then return end
@@ -262,73 +306,6 @@ local function postponeUncommonWord(tbl, charset)
     end
   end
 end
-local function asyncIpairsStep(tbl, timer, block, callback)
-  local getVar, t, i = ipairs(tbl)
-  local function run_step()
-    local idx, var = getVar(t, i)
-    i = idx
-    if i then
-      block(i, var)
-      timer:start(0, 0, run_step)
-    else
-      callback()
-    end
-  end
-  return run_step
-end
-local NoopOperator = function() end
-function Bytes.parseInt(str)
-  if not str or #str < 4 then return end
-  local b1, b2, b3, b4 = str:byte(1, 4)
-  return bit.lshift(b1, 24) + bit.lshift(b2, 16) + bit.lshift(b3, 8) + b4
-end
-function Bytes.getBytesBE(num)
-  local b1 = bit.band(bit.rshift(num, 24), 0xff)
-  local b2 = bit.band(bit.rshift(num, 16), 0xff)
-  local b3 = bit.band(bit.rshift(num, 8), 0xff)
-  local b4 = bit.band(bit.rshift(num, 0), 0xff)
-  return b1, b2, b3, b4
-end
-function Bytes.dumpInt(num)
-  return string.char(Bytes.getBytesBE(num))
-end
-function Utf8.charLen(str, start)
-  local byte = str:byte(start)
-  if byte == nil then return nil
-  elseif byte >= 0xf8 then return nil
-  elseif byte >= 0xf0 then return 4
-  elseif byte >= 0xe0 then return 3
-  elseif byte >= 0xc0 then return 2
-  elseif byte >= 0x80 then return nil
-  else return 1
-  end
-end
-function Utf8.strLen(str, start, tail)
-  start = start or 1
-  tail = tail or #str
-  local i, cnt = start, 0
-  while i <= tail do
-    local len = Utf8.charLen(str, i)
-    if len == nil then break end
-    cnt = cnt + 1
-    i = i + len
-  end
-  return cnt
-end
-function Utf8.readStr(str, start, tail)
-  start = start or 1
-  tail = tail or #str
-  local cur, i = start, 0
-  return function()
-    if cur > tail then return end
-    local len = Utf8.charLen(str, cur)
-    if len == nil or cur + len - 1 > tail then return end
-    local s = str:sub(cur, cur + len - 1)
-    cur = cur + len
-    i = i + 1
-    return i, s
-  end
-end
 local LRUNode = Class()
 function LRUNode.mt:__call(key, value)
   return setmetatable({ key = key, value = value }, LRUNode)
@@ -365,7 +342,7 @@ function LRUCache:_remove_node(node)
   return node
 end
 function LRUCache:check(pos)
-  local page_id = bit.rshift(pos, 10)
+  local page_id = rshift(pos, 10)
   local anc = pos * 4 % self.page_size + 1
   local node = self.hashmap[page_id]
   self.ins_counter = self.ins_counter + 1
@@ -413,9 +390,11 @@ function HasherWriter:close()
     table.remove(self.buffer, i)
   end
   self.hasher:update(self.buffer)
+  local hash = self.hasher:finish()
   self.file:seek("set", 8)
-  self.file:write(self.hasher:finish():hexBE())
+  self.file:write(hash:hexBE())
   self.file:close()
+  return hash
 end
 local ArrayCompressor = Class()
 function ArrayCompressor:init(writer)
@@ -485,7 +464,7 @@ function ArrayDecompressor:readAllTo(file)
     end
   end
 end
-local Farray = Class({ type = "Farray", set = NoopOperator })
+local Farray = Class({ type = "Farray", set = NoopOperator, resize = NoopOperator, scaleDown = NoopOperator })
 function Farray:init(file, _, anchor, length, cache)
   self.file = file
   self.cache = cache
@@ -499,14 +478,13 @@ function Farray:get(key)
   return Bytes.parseInt(self.cache:check(self.anchor + key)) or 0
 end
 function Farray:len()
-  assert(self.length)
-  return self.length
+  return assert(self.length)
 end
 function Farray:dump(writer)
   self.file:seek("set", (self.anchor + 1) * 4)
   writer:write(self.file:read(self.length and (self.length * 4) or "*a"))
 end
-local Marray = Class({ type = "Marray", close = NoopOperator })
+local Marray = Class({ type = "Marray", close = NoopOperator, resize = NoopOperator, scaleDown = NoopOperator })
 function Marray:init(_, default, anchor, length, buf)
   if length == nil or length ~= 0 then
     self.arr, self.buf = {}, buf
@@ -548,7 +526,47 @@ function Marray:dump(writer)
     writer:write(Bytes.getBytesBE(self.arr[i] or 0))
   end
 end
-local Sarray = Class({ type = "Sarray", close = NoopOperator, set = NoopOperator })
+local Barray = Class({ type = "Barray", close = NoopOperator })
+function Barray:init(_, default)
+  self.size = math.max(20, #default)
+  self.arr = ffi.new("int[?]", self.size + 1)
+  for i, v in ipairs(default or {}) do
+    self.arr[i] = v
+  end
+end
+function Barray:resize(size)
+  local arr = ffi.new("int[?]", size + 1)
+  ffi.copy(arr, self.arr, math.min(self.size, size) * 4 + 4)
+  self.arr = arr
+  self.size = size
+end
+function Barray:scaleDown()
+  for i = self.size, 0, -1 do
+    if self.arr[i] ~= 0 then
+      self:resize(i)
+      break
+    end
+  end
+end
+function Barray:get(key)
+  if key > self.size then return 0 end
+  return self.arr[key]
+end
+function Barray:set(key, value)
+  if key > self.size then return end
+  self.arr[key] = value or 0
+end
+function Barray:len()
+  return self.size
+end
+function Barray:dump(writer)
+  local len = self:len()
+  writer:write(Bytes.getBytesBE(len))
+  for i = 1, len do
+    writer:write(Bytes.getBytesBE(self.arr[i]))
+  end
+end
+local Sarray = Class({ type = "Sarray", close = NoopOperator, set = NoopOperator, resize = NoopOperator, scaleDown = NoopOperator })
 function Sarray:init(_, _, anchor, length, buf)
   self.buf = buf
   self.anchor = anchor
@@ -566,7 +584,7 @@ function Sarray:dump(writer)
 end
 local Datrie = Class({ INITIAL_STATE = 1, ROOT_CHECK = -2 })
 function Datrie:init(file, mode, anchor, length, buffer_or_cache)
-  local Array = mode == "r" and Sarray or mode == "w" and Marray or Farray
+  local Array = mode == "r" and Sarray or mode == "w" and Marray or mode == "b" and Barray or Farray
   self.base = Array(file, { 1 }, anchor, length, buffer_or_cache)
   self.check = Array(file, { Datrie.ROOT_CHECK }, anchor + length + 1, length, buffer_or_cache)
 end
@@ -574,14 +592,12 @@ function Datrie:close()
   self.base:close()
   self.check:close()
 end
-local counter = 0
 function Datrie:dump(writer, need_compress)
   local len, spare = self.base:len(), 0
   for state = 1, len do
     if self:isSpare(state) then spare = spare + 1 end
   end
   print(("(%s): %d/%d -> %f%%"):format(self.base.type, spare, len, spare / len * 100))
-  print(counter)
   if need_compress then
     local compressor = ArrayCompressor(writer)
     self.base:dump(compressor)
@@ -590,6 +606,19 @@ function Datrie:dump(writer, need_compress)
   else
     self.base:dump(writer)
     self.check:dump(writer)
+  end
+end
+function Datrie:resize(size)
+  if self.base.resize and self.base:len() <= size then
+    local s = size * 2
+    self.base:resize(s)
+    self.check:resize(s)
+  end
+end
+function Datrie:scaleDown()
+  if self.base.scaleDown then
+    self.base:scaleDown()
+    self.check:scaleDown()
   end
 end
 function Datrie:isSpare(state, b, c)
@@ -648,7 +677,13 @@ function Datrie:insertByte(state, byte)
     return next_state
   elseif not self:isSpare(next_state) then
     local conflict_state = self.check:get(next_state)
-    local child_bytes, conflict_child_bytes = self:getChildBytes(state), self:getChildBytes(conflict_state)
+    local child_bytes, conflict_child_bytes = {}, {}
+    self:forEachChildByte(state, function(bt)
+      table.insert(child_bytes, bt)
+    end)
+    self:forEachChildByte(conflict_state, function(bt)
+      table.insert(conflict_child_bytes, bt)
+    end)
     if self.check:get(state) ~= conflict_state and #conflict_child_bytes < #child_bytes then
       local new_base = self:findAvailableBase(conflict_state, conflict_child_bytes)
       self:rebase(conflict_state, new_base, conflict_child_bytes)
@@ -702,14 +737,13 @@ function Datrie:rebase(state, new_base, child_bytes)
   end
 end
 function Datrie:migrate(old_state, new_state, parent_state)
-  counter = counter + 1
   local old_base = self.base:get(old_state)
   self.base:set(new_state, old_base)
   self.check:set(new_state, parent_state)
   old_base = math.abs(old_base)
-  for _, byte in ipairs(self:getChildBytes(old_state)) do
+  self:forEachChildByte(old_state, function(byte)
     self.check:set(old_base + byte, new_state)
-  end
+  end)
   self.base:set(old_state, nil)
   self.check:set(old_state, nil)
 end
@@ -722,17 +756,15 @@ function Datrie:walk(prefix)
   end
   return state
 end
-function Datrie:getChildBytes(state)
-  local result = {}
+function Datrie:forEachChildByte(state, callback)
   local base = self:getBase(state)
-  if base == nil then return result end
+  if base == nil then return end
   for child_state = base + 255, base, -1 do
     if self.check:get(child_state) == state then
       local byte = child_state - base
-      table.insert(result, byte)
+      callback(byte)
     end
   end
-  return result
 end
 function Datrie:getNextChild(state, ignore_leaf, anchor_byte)
   local is_leaf, base = self:isLeaf(state)
@@ -793,8 +825,7 @@ function Iterator:next()
       if not self.bytes[1] then self.current_state = nil end
       while self.bytes[1] do
         local current_byte = table.remove(self.bytes)
-        local parent_state = self.trie:getCheck(self.current_state)
-        assert(parent_state, "Invalid state")
+        local parent_state = assert(self.trie:getCheck(self.current_state), "Invalid state")
         local sibling_state, sibling_byte = self.trie:getNextChild(parent_state, true, current_byte + 1)
         if sibling_state then
           table.insert(self.bytes, sibling_byte)
@@ -828,44 +859,76 @@ end
 function Iterator:getBytes()
   return self.bytes
 end
+local DictMetaInfo = Class()
+function DictMetaInfo:init(header)
+  assert(#header >= HEADER_SIZE * 4)
+  self.main_version = header:byte(3)
+  self.minor_version = header:byte(4)
+  self.encoding_type = header:sub(5, 6)
+  local size_number = header:byte(7)
+  self.trie_number = size_number % 16
+  self.element_size = math.floor(size_number / 16)
+  local flags = header:byte(8)
+  self.flag_le = band(flags, 1) ~= 0
+  self.flag_rev = band(flags, 2) ~= 0
+  self.flag_chk = band(flags, 4) ~= 0
+  self.flag_vld = band(flags, 8) ~= 0
+  self.flag_cps = band(flags, 16) ~= 0
+  self.hash = header:sub(9, 16)
+  local header_size = HEADER_SIZE
+  if self.flag_rev then
+    header_size = header_size + 2
+  end
+  assert(#header == header_size * 4)
+  self.origin_hash = header:sub(17, 24)
+end
 local Dict = Class()
-function Dict:init(db_mode, dict_path, origin_dict)
+function Dict:init(db_mode, dict_path, origin_dict, meta_info)
   self.dict_path = dict_path or "trie.bin"
   self.dict_mode = db_mode
   self.origin_dict = origin_dict
+  self.meta_info = meta_info
 end
 function Dict:load()
   if self.origin_dict and not self.origin_dict:isLoaded() then
     self.origin_dict:load()
   end
-  local file = io.open(self.dict_path, "rb") or io.tmpfile()
-  assert(file, "Cannot open tmpfile")
-  local header = file:read(HEADER_SIZE * 4)
-  if header and #header == HEADER_SIZE * 4 and header:byte(8) % 32 >= 16 then
-    local f = io.tmpfile()
-    assert(f, "Cannot open tmpfile")
-    f:write(header)
-    ArrayDecompressor(file):readAllTo(f)
-    f:write(TAIL) -- TODO: replace with const
-    f:flush()
-    file:close()
-    file = f
+  local file = assert(io.open(self.dict_path, "rb") or io.tmpfile(), "Cannot open tmpfile")
+  local header_size = HEADER_SIZE
+  local header = file:read(header_size * 4)
+  if header then -- 从文件加载，而非新建字典
+    if header:byte(8) % 4 >= 2 then -- 反查码表额外读取一个哈希值数据
+      header_size = HEADER_SIZE + 2
+      local origin_dict_hash = file:read(2 * 4)
+      header = header .. origin_dict_hash
+      assert(origin_dict_hash == self.origin_dict.meta_info.hash, "Unmatched origin dict.")
+    end
+    self.meta_info = DictMetaInfo(header)
+    if self.meta_info.flag_cps then
+      local f = assert(io.tmpfile(), "Cannot open tmpfile")
+      f:write(header)
+      ArrayDecompressor(file):readAllTo(f)
+      f:write(TAIL)
+      f:flush()
+      file:close()
+      file = f
+    end
   end
   file:seek("set")
   local buffer_or_cache, keys_len, values_len, value_anchor
   if self.dict_mode == "r" or self.dict_mode == "w" then
     buffer_or_cache = file:read("*a") or ""
-    keys_len = Bytes.parseInt(buffer_or_cache:sub(HEADER_SIZE * 4 + 1, HEADER_SIZE * 4 + 4)) or 0
-    value_anchor = HEADER_SIZE + 2 * keys_len + 2
+    keys_len = Bytes.parseInt(buffer_or_cache:sub(header_size * 4 + 1, header_size * 4 + 4)) or 0
+    value_anchor = header_size + 2 * keys_len + 2
     values_len = Bytes.parseInt(buffer_or_cache:sub(value_anchor * 4 + 1, value_anchor * 4 + 4)) or 0
     file:close()
   else
     buffer_or_cache = LRUCache(file, 128)
-    keys_len = Bytes.parseInt(buffer_or_cache:check(HEADER_SIZE)) or 0
-    value_anchor = HEADER_SIZE + 2 * keys_len + 2
+    keys_len = Bytes.parseInt(buffer_or_cache:check(header_size)) or 0
+    value_anchor = header_size + 2 * keys_len + 2
     values_len = Bytes.parseInt(buffer_or_cache:check(value_anchor)) or 0
   end
-  self.key = Datrie(file, self.dict_mode, HEADER_SIZE, keys_len, buffer_or_cache)
+  self.key = Datrie(file, self.dict_mode, header_size, keys_len, buffer_or_cache)
   self.value = self.origin_dict and self.origin_dict.value or Datrie(file, self.dict_mode, value_anchor, values_len, buffer_or_cache)
   assert(self.key and self.value, "Lookup table open failed.")
 end
@@ -888,28 +951,16 @@ function Dict:build(key_value)
   end
   return self
 end
-function Dict:asyncBuildStep(key_value, timer, callback)
-  if not self:isLoaded() then self:load() end
-  return asyncIpairsStep(key_value.values, timer, function (_, value)
-    self.value:insert(Datrie.INITIAL_STATE, {value:byte(1, -1)})
-  end, function()
-    print("building keys...")
-    timer:start(0, 0, asyncIpairsStep(key_value.keys, timer, function(_, key)
-      self:buildMap(key_value.map[key], key)
-    end, callback))
-  end)
-end
 function Dict:buildMap(map, key)
   if not map or not map[1] then return end
   local key_state = self.key:insert(Datrie.INITIAL_STATE, { (key .. '\t'):byte(1, -1) })
-  local value_set, value_dict = {}, (self.origin_dict and self.origin_dict.key or self.value)
-  assert(value_dict)
-  for i, value in ipairs(map) do
-    local value_state = value_dict:walk(value)
-    if value_state and not value_set[value_state] then
-      value_set[value_state] = true
-      local state = self.key:insertByte(key_state, i)--#self.key:getChildBytes(key_state))
-      state = self.key:setLeafBase(state, -value_state, true)
+  local value_dict = assert(self.origin_dict and self.origin_dict.key or self.value)
+  for i, value in ipairs(map) do -- NOTE: i 的处理过程应同 KeyValueSet:build
+    local value_state = assert(value_dict:walk(value), ("Value '%s' not found"):format(value))
+    local state = self.key:insertByte(key_state, (i - 1) % 0xff)
+    state = self.key:setLeafBase(state, -value_state, true)
+    if i % 0xff == 0 then
+      key_state = self.key:insertByte(key_state, 0xff)
     end
   end
 end
@@ -936,9 +987,11 @@ function Dict:dump(filename, need_compress)
   if file == nil then return self end
   local flags, data_size_trie_num = 0, 0x40
   local header = "DA\x00\x03U8"
+  local origin_dict_hash
   if self.origin_dict then
     data_size_trie_num = data_size_trie_num + 1
     flags = flags + 2
+    origin_dict_hash = assert(self.origin_dict.hash, "Missing origin dict hash, the origin dict may be not built.")
   else
     data_size_trie_num = data_size_trie_num + 2
   end
@@ -950,21 +1003,23 @@ function Dict:dump(filename, need_compress)
   local writer = HasherWriter(XXH64(), file)
   writer:write(header)
   writer:write(("\x00"):rep(8))
+  if origin_dict_hash then
+    writer:write(origin_dict_hash:hexBE())
+  end
   self.key:dump(writer, need_compress)
   if not self.origin_dict then
     self.value:dump(writer, need_compress)
   end
   writer:write(TAIL)
-  writer:close()
-  print(("Dumped to %s!"):format(filename))
+  self.hash = writer:close()
+  print(("Dumped to %s with <%s>!"):format(filename, self.hash))
   return self
 end
 function Dict:convert(filename)
   if not self:isLoaded() then self:load() end
   local f = io.open(filename, "w")
   if not f then return end
-  local iter = self:getNewCandidate()
-  assert(iter)
+  local iter = assert(self:getNewCandidate())
   iter:reroot(Datrie.INITIAL_STATE)
   while not iter:isConsumed() do
     local state = iter:next()
@@ -999,8 +1054,7 @@ end
 function Dict:getReverseKey(state)
   if not self:isReverseLookup() then return end
   local value_state = self.key:getBase(state)
-  local origin_key = self.origin_dict.key:getValue(value_state)
-  return string.char(unpack(origin_key)):sub(1, -3)
+  return self.origin_dict.key:getValue(value_state)
 end
 local KeyValueSet = Class()
 function KeyValueSet:init(opts, origin_set)
@@ -1041,16 +1095,10 @@ local function getColumns(iter, order)
   end
   return columns.text, columns.code, columns.weight, columns.stem, columns.other
 end
-function KeyValueSet:pushLine(line, skipped_head, opts)
-  if not skipped_head then
-    return line == opts.read_from
-  elseif line:match("^#") then return true
-  end
+function KeyValueSet:pushLine(line, opts)
   local text, code, weight, stem, other = getColumns(line:gmatch("[^\t]+"), opts.columns)
   _, _ = weight, other -- TODO: 权重、其他
-  if self.origin_set and not self.origin_set.reverse_map[text] then
-    return true
-  end
+  if self.origin_set and not self.origin_set.reverse_map[text] then return end
   if text == nil or code == nil then
     if text ~= nil and opts.auto_encode then
       self:push(self:encode(text), text)
@@ -1060,9 +1108,9 @@ function KeyValueSet:pushLine(line, skipped_head, opts)
     for _, algebra in ipairs(opts.algebra) do
       for _ = 1, #codes do
         local c = table.remove(codes, 1)
-        for new_code in algebra(c) do
-          table.insert(codes, new_code)
-        end
+        local new_code1, new_code2 = algebra(c)
+        table.insert(codes, new_code1)
+        table.insert(codes, new_code2)
       end
     end
     for _, c in ipairs(codes) do
@@ -1073,7 +1121,6 @@ function KeyValueSet:pushLine(line, skipped_head, opts)
     self:updateReverse(stem or code, text)
     self:push(code, text)
   end
-  return true
 end
 function KeyValueSet:loadOpts(opts)
   opts = opts or {}
@@ -1087,23 +1134,13 @@ function KeyValueSet:load(filename, opts)
   opts = self:loadOpts(opts)
   local skipped_head = not opts.read_from
   for line in io.lines(filename) do
-    skipped_head = self:pushLine(line, skipped_head, opts)
-  end
-  return self
-end
-function KeyValueSet:asyncLoadStep(filename, opts, timer, callback)
-  opts = self:loadOpts(opts)
-  local skipped_head = not opts.read_from
-  local getNextLine = io.lines(filename)
-  local function run_step()
-    local line = getNextLine()
-    if line then
-      skipped_head = self:pushLine(line, skipped_head, opts)
-      timer:start(0, 0, run_step)
-    else callback()
+    if not skipped_head then
+      skipped_head = line == opts.read_from
+    elseif line:match("^#") then
+    else self:pushLine(line, opts)
     end
   end
-  return run_step
+  return self
 end
 function KeyValueSet:push(key, value)
   if not self.origin_set then
@@ -1133,11 +1170,21 @@ function KeyValueSet:build()
       postponeUncommonWord(tbl, set)
     end
   end
+  for _, key in ipairs(self.keys) do
+    local map, value_set = {}, {}
+    for _, value in ipairs(self.map[key] or {}) do
+      if not value_set[value] then
+        value_set[value] = true
+        table.insert(map, value)
+      end
+    end
+    self.map[key] = map
+  end
   if not self.origin_set then
     for _, key in ipairs(self.keys) do
-      for i, value in ipairs(self.map[key] or {}) do
+      for i, value in ipairs(self.map[key] or {}) do -- NOTE: i 的处理过程同 buildMap
         self.reverse_map[value] = self.reverse_map[value] or {}
-        table.insert(self.reverse_map[value], ("%s\t%s"):format(key, string.char(i)))
+        table.insert(self.reverse_map[value], ("%s\t%s%s"):format(key, string.char(0xff):rep(math.floor((i - 1) / 0xff)), string.char((i - 1) % 0xff)))
       end
     end
   end
@@ -1169,64 +1216,61 @@ function DictTools.buildWith(filename, dicts, opts, reverse_opts)
     :build(reverse_set:build())
     :dump(reverse_opts.filename, reverse_opts.opts and reverse_opts.opts.compress)
 end
-function DictTools.asyncBuildWith(filename, dicts, opts, timer)
-  local set = KeyValueSet(opts)
-  print("Building dict...")
-  set:asyncLoadStep(dicts, nil, timer, function()
-    set:build()
-    print("Dict has been built.")
-    local dict = Dict("w")
-    print("building values...")
-    dict:asyncBuildStep(set, timer, function()
-      print("Dumping dict...")
-      dict:dump(filename)
-      timer:close()
-      timer:stop()
-    end)()
-  end)()
-end
-local function generateOnceAlgebra(handlers)
+function DictTools.xform(pattern, repl)
   return function(code)
-    local i = 0
-    return function()
-      i = i + 1
-      if handlers[i] then
-        return handlers[i](code)
-      end
-    end
+    return code:gsub(pattern, repl), nil
   end
 end
-function DictTools.xform(pattern, repl)
-  return generateOnceAlgebra({function(code)
-    return code:gsub(pattern, repl)
-  end})
-end
 function DictTools.derive(pattern, repl)
-  return generateOnceAlgebra({
-    function(code)
-      return code
-    end, function(code)
-      local new_code = code:gsub(pattern, repl)
-      return new_code ~= code and new_code or nil
-    end
-  })
+  return function(code)
+    local new_code = code:gsub(pattern, repl)
+    return code, new_code ~= code and new_code or nil
+  end
 end
 function DictTools.xlit(pattern, repl)
   local map, repl_iter = {}, repl:gmatch(".")
   for char in pattern:gmatch(".") do
     map[char] = repl_iter()
   end
-  return generateOnceAlgebra({function(code)
+  return function(code)
     for p, r in pairs(map) do
       code = code:gsub(p, r)
     end
-    return code
-  end})
+    return code, nil
+  end
 end
 function DictTools.erase(pattern)
-  return generateOnceAlgebra({function(code)
-    return not code:match(pattern) and code or nil
-  end})
+  return function(code)
+    return not code:match(pattern) and code or nil, nil
+  end
+end
+local DictManagerFactory = Class({ dict_pool = {}, dict_ref_counters = {} })
+function DictManagerFactory:create(db_mode, dict_path)
+  local file = assert(io.open(dict_path, "rb") or io.tmpfile(), "Cannot open tmpfile")
+  local meta_info = DictMetaInfo(file:read((HEADER_SIZE + 2) * 4))
+  file:close()
+  local dict = self.dict_pool[meta_info.hash]
+  if dict then
+    self.dict_ref_counters[meta_info.hash] = self.dict_ref_counters[meta_info.hash] + 1
+    return dict
+  end
+  if meta_info.flag_rev then
+    local origin_dict = self.dict_pool[meta_info.origin_hash]
+    if origin_dict then
+      dict = Dict(db_mode, dict_path, origin_dict, meta_info)
+      self.dict_ref_counters[meta_info.origin_hash] = self.dict_ref_counters[meta_info.origin_hash] + 1
+    else
+      return nil
+    end
+  else
+    dict = Dict(db_mode, dict_path, nil, meta_info)
+  end
+  self.dict_pool[meta_info.hash] = dict
+  self.dict_ref_counters[meta_info.hash] = 1
+  return dict
+end
+function DictManagerFactory:close(dict_hash)
+  _ = dict_hash
 end
 local DictManager = Class()
 function DictManager:init(db_mode, dict_path, origin_dict)
@@ -1262,12 +1306,11 @@ function DictManager:getValue(state)
   return self.current_dict:getValue(state)
 end
 function DictManager:getCurrentComment()
-  if not self.current_dict:isReverseLookup() then
-    local bytes = self.candidate:getBytes()
-    return #bytes > 2 and string.char(unpack(bytes)):sub(1, -3) or nil
-  else
-    return self.current_dict:getReverseKey(self.candidate:peek())
-  end
+  local bytes = self.current_dict:isReverseLookup()
+                and self.current_dict:getReverseKey(self.candidate:peek())
+                or self.candidate:getBytes()
+  local comment = string.char(unpack(bytes)):match("[^\t]*")
+  return #comment > 0 and comment or nil
 end
 function DictManager:isCandidateAvailable()
   return not self.candidate:isConsumed()
@@ -1457,8 +1500,7 @@ function ChineseState:getProcessor(input)
   elseif input == '[' then return { 'page', params = { is_up = false } }
   elseif input == ']' then return { 'page', params = { is_up = true } }
   elseif input >= 'a' and input <= 'z' then return { 'letter' }
-  elseif input >= 'A' and input <= 'Z' then return { 'caps' }
-  elseif input >= '!' and input <= '~' then return { 'punct' }
+  elseif input >= '!' and input <= '~' then return { 'redirect' }
   end
 end
 function ChineseState:refineCandidate(ctx, input)
@@ -1478,13 +1520,9 @@ function ChineseState:letter(ctx, input)
   menu.is_composing = true
   return self
 end
-function ChineseState:caps(ctx, input)
+function ChineseState:redirect(ctx, input)
   self:select(ctx, input)
-  return EmptyState:english(ctx, input)
-end
-function ChineseState:punct(ctx, input)
-  self:select(ctx, input)
-  return State:punct(ctx, input)
+  return EmptyState:process(ctx, input)
 end
 function ChineseState:select(ctx, input)
   local selected_cand = ctx.menu:getCandidate(input and input.id)
@@ -1730,7 +1768,7 @@ function Engine.newWord(key, value)
   _ = key -- ChineseState.db:push(key, value)
   _ = value -- ChineseState.db:dump("test.bin")
 end
-if arg[1] or not vim.fn then
+if vim.uv.thread_getname(vim.uv.thread_self()) == 'nvim' and (arg[1] or not vim.fn) then
   if #arg >= 3 and ("dump"):match(arg[1]) then
     print("building key-value set...")
     DictTools.buildWith(arg[2], arg[3])
@@ -1755,6 +1793,7 @@ if arg[1] or not vim.fn then
     end
   end
 end
+local uv = vim.uv
 local M = { buf_id = 0, win_id = 0, buildDict = DictTools.buildWith, newWord = Engine.newWord }
 local config = {
   page_size = 5,
@@ -1971,9 +2010,17 @@ function M.setup(user_config)
   end
 end
 vim.api.nvim_create_user_command("SimeDump", function(opts)
-  local timer = vim.uv.new_timer()
-  assert(timer)
-  DictTools.asyncBuildWith(opts.fargs[2], opts.fargs[1], nil, timer)
+  local function new_work(func)
+    local start = uv.now()
+    uv.new_work(func, function(filename)
+      print(("==== %s used %fs ===="):format(filename, (uv.now() - start) / 1000))
+    end):queue(opts.fargs[2], opts.fargs[1])
+  end
+  new_work(function(filename, dicts)
+    print("Building Chinese dict...")
+    require("sime").DictTools.buildWith(filename, dicts, { compress = true })
+    return filename
+  end)
 end, { nargs = "+", complete = "file" })
 vim.api.nvim_create_autocmd("VimLeavePre", {
   pattern = "*",
