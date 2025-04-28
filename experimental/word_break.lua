@@ -1,8 +1,8 @@
 -- alternative: AC 自动机，但没想到什么高效的应用
--- TODO: 增量更新
 local function breakWord(input, word_dict, fuzzy)
   local len = #input
   local record = {}
+  local extended = {}
   for i = len, 1, -1 do
     record[i] = {}
     -- TODO: 改用 Trie，直接用现在的反查码表
@@ -10,6 +10,7 @@ local function breakWord(input, word_dict, fuzzy)
     for j = i, len do
       node = word_dict:step(node, input:byte(j))
       if not node then break end
+      if j == len then table.insert(extended, i) end
       local leaf = word_dict:step(node, 9 --[[('\t'):byte(1)]])
       if (fuzzy or leaf and word_dict:isLeaf(leaf)) then
         table.insert(record[i], j)
@@ -17,6 +18,31 @@ local function breakWord(input, word_dict, fuzzy)
     end
   end
   return record
+end
+
+-- TODO: 增量更新
+local function updateWordBread(input, word_dict, fuzzy, new_char, record, extended)
+  local len = #input + 1
+  local new_extend = {}
+  table.insert(extended, 1, len)
+  for _, i in ipairs(extended) do
+    record[i] = {}
+    local node = word_dict.root
+    for j = i, len - 1 do
+      node = word_dict:step(node, input:byte(j))
+      if not node then break end
+    end
+    node = node and word_dict:step(node, new_char:byte(1))
+    if node then
+      table.insert(new_extend, i)
+      local leaf = word_dict:step(node, 9 --[[('\t'):byte(1)]])
+      if (fuzzy or leaf and word_dict:isLeaf(leaf)) then
+        table.insert(record[i], len)
+      end
+    end
+  end
+  print("to be extended: ", vim.inspect(new_extend))
+  return record, new_extend
 end
 
 local SY = {
@@ -234,6 +260,7 @@ local function wordBreak(input, fuzzy)
     trie:testPrint(state, "test")
   end
 
+  updateWordBread(input, trie, fuzzy, 'c', {}, {})
   return breakWord(input, trie, fuzzy)
 end
 
