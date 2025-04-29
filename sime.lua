@@ -2202,7 +2202,7 @@ end
 
 --- English State ----------------------------------------------- {{{2
 
--- 复用 init letter select punct page
+-- 复用 init letter select redirect page
 function EnglishState:getProcessor(input)
   if input >= '0' and input <= '9' or input >= 'a' and input <= 'z'
     or input >= 'A' and input <= 'Z' or input == '\'' or input == '-'
@@ -2211,7 +2211,7 @@ function EnglishState:getProcessor(input)
   elseif input == ';' then return { 'select', params = { id = 2 } }
   elseif input == '[' then return { 'page', params = { is_up = false } }
   elseif input == ']' then return { 'page', params = { is_up = true } }
-  elseif input >= '!' and input <= '~' then return { 'punct' }
+  elseif input >= '!' and input <= '~' then return { 'redirect' }
   end
 end
 
