@@ -1,6 +1,7 @@
 A simple input method with datrie based on file IO, instead of loading into memory on time.
 
 想用 TypeScript 或 Zig 重写一份，以增加更多类型信息，提高可迁移性与性能
+项目缺少测试，Lua 版本考虑使用常用的 busted 进行测试，另想使用一个强类型的语言重写一份，Lua 版本可作为原型开发产物
 
 待重构：将状态机换为消息-订阅机制（或观察者模式），将输入转化为一个任务队列，并在领取任务时进行简单优化，例如将多次翻页操作合并（另外需要为翻页操作提供缓存，向前翻页性能开销太大了）
 
