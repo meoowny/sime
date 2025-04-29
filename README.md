@@ -48,6 +48,8 @@ A simple input method with datrie based on file IO, instead of loading into memo
 - [x] 提供 status 方法，提供 is_active 属性
 - [ ] session 管理(one usage: for close method)
 - [ ] 添加光标移动功能（将现有 navigate 更名，光标移动为 navigate）
+- [ ] 引入字节码表达词典加载读取逻辑，与标志位区别不同类型词典的做法区别开，扩展性或许不错，但性能不一定足够。且需要实现相应虚拟机，实现复杂，跨词典协同作业的逻辑也不易实现
+    - 可以基于 DictManager 设计一个虚拟机模型，词典字节码运行环境假设在多词典环境下，通过读取寄存器获取下一词典
 
 在前端部分添加寄存器操作逻辑？
 添加去重过滤器
