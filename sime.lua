@@ -1814,6 +1814,77 @@ function DictManager:seekCandidate(offset)
   self.candidate:reset():skip(offset)
 end
 
+--- Script Dict Manager ----------------------------------------- {{{1
+
+---@class ScriptDictManager
+---@field private dicts Dict[]
+---@field private current_dict Dict
+---@field private candidate DatrieIterator?: all output items
+local ScriptDictManager = Class()
+
+---@param db_mode "f"|"r"|"w"
+---@param dict_path string?
+function ScriptDictManager:init(db_mode, dict_path, origin_dict)
+  self.current_dict = Dict(db_mode, dict_path, origin_dict and origin_dict.current_dict)
+  self.dicts = {self.current_dict}
+end
+
+function ScriptDictManager:close()
+  for _, dict in ipairs(self.dicts) do
+    dict:close()
+  end
+end
+
+---@private
+function ScriptDictManager:load()
+  self.candidate = self.current_dict:getNewCandidate() -- `load` current_dict in `getNewCandidate`
+end
+
+function ScriptDictManager:reset()
+  self.candidate:reroot()
+end
+
+function ScriptDictManager:renewCandidate(ctx, input)
+  -- 候选策略：成句输入时首项为句子，后续为最长匹配到最短匹配对应的精准候选
+  -- 精准候选可以添加 tab 限定范围
+  -- 最长匹配可以先和首项候选一起，先完成最长项分割，然后首项候选暂时选择各
+  -- 段首选
+  if not self.candidate then self:load() end
+  local state = self.current_dict:lookup(input)
+  if state == nil then return end
+  self.candidate:reroot(state)
+  ctx:loadCandidate(self)
+end
+
+function ScriptDictManager:refineCandidate(ctx, byte)
+  self.candidate:reset():move(byte)
+  ctx:loadCandidate(self)
+end
+
+function ScriptDictManager:getNextCandidate()
+  return self.candidate:next()
+end
+
+function ScriptDictManager:getValue(state)
+  return self.current_dict:getValue(state)
+end
+
+function ScriptDictManager:getCurrentComment()
+  local bytes = self.current_dict:isReverseLookup()
+                and self.current_dict:getReverseKey(self.candidate:peek())
+                or self.candidate:getBytes()
+  local comment = string.char(unpack(bytes)):match("[^\t]*")
+  return #comment > 0 and comment or nil
+end
+
+function ScriptDictManager:isCandidateAvailable()
+  return not self.candidate:isConsumed()
+end
+
+function ScriptDictManager:seekCandidate(offset)
+  self.candidate:reset():skip(offset)
+end
+
 --- Macro Dict -------------------------------------------------- {{{1
 
 local function parseMacroCommand(input)
@@ -2224,6 +2295,11 @@ function EnglishState:loadCandidate(ctx)
 end
 
 --- Reverse Lookup State ---------------------------------------- {{{2
+
+function ReverseLookupState:init(schema, db)
+  self.db = ScriptDictManager(schema.db_mode, schema.db_path, db)
+  self.max_code_len = schema.max_code_len or 0
+end
 
 function ReverseLookupState:loadCandidate(ctx)
   self.db:renewCandidate(ctx, ctx.menu.input:sub(2))
