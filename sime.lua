@@ -1793,8 +1793,10 @@ function DictManager:getNextCandidate()
   return self.candidate:next()
 end
 
-function DictManager:getValue(state)
-  return self.current_dict:getValue(state)
+function DictManager:valueGetter()
+  return function(state)
+    return self.current_dict:getValue(state)
+  end
 end
 
 function DictManager:getCurrentComment()
@@ -1865,8 +1867,10 @@ function ScriptDictManager:getNextCandidate()
   return self.candidate:next()
 end
 
-function ScriptDictManager:getValue(state)
-  return self.current_dict:getValue(state)
+function ScriptDictManager:valueGetter()
+  return function(state)
+    return self.current_dict:getValue(state)
+  end
 end
 
 function ScriptDictManager:getCurrentComment()
@@ -2458,8 +2462,9 @@ function Context:init(user_config)
 end
 
 function Context:loadCandidate(dict)
+  local getValue = dict:valueGetter()
   local getText = function(cand)
-    return dict:getValue(cand.text)
+    return getValue(cand.text)
   end
   self.menu.display = {}
   -- TODO: 去重逻辑待实现
