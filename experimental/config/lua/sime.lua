@@ -797,17 +797,20 @@ function Datrie:getValue(state, delimiter, n)
   return result
 end
 local Iterator = Class()
-function Iterator:init(trie, root_state)
+function Iterator:init(trie, head_size, root_state)
   self.trie, self.bytes = trie, {}
   self.root_state, self.current_state = root_state, root_state
+  self.ptr, self.head_size = 0, head_size or 0
 end
 function Iterator:reroot(root_state)
   self.root_state = root_state
   self.current_state = root_state
   self.bytes = {}
+  self.ptr = 0
   return self
 end
 function Iterator:move(byte)
+  self.ptr = 0
   if self.current_state == nil then return self end
   self.current_state = self.trie:step(self.current_state, byte)
   self.root_state = self.current_state
@@ -815,6 +818,12 @@ function Iterator:move(byte)
   return self
 end
 function Iterator:next()
+  if self.ptr <= self.head_size then
+    self.ptr = self.ptr + 1
+    if self.ptr <= self.head_size then
+      return -self.ptr
+    end
+  end
   if self.current_state == nil then return end
   repeat
     local next_state, new_byte = self.trie:getNextChild(self.current_state, true)
@@ -846,14 +855,18 @@ function Iterator:skip(n)
   return self
 end
 function Iterator:peek()
+  if self.ptr <= self.head_size then
+    return -self.ptr
+  end
   return self.current_state
 end
 function Iterator:isConsumed()
-  return self.current_state == nil
+  return self.ptr > self.head_size and self.current_state == nil
 end
 function Iterator:reset()
   self.current_state = self.root_state
   self.bytes = {}
+  self.ptr = 0
   return self
 end
 function Iterator:getBytes()
@@ -882,7 +895,7 @@ function DictMetaInfo:init(header)
   assert(#header == header_size * 4)
   self.origin_hash = header:sub(17, 24)
 end
-local Dict = Class()
+local Dict = Class({ INITIAL_KEY = Datrie.INITIAL_STATE })
 function Dict:init(db_mode, dict_path, origin_dict, meta_info)
   self.dict_path = dict_path or "trie.bin"
   self.dict_mode = db_mode
@@ -1036,13 +1049,16 @@ end
 function Dict:isReverseLookup()
   return self.origin_dict ~= nil
 end
-function Dict:getNewCandidate()
+function Dict:getNewCandidate(head_size)
   if not self:isLoaded() then self:load() end
-  return Iterator(self.key)
+  return Iterator(self.key, head_size)
 end
 function Dict:lookup(input)
   if not self:isLoaded() then self:load() end
   return self.key:walk(input)
+end
+function Dict:stepKey(state, byte)
+  return self.key:step(state, byte)
 end
 function Dict:getValue(state)
   local id = self.key:getBase(state)
@@ -1302,8 +1318,10 @@ end
 function DictManager:getNextCandidate()
   return self.candidate:next()
 end
-function DictManager:getValue(state)
-  return self.current_dict:getValue(state)
+function DictManager:valueGetter()
+  return function(state)
+    return self.current_dict:getValue(state)
+  end
 end
 function DictManager:getCurrentComment()
   local bytes = self.current_dict:isReverseLookup()
@@ -1316,6 +1334,109 @@ function DictManager:isCandidateAvailable()
   return not self.candidate:isConsumed()
 end
 function DictManager:seekCandidate(offset)
+  self.candidate:reset():skip(offset)
+end
+local ScriptDictManager = Class()
+function ScriptDictManager:init(db_mode, dict_path, origin_dict)
+  self.current_dict = Dict(db_mode, dict_path, origin_dict and origin_dict.current_dict)
+  self.dicts = {self.current_dict}
+  self.separation = {}
+  self.to_update = {}
+  self.abbre = false
+end
+function ScriptDictManager:close()
+  for _, dict in ipairs(self.dicts) do
+    dict:close()
+  end
+end
+function ScriptDictManager:load()
+  self.candidate = self.current_dict:getNewCandidate(1) -- `load` current_dict in `getNewCandidate`
+end
+function ScriptDictManager:reset()
+  self.candidate:reroot()
+  self.separation = {}
+  self.to_update = {}
+end
+function ScriptDictManager:updateSeparation(new_byte)
+  local len = #self.separation + 1
+  local new_to_update = {}
+  table.insert(self.to_update, 1, {len, self.current_dict.INITIAL_KEY})
+  self.separation[len] = { [0] = new_byte }
+  for _, p in ipairs(self.to_update) do
+    local i = p[1]
+    local node = self.current_dict:stepKey(p[2], new_byte)
+    if node then
+      table.insert(new_to_update, {i, node})
+      if self.abbre or self.current_dict:stepKey(node, 9) then -- '\t'
+        table.insert(self.separation[i], len)
+      end
+    end
+  end
+  self.to_update = new_to_update
+end
+function ScriptDictManager:getFirstCandidate()
+  local components = {}
+  local node, current_tail
+  for i, separation in ipairs(self.separation) do
+    node = node or self.current_dict.INITIAL_KEY
+    current_tail = current_tail or separation[#separation]
+    node = assert(self.current_dict:stepKey(node, separation[0]))
+    if i == current_tail then
+      node = self.current_dict:stepKey(node, 9) -- '\t'
+      if node then
+        node = assert(self.current_dict:stepKey(node, 0))
+        table.insert(components, self.current_dict:getValue(node))
+      else
+      end
+      node = nil
+      current_tail = nil
+    end
+  end
+  return table.concat(components)
+end
+function ScriptDictManager:renewCandidate(ctx, input)
+  if not self.candidate then self:load() end
+  self.separation = {}
+  self.to_update = {}
+  if #input > 0 then
+    for i = 1, #input do
+      self:updateSeparation(input:byte(i))
+    end
+  end
+  local state = self.current_dict:lookup(input)
+  if state == nil then return end
+  self.candidate:reroot(state)
+  ctx:loadCandidate(self)
+end
+function ScriptDictManager:refineCandidate(ctx, byte)
+  self:updateSeparation(byte)
+  self.candidate:reset():move(byte)
+  ctx:loadCandidate(self)
+end
+function ScriptDictManager:getNextCandidate()
+  return self.candidate:next()
+end
+function ScriptDictManager:valueGetter()
+  return function(state)
+    if state == -1 then
+      return self:getFirstCandidate()
+    else
+      return self.current_dict:getValue(state)
+    end
+  end
+end
+function ScriptDictManager:getCurrentComment()
+  if self.candidate:peek() == -1 then return end
+  local bytes = self.current_dict:isReverseLookup()
+                and self.current_dict:getReverseKey(self.candidate:peek())
+                or self.candidate:getBytes()
+  local comment = string.char(unpack(bytes)):match("[^\t]*")
+  return #comment > 0 and comment or nil
+end
+function ScriptDictManager:isCandidateAvailable()
+  return not self.candidate:isConsumed()
+end
+function ScriptDictManager:seekCandidate(offset)
   self.candidate:reset():skip(offset)
 end
 local function parseMacroCommand(input)
@@ -1600,7 +1721,7 @@ function EnglishState:getProcessor(input)
   elseif input == ';' then return { 'select', params = { id = 2 } }
   elseif input == '[' then return { 'page', params = { is_up = false } }
   elseif input == ']' then return { 'page', params = { is_up = true } }
-  elseif input >= '!' and input <= '~' then return { 'punct' }
+  elseif input >= '!' and input <= '~' then return { 'redirect' }
   end
 end
 function EnglishState:refineCandidate(ctx, input)
@@ -1608,6 +1729,11 @@ function EnglishState:refineCandidate(ctx, input)
 end
 function EnglishState:loadCandidate(ctx)
   self.db:renewCandidate(ctx, ctx.menu.input:lower())
+end
+function ReverseLookupState:init(schema, db)
+  local Manager = schema.enable_sentence and ScriptDictManager or DictManager
+  self.db = Manager(schema.db_mode, schema.db_path, db)
+  self.max_code_len = schema.max_code_len or 0
 end
 function ReverseLookupState:loadCandidate(ctx)
   self.db:renewCandidate(ctx, ctx.menu.input:sub(2))
@@ -1723,8 +1849,9 @@ function Context:init(user_config)
   self.menu = Menu()
 end
 function Context:loadCandidate(dict)
+  local getValue = dict:valueGetter()
   local getText = function(cand)
-    return dict:getValue(cand.text)
+    return getValue(cand.text)
   end
   self.menu.display = {}
   for i = 1, self.page_size do
@@ -1809,6 +1936,7 @@ local config = {
   reverse_lookup = {
     db_path = vim.fn.stdpath('config') .. '/db/py.bin',
     db_mode = 'r',
+    enable_sentence = false,
   },
   switches = {
     ignore_mismatch = true,
