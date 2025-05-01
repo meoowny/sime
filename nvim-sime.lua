@@ -22,6 +22,7 @@ local config = {
   reverse_lookup = {
     db_path = vim.fn.stdpath('config') .. '/db/py.bin',
     db_mode = 'r',
+    enable_sentence = false,
   },
   switches = {
     ignore_mismatch = true,
