@@ -7,7 +7,12 @@ map({"n"}, "<C-s>", require("nvim-sime").toggle)
 require"nvim-sime".setup {
   zh = {db_path = "db/zh.bin", db_mode="r"}, -- , enable_sentence = true, max_code_len = 0},
   en = {db_path = "db/en.bin", db_mode="r"},
-  reverse_lookup = {db_path = "db/py.bin", db_mode="r", enable_sentence = true},
+  reverse_lookup = {
+    db_path = "db/py.bin",
+    db_mode="r",
+    enable_sentence = true,
+    preedit_format = {require"nvim-sime".dt.xform("^z", "?")},
+  },
   switches = {ignore_mismatch = true, ascii_mode = false},
   toggle_key = '<C-s>',
   toggle_event = {

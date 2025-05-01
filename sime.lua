@@ -2108,6 +2108,7 @@ end
 
 ---@class State
 ---@field private db DictManager?
+---@field private preedit_format (fun(string): string)[]?
 local State = Class()
 
 function State:getProcessor(input) _ = input end
@@ -2239,6 +2240,7 @@ function ChineseState:init(schema, db)
   local Manager = schema.enable_sentence and ScriptDictManager or DictManager
   self.db = Manager(schema.db_mode, schema.db_path, db)
   self.max_code_len = schema.max_code_len or 0
+  self.preedit_format = schema.preedit_format
 end
 
 function ChineseState:getProcessor(input)
@@ -2265,6 +2267,7 @@ function ChineseState:letter(ctx, input)
     self:select(ctx, { keep = true })
   end
 
+  menu.preedit_format = self.preedit_format or {}
   menu.page_offset = 0
   menu.selected_candidate = 1
   menu:pushInput(input)
@@ -2406,6 +2409,7 @@ end
 ---@field output string?: nil for origin input and '' for empty output, when confirm is true the output is written on the screen
 ---@field confirm boolean: whether the output should be written.
 ---@field page_offset integer: work with display and candidate, which range of candidate items will be displayed
+---@field preedit_format (fun(code):string)[]
 local Menu = Class()
 
 function Menu:init()
@@ -2416,6 +2420,7 @@ function Menu:init()
   self.output = ''
   self.confirm = false
   self.page_offset = 0
+  self.preedit_format = {}
 end
 
 function Menu:resetOutput()
@@ -2425,6 +2430,7 @@ end
 function Menu:reset()
   self.input, self.is_composing, self.selected_candidate = '', false, 1
   self.page_offset = 0
+  self.preedit_format = {}
   for k = 1, #self.display do self.display[k] = nil end
 end
 
@@ -2434,6 +2440,14 @@ end
 
 function Menu:getSelectedCandidateId()
   return self.selected_candidate > #self.display and #self.display or self.selected_candidate
+end
+
+function Menu:getInput()
+  local input = self.input
+  for _, algebra in ipairs(self.preedit_format) do
+    input = algebra(input)
+  end
+  return input
 end
 
 ---@param idx integer

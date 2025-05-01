@@ -7,7 +7,7 @@ local SwitchMacro = Macro.SwitchMacro
 local EvalMacro = Macro.EvalMacro
 local uv = vim.uv
 
-local M = { buf_id = 0, win_id = 0, buildDict = DictTools.buildWith, newWord = Engine.newWord }
+local M = { buf_id = 0, win_id = 0, buildDict = DictTools.buildWith, newWord = Engine.newWord, dt = DictTools }
 local config = {
   page_size = 5,
   zh = {
@@ -85,7 +85,8 @@ end
 
 local function set_candidates_win(menu)
   if menu.is_composing then
-    buf_config.width = #menu.input
+    local input = menu:getInput()
+    buf_config.width = #input
     local selected_candidate = menu:getSelectedCandidateId()
     local lines = vim.iter(menu.display):enumerate():map(function (i, v)
       local text = (selected_candidate == i and "%d. [%s]" or "%d. %s"):format(i, v:getText())
@@ -100,7 +101,7 @@ local function set_candidates_win(menu)
       M.buf_id = vim.api.nvim_create_buf(false, true)
     end
     vim.api.nvim_buf_set_lines(M.buf_id, 0, -1, false, lines)
-    buf_config.title = menu.input
+    buf_config.title = input
     buf_config.height = math.max(#lines, 1)
     if need_to_redraw then
       buf_config.relative = "editor"
@@ -154,14 +155,15 @@ end
 local function set_preedit_extmark(menu, opts)
   if menu.is_composing then
     local virt_text = {}
+    local input = menu:getInput()
     -- 对于无编码显示的情况可以添加一个当前码长提示，用什么符号表示还没想好
     if opts.preedit_type == "preview" then
-      virt_text = {{get_virt_text(menu) or menu.input, "Comment"}}
+      virt_text = {{get_virt_text(menu) or input, "Comment"}}
     elseif opts.preedit_type == "preview_all" then -- TODO:
     elseif opts.preedit_type == "both" then
-      virt_text = {{menu.input, "Comment"}, {'(', "Comment"}, {get_virt_text(menu) or '', "Comment"}, {')', "Comment"}}
+      virt_text = {{input, "Comment"}, {'(', "Comment"}, {get_virt_text(menu) or '', "Comment"}, {')', "Comment"}}
     elseif opts.preedit_type == "composition" then
-      virt_text = {{menu.input, "Comment"}}
+      virt_text = {{input, "Comment"}}
     else -- if preedit_style == "none" --> virt_text = {}
     end
     table.insert(virt_text, 1, {" ", "Normal"})
