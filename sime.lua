@@ -1902,6 +1902,7 @@ function ScriptDictManager:getFirstCandidate()
   local components = {}
   local node, current_tail
   for i, separation in ipairs(self.separation) do
+    if not node and #separation == 0 then break end
     node = node or self.current_dict.INITIAL_KEY
     current_tail = current_tail or separation[#separation]
 
@@ -1962,7 +1963,7 @@ end
 
 function ScriptDictManager:getCurrentComment()
   -- NOTE: Magic number -1，见 Iterator:next() 的说明
-  if self.candidate:peek() == -1 then return end
+  if self.candidate:peek() == -1 then return "~" end
   local bytes = self.current_dict:isReverseLookup()
                 and self.current_dict:getReverseKey(self.candidate:peek())
                 or self.candidate:getBytes()
