@@ -1138,22 +1138,27 @@ end
 ---@field private root_state integer?
 ---@field private current_state integer?
 ---@field private bytes integer[]
+---@field private ptr integer
+---@field private head_size integer
 local Iterator = Class()
 
-function Iterator:init(trie, root_state)
+function Iterator:init(trie, head_size, root_state)
   self.trie, self.bytes = trie, {}
   self.root_state, self.current_state = root_state, root_state
+  self.ptr, self.head_size = 0, head_size or 0
 end
 
 function Iterator:reroot(root_state)
   self.root_state = root_state
   self.current_state = root_state
   self.bytes = {}
+  self.ptr = 0
   return self
 end
 
 function Iterator:move(byte)
   simeDebug("move to:", string.char(byte), byte, string.char(unpack(self.bytes)))
+  self.ptr = 0
   if self.current_state == nil then return self end
   self.current_state = self.trie:step(self.current_state, byte)
   self.root_state = self.current_state
@@ -1161,7 +1166,14 @@ function Iterator:move(byte)
   return self
 end
 
+---返回正值时为一般 DATrie 索引，nil 为迭代器无后继
+---负值保留，可用于表示约定候选项
+---@return integer?
 function Iterator:next()
+  if self.ptr < self.head_size then
+    self.ptr = self.ptr + 1
+    return -self.ptr
+  end
   if self.current_state == nil then return end
   repeat
     local next_state, new_byte = self.trie:getNextChild(self.current_state, true)
@@ -1197,16 +1209,20 @@ function Iterator:skip(n)
 end
 
 function Iterator:peek()
+  if self.ptr <= self.head_size then
+    return -self.ptr
+  end
   return self.current_state
 end
 
 function Iterator:isConsumed()
-  return self.current_state == nil
+  return self.ptr >= self.head_size and self.current_state == nil
 end
 
 function Iterator:reset()
   self.current_state = self.root_state
   self.bytes = {}
+  self.ptr = 0
   return self
 end
 
@@ -1440,9 +1456,9 @@ function Dict:isReverseLookup()
   return self.origin_dict ~= nil
 end
 
-function Dict:getNewCandidate()
+function Dict:getNewCandidate(head_size)
   if not self:isLoaded() then self:load() end
-  return Iterator(self.key)
+  return Iterator(self.key, head_size)
 end
 
 function Dict:lookup(input)
@@ -1822,6 +1838,9 @@ end
 ---@field private dicts Dict[]
 ---@field private current_dict Dict
 ---@field private candidate DatrieIterator?: all output items
+---@field private separation integer[][]
+---@field private to_update integer[]
+---@field private abbre boolean
 local ScriptDictManager = Class()
 
 ---@param db_mode "f"|"r"|"w"
@@ -1829,6 +1848,9 @@ local ScriptDictManager = Class()
 function ScriptDictManager:init(db_mode, dict_path, origin_dict)
   self.current_dict = Dict(db_mode, dict_path, origin_dict and origin_dict.current_dict)
   self.dicts = {self.current_dict}
+  self.separation = {}
+  self.to_update = {}
+  self.abbre = false
 end
 
 function ScriptDictManager:close()
@@ -1839,11 +1861,58 @@ end
 
 ---@private
 function ScriptDictManager:load()
-  self.candidate = self.current_dict:getNewCandidate() -- `load` current_dict in `getNewCandidate`
+  self.candidate = self.current_dict:getNewCandidate(1) -- `load` current_dict in `getNewCandidate`
 end
 
 function ScriptDictManager:reset()
   self.candidate:reroot()
+  self.separation = {}
+  self.to_update = {}
+end
+
+---@private
+---@param new_byte integer
+function ScriptDictManager:updateSeparation(new_byte)
+  local word_dict = assert(self.current_dict.key)
+  local len = #self.separation + 1
+  local new_to_update = {}
+  table.insert(self.to_update, 1, {len, word_dict.INITIAL_STATE})
+  self.separation[len] = { [0] = new_byte }
+  for _, p in ipairs(self.to_update) do
+    local i = p[1]
+    local node = word_dict:step(p[2], new_byte)
+    if node then
+      table.insert(new_to_update, {i, node})
+      if self.abbre or word_dict:step(node, 9) then -- '\t'
+        table.insert(self.separation[i], len)
+      end
+    end
+  end
+  self.to_update = new_to_update
+end
+
+---@private
+function ScriptDictManager:getFirstCandidate()
+  local components = {}
+  local word_dict = assert(self.current_dict.key)
+  local node, current_tail
+  for i, separation in ipairs(self.separation) do
+    node = node or word_dict.INITIAL_STATE
+    current_tail = current_tail or separation[#separation]
+
+    node = assert(word_dict:step(node, separation[0]))
+    if i == current_tail then
+      node = word_dict:step(node, 9)
+      if node then
+        node = assert(word_dict:step(node, 0))
+        table.insert(components, self.current_dict:getValue(node))
+      else
+      end
+      node = nil
+      current_tail = nil
+    end
+  end
+  return table.concat(components)
 end
 
 function ScriptDictManager:renewCandidate(ctx, input)
@@ -1852,6 +1921,13 @@ function ScriptDictManager:renewCandidate(ctx, input)
   -- 最长匹配可以先和首项候选一起，先完成最长项分割，然后首项候选暂时选择各
   -- 段首选
   if not self.candidate then self:load() end
+  self.separation = {}
+  self.to_update = {}
+  if #input > 0 then
+    for i = 1, #input do
+      self:updateSeparation(input:byte(i))
+    end
+  end
   local state = self.current_dict:lookup(input)
   if state == nil then return end
   self.candidate:reroot(state)
@@ -1859,6 +1935,7 @@ function ScriptDictManager:renewCandidate(ctx, input)
 end
 
 function ScriptDictManager:refineCandidate(ctx, byte)
+  self:updateSeparation(byte)
   self.candidate:reset():move(byte)
   ctx:loadCandidate(self)
 end
@@ -1869,11 +1946,18 @@ end
 
 function ScriptDictManager:valueGetter()
   return function(state)
-    return self.current_dict:getValue(state)
+    -- NOTE: Magic number -1，见 Iterator:next() 的说明
+    if state == -1 then
+      return self:getFirstCandidate()
+    else
+      return self.current_dict:getValue(state)
+    end
   end
 end
 
 function ScriptDictManager:getCurrentComment()
+  -- NOTE: Magic number -1，见 Iterator:next() 的说明
+  if self.candidate:peek() == -1 then return end
   local bytes = self.current_dict:isReverseLookup()
                 and self.current_dict:getReverseKey(self.candidate:peek())
                 or self.candidate:getBytes()
