@@ -1170,9 +1170,11 @@ end
 ---负值保留，可用于表示约定候选项
 ---@return integer?
 function Iterator:next()
-  if self.ptr < self.head_size then
+  if self.ptr <= self.head_size then
     self.ptr = self.ptr + 1
-    return -self.ptr
+    if self.ptr <= self.head_size then
+      return -self.ptr
+    end
   end
   if self.current_state == nil then return end
   repeat
@@ -1216,7 +1218,7 @@ function Iterator:peek()
 end
 
 function Iterator:isConsumed()
-  return self.ptr >= self.head_size and self.current_state == nil
+  return self.ptr > self.head_size and self.current_state == nil
 end
 
 function Iterator:reset()
@@ -1276,9 +1278,10 @@ end
 ---@field private dict_path string
 ---@field private dict_mode "f"|"r"|"w"
 ---@field private origin_dict Dict
+---@field INITIAL_KEY integer: static const
 ---@field meta_info DictMetaInfo
 ---@field hash Num64
-local Dict = Class()
+local Dict = Class({ INITIAL_KEY = Datrie.INITIAL_STATE })
 
 ---@param db_mode "f"|"r"|"w"
 ---@param dict_path string?
@@ -1466,6 +1469,10 @@ function Dict:lookup(input)
   if not self:isLoaded() then self:load() end
   simeDebug("walk to:", input)
   return self.key:walk(input)
+end
+
+function Dict:stepKey(state, byte)
+  return self.key:step(state, byte)
 end
 
 function Dict:getValue(state)
@@ -1873,17 +1880,16 @@ end
 ---@private
 ---@param new_byte integer
 function ScriptDictManager:updateSeparation(new_byte)
-  local word_dict = assert(self.current_dict.key)
   local len = #self.separation + 1
   local new_to_update = {}
-  table.insert(self.to_update, 1, {len, word_dict.INITIAL_STATE})
+  table.insert(self.to_update, 1, {len, self.current_dict.INITIAL_KEY})
   self.separation[len] = { [0] = new_byte }
   for _, p in ipairs(self.to_update) do
     local i = p[1]
-    local node = word_dict:step(p[2], new_byte)
+    local node = self.current_dict:stepKey(p[2], new_byte)
     if node then
       table.insert(new_to_update, {i, node})
-      if self.abbre or word_dict:step(node, 9) then -- '\t'
+      if self.abbre or self.current_dict:stepKey(node, 9) then -- '\t'
         table.insert(self.separation[i], len)
       end
     end
@@ -1894,17 +1900,16 @@ end
 ---@private
 function ScriptDictManager:getFirstCandidate()
   local components = {}
-  local word_dict = assert(self.current_dict.key)
   local node, current_tail
   for i, separation in ipairs(self.separation) do
-    node = node or word_dict.INITIAL_STATE
+    node = node or self.current_dict.INITIAL_KEY
     current_tail = current_tail or separation[#separation]
 
-    node = assert(word_dict:step(node, separation[0]))
+    node = assert(self.current_dict:stepKey(node, separation[0]))
     if i == current_tail then
-      node = word_dict:step(node, 9)
+      node = self.current_dict:stepKey(node, 9) -- '\t'
       if node then
-        node = assert(word_dict:step(node, 0))
+        node = assert(self.current_dict:stepKey(node, 0))
         table.insert(components, self.current_dict:getValue(node))
       else
       end
@@ -1916,7 +1921,7 @@ function ScriptDictManager:getFirstCandidate()
 end
 
 function ScriptDictManager:renewCandidate(ctx, input)
-  -- 候选策略：成句输入时首项为句子，后续为最长匹配到最短匹配对应的精准候选
+  -- TODO: 候选策略：成句输入时首项为句子，后续为最长匹配到最短匹配对应的精准候选
   -- 精准候选可以添加 tab 限定范围
   -- 最长匹配可以先和首项候选一起，先完成最长项分割，然后首项候选暂时选择各
   -- 段首选
