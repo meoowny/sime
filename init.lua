@@ -5,7 +5,7 @@ vim.opt.statusline = [[%<%f %h%m%r%=[%{%v:lua.require'nvim-sime'.status()%}] %-1
 local map = vim.keymap.set
 map({"n"}, "<C-s>", require("nvim-sime").toggle)
 require"nvim-sime".setup {
-  zh = {db_path = "db/zh.bin", db_mode="r"},
+  zh = {db_path = "db/zh.bin", db_mode="r"}, -- , enable_sentence = true, max_code_len = 0},
   en = {db_path = "db/en.bin", db_mode="r"},
   reverse_lookup = {db_path = "db/py.bin", db_mode="r", enable_sentence = true},
   switches = {ignore_mismatch = true, ascii_mode = false},

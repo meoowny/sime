@@ -2235,7 +2235,8 @@ end
 --- Chinese State ----------------------------------------------- {{{2
 
 function ChineseState:init(schema, db)
-  self.db = DictManager(schema.db_mode, schema.db_path, db)
+  local Manager = schema.enable_sentence and ScriptDictManager or DictManager
+  self.db = Manager(schema.db_mode, schema.db_path, db)
   self.max_code_len = schema.max_code_len or 0
 end
 
@@ -2388,12 +2389,6 @@ function EnglishState:loadCandidate(ctx)
 end
 
 --- Reverse Lookup State ---------------------------------------- {{{2
-
-function ReverseLookupState:init(schema, db)
-  local Manager = schema.enable_sentence and ScriptDictManager or DictManager
-  self.db = Manager(schema.db_mode, schema.db_path, db)
-  self.max_code_len = schema.max_code_len or 0
-end
 
 function ReverseLookupState:loadCandidate(ctx)
   self.db:renewCandidate(ctx, ctx.menu.input:sub(2))
