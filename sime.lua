@@ -1575,7 +1575,7 @@ end
 
 function KeyValueSet:pushLine(line, opts)
   local text, code, weight, stem, other = getColumns(line:gmatch("[^\t]+"), opts.columns)
-  _, _ = weight, other -- TODO: 权重、其他
+  _ = other -- TODO: 其他
   if self.origin_set and not self.origin_set.reverse_map[text] then return end
   if text == nil or code == nil then
     if text ~= nil and opts.auto_encode then
@@ -1762,6 +1762,7 @@ function DictTools.erase(pattern)
 end
 
 --- Dict Manager ------------------------------------------------ {{{1
+--- Dict Manager Factory ---------------------------------------- {{{2
 
 ---@class DictManagerFactory Singleton
 ---@field private dict_pool table<string, Dict>
@@ -1816,6 +1817,8 @@ function DictManagerFactory:close(dict_hash)
   -- 由 DictManager 的 close 方法调用
   -- 减少引用计数，计数为零则释放
 end
+
+--- Dict Manager ------------------------------------------------ {{{2
 
 ---@class DictManager
 ---@field private dicts Dict[]
@@ -1886,7 +1889,7 @@ function DictManager:seekCandidate(offset)
   self.candidate:reset():skip(offset)
 end
 
---- Script Dict Manager ----------------------------------------- {{{1
+--- Script Dict Manager ----------------------------------------- {{{2
 
 ---@class ScriptDictManager
 ---@field private dicts Dict[]
@@ -1946,6 +1949,7 @@ function ScriptDictManager:updateSeparation(new_byte)
 end
 
 ---音节尾结点保存最优来源与相应权重，然后从终点反向遍历得到整体最优路径
+---TODO: 增量处理
 function ScriptDictManager:getOptimalSeparation()
   -- (partial_weight, optimal_head)[] （partial_weight 为到达当前路径的最优权重，与 optimal_head 路径相对应）
   local optimal_tail = {{0}}
@@ -2275,6 +2279,7 @@ end
 
 function State:backspace(ctx, input)
   if ctx.menu:backspace() then
+    -- TODO: 可优化，使用迭代器时通过 check 回溯即可
     self:loadCandidate(ctx)
     return self
   else return self:clear(ctx, input)
