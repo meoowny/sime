@@ -1351,9 +1351,20 @@ end
 function Dict:build(key_value)
   if not self:isLoaded() then self:load() end
   if not self.origin_dict then
+    -- TODO: has_weight 属性转移到 KeyValueSet 中
+    -- TODO: 反查码表无法包含权重信息
+    local has_weight = false
+    for _ in pairs(key_value.weights) do
+      has_weight = true
+      break
+    end
     print("building values...")
     for _, value in ipairs(key_value.values) do
-      self.value:insert(Datrie.INITIAL_STATE, {value:byte(1, -1)})
+      local state = self.value:insert(Datrie.INITIAL_STATE, {value:byte(1, -1)})
+      if has_weight then
+        state = self.value:insertByte(state, 9) -- '\t'
+        self.key:setLeafBase(state, -key_value.weights[value], true)
+      end
     end
   end
   print("building keys...")
@@ -1491,10 +1502,17 @@ function Dict:getReverseKey(state)
   return self.origin_dict.key:getValue(value_state)
 end
 
--- TODO: 
+-- TODO: 未处理反查码表，反查码表的权重信息待设计
 function Dict:getWeight(state)
-  _ = state
-  return 1
+  local id = self.key:getBase(state)
+  if id then
+    local weight_state = self.value:step(id, 9) -- '\t'
+    if weight_state then
+      return assert(self.value:getBase(weight_state))
+    end
+  end
+  -- TODO: 使用算法或其它方法调整该默认值
+  return 5000000
 end
 
 --- Key Value Set ----------------------------------------------- {{{1
@@ -1626,14 +1644,26 @@ function KeyValueSet:push(key, value)
   return self
 end
 
+function KeyValueSet:handleWeight()
+  local total_weight = 0
+  for _, weight in pairs(self.weights) do
+    total_weight = total_weight + weight + 1
+  end
+  if total_weight > 0 then
+    print("total weights:", total_weight)
+    for i, weight in pairs(self.weights) do
+      self.weights[i] = math.floor(-65536 * math.log((weight + 1) / total_weight, 2))
+    end
+    for _, value in ipairs(self.values) do
+      assert(self.weights[value], value)
+    end
+  end
+end
+
 function KeyValueSet:build()
   sortAndUniquifyTable(self.keys)
   sortAndUniquifyTable(self.values)
-  local total_weight = 0
-  for _, weight in pairs(self.weights) do
-    total_weight = total_weight + weight
-  end
-  print("total weights:", total_weight)
+  self:handleWeight()
   if self.opts.common_charset then
     local set = {}
     for line in io.lines(self.opts.common_charset) do
