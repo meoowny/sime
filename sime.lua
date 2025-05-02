@@ -1925,6 +1925,7 @@ function ScriptDictManager:getOptimalSeparation()
   for i, separation in ipairs(self.separation) do
     if optimal_tail[i] then
       for _, pair in ipairs(separation) do
+        -- NOTE: Magic number TODO: use Constants
         local tail, state = pair[1], pair[2]
         -- TODO: for not self.abbre, seek for leaf
         local weight = self.current_dict:getWeight(state)
@@ -1955,14 +1956,15 @@ end
 
 ---@private
 function ScriptDictManager:getFirstCandidate()
-  simeDebug(vim.inspect(self:getOptimalSeparation()))
+  local optimal_separation = self:getOptimalSeparation()
+  local cur_sep_idx = 2
+  simeDebug(vim.inspect(optimal_separation))
   local components = {}
   local node, current_tail
   for i, separation in ipairs(self.separation) do
     if not node and #separation == 0 then break end
     node = node or self.current_dict.INITIAL_KEY
-    -- NOTE: Magic number TODO: use Constants
-    current_tail = current_tail or separation[#separation][1]
+    current_tail = current_tail or optimal_separation[cur_sep_idx]
 
     node = assert(self.current_dict:stepKey(node, separation[0]))
     if i == current_tail then
@@ -1974,6 +1976,7 @@ function ScriptDictManager:getFirstCandidate()
       end
       node = nil
       current_tail = nil
+      cur_sep_idx = cur_sep_idx + 1
     end
   end
   return table.concat(components)
