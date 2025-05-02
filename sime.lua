@@ -1891,14 +1891,14 @@ end
 
 --- Script Dict Manager ----------------------------------------- {{{2
 
----@class ScriptDictManager
+---@class ScriptDictManager: DictManager method: close getNextCandidate isCandidateAvailable seekCandidate
 ---@field private dicts Dict[]
 ---@field private current_dict Dict
 ---@field private candidate DatrieIterator?: all output items
 ---@field private separation integer[][][]: [0 for current byte, other for (tail, state) pair]
 ---@field private to_update integer[]
 ---@field private abbre boolean
-local ScriptDictManager = Class()
+local ScriptDictManager = Class({}, DictManager)
 
 ---@param db_mode "f"|"r"|"w"
 ---@param dict_path string?
@@ -1908,12 +1908,6 @@ function ScriptDictManager:init(db_mode, dict_path, origin_dict)
   self.separation = {}
   self.to_update = {}
   self.abbre = false
-end
-
-function ScriptDictManager:close()
-  for _, dict in ipairs(self.dicts) do
-    dict:close()
-  end
 end
 
 ---@private
@@ -1950,6 +1944,7 @@ end
 
 ---音节尾结点保存最优来源与相应权重，然后从终点反向遍历得到整体最优路径
 ---TODO: 增量处理
+---@private
 function ScriptDictManager:getOptimalSeparation()
   -- (partial_weight, optimal_head)[] （partial_weight 为到达当前路径的最优权重，与 optimal_head 路径相对应）
   local optimal_tail = {{0}}
@@ -2041,10 +2036,6 @@ function ScriptDictManager:refineCandidate(ctx, byte)
   ctx:loadCandidate(self)
 end
 
-function ScriptDictManager:getNextCandidate()
-  return self.candidate:next()
-end
-
 function ScriptDictManager:valueGetter()
   return function(state)
     -- NOTE: Magic number -1，见 Iterator:next() 的说明
@@ -2064,14 +2055,6 @@ function ScriptDictManager:getCurrentComment()
                 or self.candidate:getBytes()
   local comment = string.char(unpack(bytes)):match("[^\t]*")
   return #comment > 0 and comment or nil
-end
-
-function ScriptDictManager:isCandidateAvailable()
-  return not self.candidate:isConsumed()
-end
-
-function ScriptDictManager:seekCandidate(offset)
-  self.candidate:reset():skip(offset)
 end
 
 --- Macro Dict -------------------------------------------------- {{{1
