@@ -1915,44 +1915,40 @@ function ScriptDictManager:updateSeparation(new_byte)
   self.to_update = new_to_update
 end
 
+---音节尾结点保存最优来源与相应权重，然后从终点反向遍历得到整体最优路径
 function ScriptDictManager:getOptimalSeparation()
-  -- (partial_weight, optimal_tail)[] （partial_weight 不包含当前结点到 optimal_end 段的权重）
+  -- (partial_weight, optimal_head)[] （partial_weight 为到达当前路径的最优权重，与 optimal_head 路径相对应）
   local optimal_tail = {{0}}
+  local last_tail
 
+  -- TODO: 当前 separation 暂未对末尾的未完成音节做特殊切分
   for i, separation in ipairs(self.separation) do
-    local optimal_weight = 0x7fffffff
     if optimal_tail[i] then
       for _, pair in ipairs(separation) do
         local tail, state = pair[1], pair[2]
         -- TODO: for not self.abbre, seek for leaf
         local weight = self.current_dict:getWeight(state)
         local partial_weight = weight + optimal_tail[i][1]
-        -- 更新当前局部最优路径（起点信息，指向终点）
-        if partial_weight <= optimal_weight then
-          optimal_tail[i][2] = tail
-          optimal_weight = partial_weight
-        end
-        -- 更新相关终点的起始权重
+        -- 更新相关终点的起始权重与对应的音节段起点
         if not optimal_tail[tail + 1] then
-          optimal_tail[tail + 1] = {partial_weight}
+          optimal_tail[tail + 1] = {partial_weight, i}
+          last_tail = math.max(last_tail or 0, tail + 1)
         elseif partial_weight < optimal_tail[tail + 1][1] then
           optimal_tail[tail + 1][1] = partial_weight
+          optimal_tail[tail + 1][2] = i
         end
       end
     end
   end
 
-  local state = 1
-  local result = {}
-  while state <= #self.separation do
-    local tail = optimal_tail[state][2]
-    if not tail then
-      table.insert(result, #self.separation)
-      break
-    end
-    table.insert(result, tail)
-    state = tail + 1
+  simeDebug(last_tail)
+  local result = { (not last_tail or last_tail <= #self.separation) and #self.separation or nil }
+  while last_tail and last_tail > 0 do
+    table.insert(result, 1, last_tail - 1)
+    last_tail = optimal_tail[last_tail][2]
   end
+  -- TODO: 未处理末尾未完成音节情况下的特判
+  if result[1] ~= 0 then table.insert(result, 1, 0) end
 
   return result
 end
