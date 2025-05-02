@@ -1491,11 +1491,18 @@ function Dict:getReverseKey(state)
   return self.origin_dict.key:getValue(value_state)
 end
 
+-- TODO: 
+function Dict:getWeight(state)
+  _ = state
+  return 1
+end
+
 --- Key Value Set ----------------------------------------------- {{{1
 
 ---@class KeyValueSet
 ---@field keys string[]
 ---@field values string[]
+---@field weights table<string, integer>
 ---@field map table<string, string[]>
 ---@field encoder_map table<string, string>
 ---@field reverse_map table<string, string[]>
@@ -1506,6 +1513,7 @@ local KeyValueSet = Class()
 function KeyValueSet:init(opts, origin_set)
   self.keys = {}
   self.values = {}
+  self.weights = {}
   self.map = {}
   self.encoder_map = {}
   self.reverse_map = {}
@@ -1554,6 +1562,8 @@ function KeyValueSet:pushLine(line, opts)
   if text == nil or code == nil then
     if text ~= nil and opts.auto_encode then
       self:push(self:encode(text), text)
+      -- NOTE: 靠前词典优先设置权重信息
+      self.weights[text] = self.weights[text] or tonumber(weight)
     end
   elseif opts.algebra then
     local codes = { code }
@@ -1569,9 +1579,11 @@ function KeyValueSet:pushLine(line, opts)
       self:updateReverse(stem or c, text)
       self:push(c, text)
     end
+    self.weights[text] = self.weights[text] or tonumber(weight)
   else
     self:updateReverse(stem or code, text)
     self:push(code, text)
+    self.weights[text] = self.weights[text] or tonumber(weight)
   end
 end
 
@@ -1617,6 +1629,11 @@ end
 function KeyValueSet:build()
   sortAndUniquifyTable(self.keys)
   sortAndUniquifyTable(self.values)
+  local total_weight = 0
+  for _, weight in pairs(self.weights) do
+    total_weight = total_weight + weight
+  end
+  print("total weights:", total_weight)
   if self.opts.common_charset then
     local set = {}
     for line in io.lines(self.opts.common_charset) do
@@ -1845,7 +1862,7 @@ end
 ---@field private dicts Dict[]
 ---@field private current_dict Dict
 ---@field private candidate DatrieIterator?: all output items
----@field private separation integer[][]
+---@field private separation integer[][][]: [0 for current byte, other for (tail, state) pair]
 ---@field private to_update integer[]
 ---@field private abbre boolean
 local ScriptDictManager = Class()
@@ -1889,22 +1906,67 @@ function ScriptDictManager:updateSeparation(new_byte)
     local node = self.current_dict:stepKey(p[2], new_byte)
     if node then
       table.insert(new_to_update, {i, node})
-      if self.abbre or self.current_dict:stepKey(node, 9) then -- '\t'
-        table.insert(self.separation[i], len)
+      node = self.abbre and node or self.current_dict:stepKey(node, 9)
+      if node then -- '\t'
+        table.insert(self.separation[i], {len, node})
       end
     end
   end
   self.to_update = new_to_update
 end
 
+function ScriptDictManager:getOptimalSeparation()
+  -- (partial_weight, optimal_tail)[] （partial_weight 不包含当前结点到 optimal_end 段的权重）
+  local optimal_tail = {{0}}
+
+  for i, separation in ipairs(self.separation) do
+    local optimal_weight = 0x7fffffff
+    if optimal_tail[i] then
+      for _, pair in ipairs(separation) do
+        local tail, state = pair[1], pair[2]
+        -- TODO: for not self.abbre, seek for leaf
+        local weight = self.current_dict:getWeight(state)
+        local partial_weight = weight + optimal_tail[i][1]
+        -- 更新当前局部最优路径（起点信息，指向终点）
+        if partial_weight <= optimal_weight then
+          optimal_tail[i][2] = tail
+          optimal_weight = partial_weight
+        end
+        -- 更新相关终点的起始权重
+        if not optimal_tail[tail + 1] then
+          optimal_tail[tail + 1] = {partial_weight}
+        elseif partial_weight < optimal_tail[tail + 1][1] then
+          optimal_tail[tail + 1][1] = partial_weight
+        end
+      end
+    end
+  end
+
+  local state = 1
+  local result = {}
+  while state <= #self.separation do
+    local tail = optimal_tail[state][2]
+    if not tail then
+      table.insert(result, #self.separation)
+      break
+    end
+    table.insert(result, tail)
+    state = tail + 1
+  end
+
+  return result
+end
+
 ---@private
 function ScriptDictManager:getFirstCandidate()
+  simeDebug(vim.inspect(self:getOptimalSeparation()))
   local components = {}
   local node, current_tail
   for i, separation in ipairs(self.separation) do
     if not node and #separation == 0 then break end
     node = node or self.current_dict.INITIAL_KEY
-    current_tail = current_tail or separation[#separation]
+    -- NOTE: Magic number TODO: use Constants
+    current_tail = current_tail or separation[#separation][1]
 
     node = assert(self.current_dict:stepKey(node, separation[0]))
     if i == current_tail then
