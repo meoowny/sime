@@ -1091,14 +1091,10 @@ function Dict:getReverseKey(state)
   return self.origin_dict.key:getValue(value_state)
 end
 function Dict:getWeight(state)
-  local id = self.key:getBase(state)
-  if id then
-    local weight_state = self.value:step(id, 9) -- '\t'
-    if weight_state then
-      return assert(self.value:getBase(weight_state))
-    end
-  end
-  return 5000000
+  state = self.key:step(state, 1)
+  local id = state and self.key:getBase(state)
+  local weight_state = id and self.value:step(id, 9) -- '\t'
+  return weight_state and assert(self.value:getBase(weight_state)) or 5000000
 end
 local KeyValueSet = Class()
 function KeyValueSet:init(opts, origin_set)
