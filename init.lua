@@ -11,7 +11,6 @@ require"nvim-sime".setup {
     db_path = "db/py.bin",
     db_mode="r",
     enable_sentence = true,
-    preedit_format = {require"nvim-sime".dt.xform("^z", "?")},
   },
   switches = {ignore_mismatch = true, ascii_mode = false},
   toggle_key = '<C-s>',
