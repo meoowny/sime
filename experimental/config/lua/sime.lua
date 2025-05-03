@@ -268,6 +268,19 @@ function XXH64:finish()
   end
   return acc:xorRshift(33):mul(PRIME64_2):xorRshift(29):mul(PRIME64_3):xorRshift(32)
 end
+local function stableSort(tbl, cmp)
+  local len = #tbl
+  for i = len, 1, -1 do
+    local no_swap = true
+    for j = 1, i - 1 do
+      if cmp(tbl[j], tbl[j+1]) then
+        tbl[j], tbl[j+1] = tbl[j+1], tbl[j]
+        no_swap = false
+      end
+    end
+    if no_swap then break end
+  end
+end
 local function sortAndUniquifyTable(tbl)
   if type(tbl) ~= "table" then return end
   table.sort(tbl)
@@ -809,10 +822,11 @@ function Iterator:reroot(root_state)
   self.ptr = 0
   return self
 end
-function Iterator:move(byte)
+function Iterator:move(byte, kept_root)
   self.ptr = 0
+  print(kept_root)
   if self.current_state == nil then return self end
-  self.current_state = self.trie:step(self.current_state, byte)
+  self.current_state = self.trie:step(self.current_state, byte) or kept_root
   self.root_state = self.current_state
   self.bytes = {}
   return self
@@ -955,7 +969,11 @@ function Dict:build(key_value)
   if not self.origin_dict then
     print("building values...")
     for _, value in ipairs(key_value.values) do
-      self.value:insert(Datrie.INITIAL_STATE, {value:byte(1, -1)})
+      local state = self.value:insert(Datrie.INITIAL_STATE, {value:byte(1, -1)})
+      if key_value.has_weights then
+        state = self.value:insertByte(state, 9) -- '\t'
+        self.key:setLeafBase(state, -key_value.weights[value], true)
+      end
     end
   end
   print("building keys...")
@@ -1072,15 +1090,28 @@ function Dict:getReverseKey(state)
   local value_state = self.key:getBase(state)
   return self.origin_dict.key:getValue(value_state)
 end
+function Dict:getWeight(state)
+  local id = self.key:getBase(state)
+  if id then
+    local weight_state = self.value:step(id, 9) -- '\t'
+    if weight_state then
+      return assert(self.value:getBase(weight_state))
+    end
+  end
+  return 5000000
+end
 local KeyValueSet = Class()
 function KeyValueSet:init(opts, origin_set)
   self.keys = {}
   self.values = {}
+  self.weights = {}
   self.map = {}
   self.encoder_map = {}
   self.reverse_map = {}
+  self.reverse_value = {}
   self.opts = opts or {}
   self.origin_set = origin_set
+  self.has_weights = false
 end
 function KeyValueSet:updateReverse(key, value)
   local key_len = #key
@@ -1113,11 +1144,12 @@ local function getColumns(iter, order)
 end
 function KeyValueSet:pushLine(line, opts)
   local text, code, weight, stem, other = getColumns(line:gmatch("[^\t]+"), opts.columns)
-  _, _ = weight, other -- TODO: 权重、其他
+  _ = other -- TODO: 其他
   if self.origin_set and not self.origin_set.reverse_map[text] then return end
   if text == nil or code == nil then
     if text ~= nil and opts.auto_encode then
       self:push(self:encode(text), text)
+    else return
     end
   elseif opts.algebra then
     local codes = { code }
@@ -1137,6 +1169,10 @@ function KeyValueSet:pushLine(line, opts)
     self:updateReverse(stem or code, text)
     self:push(code, text)
   end
+  if not self.weights[text] then
+    weight = tonumber(weight)
+    self.weights[text] = weight and math.floor(weight * opts.initial_quality)
+  end
 end
 function KeyValueSet:loadOpts(opts)
   opts = opts or {}
@@ -1144,6 +1180,7 @@ function KeyValueSet:loadOpts(opts)
     opts[k] = opts[k] or v
   end
   opts.columns = opts.columns or { "code", "text" }
+  opts.initial_quality = opts.initial_quality or 1
   return opts
 end
 function KeyValueSet:load(filename, opts)
@@ -1169,14 +1206,47 @@ function KeyValueSet:push(key, value)
     self.map[key] = self.map[key] or {}
     for _, reverse_key in ipairs(reverse_keys) do
       table.insert(self.map[key], reverse_key)
+      if self.opts.by_weight then
+        self.reverse_value[reverse_key] = value
+      end
     end
   end
   table.insert(self.keys, key)
   return self
 end
+function KeyValueSet:handleWeight()
+  local total_weight = 0
+  for _, weight in pairs(self.weights) do
+    total_weight = total_weight + weight + 1
+  end
+  if total_weight > 0 then
+    for _, value in ipairs(self.values) do
+      assert(self.weights[value], value)
+    end
+    if self.opts.by_weight then
+      local cmp = self.origin_set and
+                  function (a, b)
+                    return (self.weights[self.reverse_value[a]] or 0) < (self.weights[self.reverse_value[b]] or 0)
+                  end
+                  or
+                  function(a, b)
+                    return (self.weights[a] or 0) < (self.weights[b] or 0)
+                  end
+      for _, map in pairs(self.map) do
+        stableSort(map, cmp)
+      end
+    end
+    print("total weights:", total_weight)
+    for i, weight in pairs(self.weights) do
+      self.weights[i] = math.floor(-65536 * math.log((weight + 1) / total_weight, 2))
+    end
+    self.has_weights = true
+  end
+end
 function KeyValueSet:build()
   sortAndUniquifyTable(self.keys)
   sortAndUniquifyTable(self.values)
+  self:handleWeight()
   if self.opts.common_charset then
     local set = {}
     for line in io.lines(self.opts.common_charset) do
@@ -1327,8 +1397,8 @@ function DictManager:getCurrentComment()
   local bytes = self.current_dict:isReverseLookup()
                 and self.current_dict:getReverseKey(self.candidate:peek())
                 or self.candidate:getBytes()
-  local comment = string.char(unpack(bytes)):match("[^\t]*")
-  return #comment > 0 and comment or nil
+  local comment = string.char(unpack(bytes)):match("[^\t]*\t")
+  return comment and #comment > 1 and comment:sub(1, -2) or nil
 end
 function DictManager:isCandidateAvailable()
   return not self.candidate:isConsumed()
@@ -1336,18 +1406,13 @@ end
 function DictManager:seekCandidate(offset)
   self.candidate:reset():skip(offset)
 end
-local ScriptDictManager = Class()
+local ScriptDictManager = Class({}, DictManager)
 function ScriptDictManager:init(db_mode, dict_path, origin_dict)
   self.current_dict = Dict(db_mode, dict_path, origin_dict and origin_dict.current_dict)
   self.dicts = {self.current_dict}
   self.separation = {}
   self.to_update = {}
   self.abbre = false
-end
-function ScriptDictManager:close()
-  for _, dict in ipairs(self.dicts) do
-    dict:close()
-  end
 end
 function ScriptDictManager:load()
   self.candidate = self.current_dict:getNewCandidate(1) -- `load` current_dict in `getNewCandidate`
@@ -1367,19 +1432,50 @@ function ScriptDictManager:updateSeparation(new_byte)
     local node = self.current_dict:stepKey(p[2], new_byte)
     if node then
       table.insert(new_to_update, {i, node})
-      if self.abbre or self.current_dict:stepKey(node, 9) then -- '\t'
-        table.insert(self.separation[i], len)
+      node = self.abbre and node or self.current_dict:stepKey(node, 9)
+      if node then -- '\t'
+        table.insert(self.separation[i], {len, node})
       end
     end
   end
   self.to_update = new_to_update
 end
+function ScriptDictManager:getOptimalSeparation()
+  local optimal_tail = {{0}}
+  local last_tail
+  for i, separation in ipairs(self.separation) do
+    if optimal_tail[i] then
+      for _, pair in ipairs(separation) do
+        local tail, state = pair[1], pair[2]
+        local weight = self.current_dict:getWeight(state)
+        local partial_weight = weight + optimal_tail[i][1]
+        if not optimal_tail[tail + 1] then
+          optimal_tail[tail + 1] = {partial_weight, i}
+          last_tail = math.max(last_tail or 0, tail + 1)
+        elseif partial_weight < optimal_tail[tail + 1][1] then
+          optimal_tail[tail + 1][1] = partial_weight
+          optimal_tail[tail + 1][2] = i
+        end
+      end
+    end
+  end
+  local result = { (not last_tail or last_tail <= #self.separation) and #self.separation or nil }
+  while last_tail and last_tail > 0 do
+    table.insert(result, 1, last_tail - 1)
+    last_tail = optimal_tail[last_tail][2]
+  end
+  if result[1] ~= 0 then table.insert(result, 1, 0) end
+  return result
+end
 function ScriptDictManager:getFirstCandidate()
+  local optimal_separation = self:getOptimalSeparation()
+  local cur_sep_idx = 2
   local components = {}
   local node, current_tail
   for i, separation in ipairs(self.separation) do
+    if not node and #separation == 0 then break end
     node = node or self.current_dict.INITIAL_KEY
-    current_tail = current_tail or separation[#separation]
+    current_tail = current_tail or optimal_separation[cur_sep_idx]
     node = assert(self.current_dict:stepKey(node, separation[0]))
     if i == current_tail then
       node = self.current_dict:stepKey(node, 9) -- '\t'
@@ -1390,6 +1486,7 @@ function ScriptDictManager:getFirstCandidate()
       end
       node = nil
       current_tail = nil
+      cur_sep_idx = cur_sep_idx + 1
     end
   end
   return table.concat(components)
@@ -1410,11 +1507,11 @@ function ScriptDictManager:renewCandidate(ctx, input)
 end
 function ScriptDictManager:refineCandidate(ctx, byte)
   self:updateSeparation(byte)
-  self.candidate:reset():move(byte)
+  local head_separation = self.separation[1]
+  local kept_state = head_separation and #head_separation > 0
+                      and head_separation[#head_separation][2] or nil
+  self.candidate:reset():move(byte, kept_state)
   ctx:loadCandidate(self)
-end
-function ScriptDictManager:getNextCandidate()
-  return self.candidate:next()
 end
 function ScriptDictManager:valueGetter()
   return function(state)
@@ -1426,18 +1523,12 @@ function ScriptDictManager:valueGetter()
   end
 end
 function ScriptDictManager:getCurrentComment()
-  if self.candidate:peek() == -1 then return end
+  if self.candidate:peek() == -1 then return "~" end
   local bytes = self.current_dict:isReverseLookup()
                 and self.current_dict:getReverseKey(self.candidate:peek())
                 or self.candidate:getBytes()
-  local comment = string.char(unpack(bytes)):match("[^\t]*")
-  return #comment > 0 and comment or nil
-end
-function ScriptDictManager:isCandidateAvailable()
-  return not self.candidate:isConsumed()
-end
-function ScriptDictManager:seekCandidate(offset)
-  self.candidate:reset():skip(offset)
+  local comment = string.char(unpack(bytes)):match("[^\t]*\t")
+  return comment and #comment > 1 and comment:sub(1, -2) or nil
 end
 local function parseMacroCommand(input)
   local iter = input:gmatch("[^/]+")
@@ -1609,8 +1700,10 @@ function EmptyState:lookup(ctx, input)
   return ReverseLookupState:letter(ctx, input)
 end
 function ChineseState:init(schema, db)
-  self.db = DictManager(schema.db_mode, schema.db_path, db)
+  local Manager = schema.enable_sentence and ScriptDictManager or DictManager
+  self.db = Manager(schema.db_mode, schema.db_path, db)
   self.max_code_len = schema.max_code_len or 0
+  self.preedit_format = schema.preedit_format
 end
 function ChineseState:getProcessor(input)
   if input >= '0' and input <= '9' then return { 'select', params = { id = input - '0' } }
@@ -1632,6 +1725,7 @@ function ChineseState:letter(ctx, input)
   if self.max_code_len > 0 and #menu.input >= self.max_code_len then
     self:select(ctx, { keep = true })
   end
+  menu.preedit_format = self.preedit_format or {}
   menu.page_offset = 0
   menu.selected_candidate = 1
   menu:pushInput(input)
@@ -1730,11 +1824,6 @@ end
 function EnglishState:loadCandidate(ctx)
   self.db:renewCandidate(ctx, ctx.menu.input:lower())
 end
-function ReverseLookupState:init(schema, db)
-  local Manager = schema.enable_sentence and ScriptDictManager or DictManager
-  self.db = Manager(schema.db_mode, schema.db_path, db)
-  self.max_code_len = schema.max_code_len or 0
-end
 function ReverseLookupState:loadCandidate(ctx)
   self.db:renewCandidate(ctx, ctx.menu.input:sub(2))
 end
@@ -1747,6 +1836,7 @@ function Menu:init()
   self.output = ''
   self.confirm = false
   self.page_offset = 0
+  self.preedit_format = {}
 end
 function Menu:resetOutput()
   self.output, self.confirm = '', false
@@ -1754,6 +1844,7 @@ end
 function Menu:reset()
   self.input, self.is_composing, self.selected_candidate = '', false, 1
   self.page_offset = 0
+  self.preedit_format = {}
   for k = 1, #self.display do self.display[k] = nil end
 end
 function Menu:pushInput(input)
@@ -1761,6 +1852,13 @@ function Menu:pushInput(input)
 end
 function Menu:getSelectedCandidateId()
   return self.selected_candidate > #self.display and #self.display or self.selected_candidate
+end
+function Menu:getInput()
+  local input = self.input
+  for _, algebra in ipairs(self.preedit_format) do
+    input = algebra(input)
+  end
+  return input
 end
 function Menu:getCandidate(idx)
   return not idx and self.display[self:getSelectedCandidateId()] or self.display[idx]
@@ -1921,7 +2019,7 @@ if vim.uv.thread_getname(vim.uv.thread_self()) == 'nvim' and (arg[1] or not vim.
   end
 end
 local uv = vim.uv
-local M = { buf_id = 0, win_id = 0, buildDict = DictTools.buildWith, newWord = Engine.newWord }
+local M = { buf_id = 0, win_id = 0, buildDict = DictTools.buildWith, newWord = Engine.newWord, dt = DictTools }
 local config = {
   page_size = 5,
   zh = {
@@ -1937,6 +2035,7 @@ local config = {
     db_path = vim.fn.stdpath('config') .. '/db/py.bin',
     db_mode = 'r',
     enable_sentence = false,
+    preedit_format = { DictTools.xform("^z", "?") },
   },
   switches = {
     ignore_mismatch = true,
@@ -1996,7 +2095,8 @@ local function get_cmdline_pos()
 end
 local function set_candidates_win(menu)
   if menu.is_composing then
-    buf_config.width = #menu.input
+    local input = menu:getInput()
+    buf_config.width = #input
     local selected_candidate = menu:getSelectedCandidateId()
     local lines = vim.iter(menu.display):enumerate():map(function (i, v)
       local text = (selected_candidate == i and "%d. [%s]" or "%d. %s"):format(i, v:getText())
@@ -2010,7 +2110,7 @@ local function set_candidates_win(menu)
       M.buf_id = vim.api.nvim_create_buf(false, true)
     end
     vim.api.nvim_buf_set_lines(M.buf_id, 0, -1, false, lines)
-    buf_config.title = menu.input
+    buf_config.title = input
     buf_config.height = math.max(#lines, 1)
     if need_to_redraw then
       buf_config.relative = "editor"
@@ -2060,13 +2160,14 @@ end
 local function set_preedit_extmark(menu, opts)
   if menu.is_composing then
     local virt_text = {}
+    local input = menu:getInput()
     if opts.preedit_type == "preview" then
-      virt_text = {{get_virt_text(menu) or menu.input, "Comment"}}
+      virt_text = {{get_virt_text(menu) or input, "Comment"}}
     elseif opts.preedit_type == "preview_all" then -- TODO:
     elseif opts.preedit_type == "both" then
-      virt_text = {{menu.input, "Comment"}, {'(', "Comment"}, {get_virt_text(menu) or '', "Comment"}, {')', "Comment"}}
+      virt_text = {{input, "Comment"}, {'(', "Comment"}, {get_virt_text(menu) or '', "Comment"}, {')', "Comment"}}
     elseif opts.preedit_type == "composition" then
-      virt_text = {{menu.input, "Comment"}}
+      virt_text = {{input, "Comment"}}
     else -- if preedit_style == "none" --> virt_text = {}
     end
     table.insert(virt_text, 1, {" ", "Normal"})
