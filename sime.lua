@@ -1156,11 +1156,12 @@ function Iterator:reroot(root_state)
   return self
 end
 
-function Iterator:move(byte)
+function Iterator:move(byte, kept_root)
   simeDebug("move to:", string.char(byte), byte, string.char(unpack(self.bytes)))
   self.ptr = 0
+  print(kept_root)
   if self.current_state == nil then return self end
-  self.current_state = self.trie:step(self.current_state, byte)
+  self.current_state = self.trie:step(self.current_state, byte) or kept_root
   self.root_state = self.current_state
   self.bytes = {}
   return self
@@ -2032,7 +2033,11 @@ end
 
 function ScriptDictManager:refineCandidate(ctx, byte)
   self:updateSeparation(byte)
-  self.candidate:reset():move(byte)
+  -- TODO: 改用新的专有迭代器，以获取长度递减的首音节候选
+  local head_separation = self.separation[1]
+  local kept_state = head_separation and #head_separation > 0
+                      and head_separation[#head_separation][2] or nil
+  self.candidate:reset():move(byte, kept_state)
   ctx:loadCandidate(self)
 end
 
