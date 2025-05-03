@@ -23,6 +23,7 @@ local config = {
     db_path = vim.fn.stdpath('config') .. '/db/py.bin',
     db_mode = 'r',
     enable_sentence = false,
+    preedit_format = {require"nvim-sime".dt.xform("^z", "?")},
   },
   switches = {
     ignore_mismatch = true,
