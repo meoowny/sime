@@ -1514,15 +1514,12 @@ end
 
 -- TODO: 未处理反查码表，反查码表的权重信息待设计
 function Dict:getWeight(state)
-  local id = self.key:getBase(state)
-  if id then
-    local weight_state = self.value:step(id, 9) -- '\t'
-    if weight_state then
-      return assert(self.value:getBase(weight_state))
-    end
-  end
+  -- TODO: 优化这一步的魔数 1
+  state = self.key:step(state, 1)
+  local id = state and self.key:getBase(state)
+  local weight_state = id and self.value:step(id, 9) -- '\t'
   -- TODO: 使用算法或其它方法调整该默认值
-  return 5000000
+  return weight_state and assert(self.value:getBase(weight_state)) or 5000000
 end
 
 --- Key Value Set ----------------------------------------------- {{{1

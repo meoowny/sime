@@ -77,7 +77,7 @@ new_work(function()
         "dicts/rime_ice.ext.dict.yaml",
         "dicts/other_kaomoji.dict.yaml",
         "dicts/rime_ice.others.dict.yaml",
-        { "dicts/yuhao_pinyin.dict.yaml", { initial_quality = .5 } },
+        { "dicts/yuhao_pinyin.dict.yaml",  { initial_quality = .5 } },
       },
       opts = {
         compress = true,
@@ -173,11 +173,11 @@ end)
 --       "dicts/custom_simple.dict.yaml",
 --       "dicts/rime_ice.8105.dict.yaml",
 --       "dicts/rime_ice.41448.dict.yaml",
---       "dicts/rime_ice.base.dict.yaml",
+--       { "dicts/rime_ice.base.dict.yaml", { initial_quality = 1.5 } },
 --       "dicts/rime_ice.ext.dict.yaml",
 --       "dicts/other_kaomoji.dict.yaml",
 --       -- "dicts/rime_ice.others.dict.yaml",
---       "dicts/yuhao_pinyin.dict.yaml",
+--       { "dicts/yuhao_pinyin.dict.yaml",  { initial_quality = .5 } },
 --     },
 --     {
 --       columns = { "text", "code", "weight" },
@@ -185,6 +185,7 @@ end)
 --       common_charset = "dicts/charsets.txt",
 --       -- auto_encode = true,
 --       compress = true,
+--       by_weight = true,
 --       algebra = {
 --         -- Lua 正则的一些坑： https://www.cnblogs.com/meamin9/p/4502461.html
 --         dt.erase("^xx$"),
