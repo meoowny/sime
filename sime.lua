@@ -1877,8 +1877,8 @@ function DictManager:getCurrentComment()
   local bytes = self.current_dict:isReverseLookup()
                 and self.current_dict:getReverseKey(self.candidate:peek())
                 or self.candidate:getBytes()
-  local comment = string.char(unpack(bytes)):match("[^\t]*")
-  return #comment > 0 and comment or nil
+  local comment = string.char(unpack(bytes)):match("[^\t]*\t")
+  return comment and #comment > 1 and comment:sub(1, -2) or nil
 end
 
 function DictManager:isCandidateAvailable()
@@ -2058,8 +2058,8 @@ function ScriptDictManager:getCurrentComment()
   local bytes = self.current_dict:isReverseLookup()
                 and self.current_dict:getReverseKey(self.candidate:peek())
                 or self.candidate:getBytes()
-  local comment = string.char(unpack(bytes)):match("[^\t]*")
-  return #comment > 0 and comment or nil
+  local comment = string.char(unpack(bytes)):match("[^\t]*\t")
+  return comment and #comment > 1 and comment:sub(1, -2) or nil
 end
 
 --- Macro Dict -------------------------------------------------- {{{1
