@@ -1594,8 +1594,7 @@ function KeyValueSet:pushLine(line, opts)
   if text == nil or code == nil then
     if text ~= nil and opts.auto_encode then
       self:push(self:encode(text), text)
-      -- NOTE: 靠前词典优先设置权重信息
-      self.weights[text] = self.weights[text] or tonumber(weight)
+    else return
     end
   elseif opts.algebra then
     local codes = { code }
@@ -1611,11 +1610,14 @@ function KeyValueSet:pushLine(line, opts)
       self:updateReverse(stem or c, text)
       self:push(c, text)
     end
-    self.weights[text] = self.weights[text] or tonumber(weight)
   else
     self:updateReverse(stem or code, text)
     self:push(code, text)
-    self.weights[text] = self.weights[text] or tonumber(weight)
+  end
+  -- NOTE: 靠前词典优先设置权重信息
+  if not self.weights[text] then
+    weight = tonumber(weight)
+    self.weights[text] = weight and math.floor(weight * opts.initial_quality)
   end
 end
 
@@ -1625,6 +1627,7 @@ function KeyValueSet:loadOpts(opts)
     opts[k] = opts[k] or v
   end
   opts.columns = opts.columns or { "code", "text" }
+  opts.initial_quality = opts.initial_quality or 1
   return opts
 end
 
