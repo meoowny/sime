@@ -388,6 +388,21 @@ end
 
 --- Miscellaneous ----------------------------------------------- {{{2
 
+-- TODO: 一个简单的冒泡排序，待替换为更好的稳定排序
+local function stableSort(tbl, cmp)
+  local len = #tbl
+  for i = len, 1, -1 do
+    local no_swap = true
+    for j = 1, i - 1 do
+      if cmp(tbl[j], tbl[j+1]) then
+        tbl[j], tbl[j+1] = tbl[j+1], tbl[j]
+        no_swap = false
+      end
+    end
+    if no_swap then break end
+  end
+end
+
 local function sortAndUniquifyTable(tbl)
   if type(tbl) ~= "table" then return end
   table.sort(tbl)
@@ -1352,17 +1367,11 @@ end
 function Dict:build(key_value)
   if not self:isLoaded() then self:load() end
   if not self.origin_dict then
-    -- TODO: has_weight 属性转移到 KeyValueSet 中
     -- TODO: 反查码表无法包含权重信息
-    local has_weight = false
-    for _ in pairs(key_value.weights) do
-      has_weight = true
-      break
-    end
     print("building values...")
     for _, value in ipairs(key_value.values) do
       local state = self.value:insert(Datrie.INITIAL_STATE, {value:byte(1, -1)})
-      if has_weight then
+      if key_value.has_weights then
         state = self.value:insertByte(state, 9) -- '\t'
         self.key:setLeafBase(state, -key_value.weights[value], true)
       end
@@ -1525,8 +1534,10 @@ end
 ---@field map table<string, string[]>
 ---@field encoder_map table<string, string>
 ---@field reverse_map table<string, string[]>
+---@field reverse_value table<string, string>: 仅用于实现按权重排序时 key -> reverse_key -> value 的查找
 ---@field opts table<string, any>
 ---@field origin_set KeyValueSet
+---@field has_weights boolean
 local KeyValueSet = Class()
 
 function KeyValueSet:init(opts, origin_set)
@@ -1536,8 +1547,10 @@ function KeyValueSet:init(opts, origin_set)
   self.map = {}
   self.encoder_map = {}
   self.reverse_map = {}
+  self.reverse_value = {}
   self.opts = opts or {}
   self.origin_set = origin_set
+  self.has_weights = false
 end
 
 function KeyValueSet:updateReverse(key, value)
@@ -1639,6 +1652,9 @@ function KeyValueSet:push(key, value)
     self.map[key] = self.map[key] or {}
     for _, reverse_key in ipairs(reverse_keys) do
       table.insert(self.map[key], reverse_key)
+      if self.opts.by_weight then
+        self.reverse_value[reverse_key] = value
+      end
     end
   end
   table.insert(self.keys, key)
@@ -1651,13 +1667,28 @@ function KeyValueSet:handleWeight()
     total_weight = total_weight + weight + 1
   end
   if total_weight > 0 then
+    for _, value in ipairs(self.values) do
+      assert(self.weights[value], value)
+    end
+    if self.opts.by_weight then
+      local cmp = self.origin_set and
+                  function (a, b)
+                    return (self.weights[self.reverse_value[a]] or 0) < (self.weights[self.reverse_value[b]] or 0)
+                  end
+                  or
+                  function(a, b)
+                    return (self.weights[a] or 0) < (self.weights[b] or 0)
+                  end
+      for _, map in pairs(self.map) do
+        stableSort(map, cmp)
+      end
+    end
+
     print("total weights:", total_weight)
     for i, weight in pairs(self.weights) do
       self.weights[i] = math.floor(-65536 * math.log((weight + 1) / total_weight, 2))
     end
-    for _, value in ipairs(self.values) do
-      assert(self.weights[value], value)
-    end
+    self.has_weights = true
   end
 end
 

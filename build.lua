@@ -81,6 +81,7 @@ new_work(function()
       },
       opts = {
         compress = true,
+        by_weight = true,
         columns = { "text", "code", "weight" },
         algebra = {
           -- Lua 正则的一些坑： https://www.cnblogs.com/meamin9/p/4502461.html

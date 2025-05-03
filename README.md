@@ -2,6 +2,11 @@ A simple input method with datrie based on file IO, instead of loading into memo
 
 ## 项目规划
 
+三个大方向：
+- 拼音输入法
+- 多词典扩展管理
+- 词典头部字节码
+
 ### 输入法功能/架构
 
 想用 TypeScript 或 Zig 重写一份，以增加更多类型信息，提高可迁移性与性能
@@ -57,9 +62,9 @@ A simple input method with datrie based on file IO, instead of loading into memo
 
 ### 词典设计实现
 
-- [ ] 词库支持权重或其他顺序调整方式（暂时不考虑支持，相同编码内支持按权重调整意义不大）
+- [x] 词库支持权重或其他顺序调整方式（暂时不考虑支持，相同编码内支持按权重调整意义不大）
     - [x] 常用字前置（原排序会有不常用字在前置候选位，比如“会有”“常用”“前置”“候选”“设置”“选项”“后置”“字根”，宇浩方案将这个设置为常用字前置的开关，所有含不常用字的选项后置）
-    - [ ] 权重排序
+    - [x] 权重排序
 - [ ] 完善 DictManager
     - [ ] 为 DictManager 提供一个缓存池（或称字典生命周期管理），用字典哈希的 Base64 作为索引
     - [ ] load 时优先检查是否命中缓存（但只针对只读的情况）
