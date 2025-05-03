@@ -1174,7 +1174,6 @@ end
 function Iterator:move(byte, kept_root)
   simeDebug("move to:", string.char(byte), byte, string.char(unpack(self.bytes)))
   self.ptr = 0
-  print(kept_root)
   if self.current_state == nil then return self end
   self.current_state = self.trie:step(self.current_state, byte) or kept_root
   self.root_state = self.current_state
@@ -1515,7 +1514,8 @@ end
 -- TODO: 未处理反查码表，反查码表的权重信息待设计
 function Dict:getWeight(state)
   -- TODO: 优化这一步的魔数 1
-  state = self.key:step(state, 1)
+  state = self.key:getNextChild(state, true)
+  -- state = self.key:step(state, 1)
   local id = state and self.key:getBase(state)
   local weight_state = id and self.value:step(id, 9) -- '\t'
   -- TODO: 使用算法或其它方法调整该默认值
