@@ -1513,9 +1513,7 @@ end
 
 -- TODO: 未处理反查码表，反查码表的权重信息待设计
 function Dict:getWeight(state)
-  -- TODO: 优化这一步的魔数 1
   state = self.key:getNextChild(state, true)
-  -- state = self.key:step(state, 1)
   local id = state and self.key:getBase(state)
   local weight_state = id and self.value:step(id, 9) -- '\t'
   -- TODO: 使用算法或其它方法调整该默认值
@@ -2039,6 +2037,9 @@ function ScriptDictManager:getFirstCandidate()
       current_tail = nil
       cur_sep_idx = cur_sep_idx + 1
     end
+  end
+  if cur_sep_idx <= #optimal_separation then
+    print("=== TODO: handle tail syllables ===", #optimal_separation, cur_sep_idx, node)
   end
   return table.concat(components)
 end
