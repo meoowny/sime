@@ -2790,9 +2790,6 @@ end
 
 return {
   KeyCode = KeyCode,
-  Farray = Farray,
-  Marray = Marray,
-  Sarray = Sarray,
   DictTools = DictTools,
   Engine = Engine,
   Macro = { SwitchMacro = SwitchMacro, EvalMacro = EvalMacro }
