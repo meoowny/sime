@@ -904,6 +904,7 @@ function DictMetaInfo:init(header)
   local header_size = HEADER_SIZE
   if self.flag_rev then
     header_size = header_size + 2
+  else return
   end
   assert(#header == header_size * 4)
   self.origin_hash = header:sub(17, 24)
@@ -929,7 +930,7 @@ function Dict:load()
       header = header .. origin_dict_hash
       assert(origin_dict_hash == self.origin_dict.meta_info.hash, "Unmatched origin dict.")
     end
-    self.meta_info = DictMetaInfo(header)
+    self.meta_info = self.meta_info or DictMetaInfo(header)
     if self.meta_info.flag_cps then
       local f = assert(io.tmpfile(), "Cannot open tmpfile")
       f:write(header)
@@ -1342,12 +1343,9 @@ function DictManagerFactory:create(db_mode, dict_path)
   end
   if meta_info.flag_rev then
     local origin_dict = self.dict_pool[meta_info.origin_hash]
-    if origin_dict then
-      dict = Dict(db_mode, dict_path, origin_dict, meta_info)
-      self.dict_ref_counters[meta_info.origin_hash] = self.dict_ref_counters[meta_info.origin_hash] + 1
-    else
-      return nil
-    end
+    assert(origin_dict, "Origin dict not loaded")
+    dict = Dict(db_mode, dict_path, origin_dict, meta_info)
+    self.dict_ref_counters[meta_info.origin_hash] = self.dict_ref_counters[meta_info.origin_hash] + 1
   else
     dict = Dict(db_mode, dict_path, nil, meta_info)
   end
@@ -1356,16 +1354,25 @@ function DictManagerFactory:create(db_mode, dict_path)
   return dict
 end
 function DictManagerFactory:close(dict_hash)
-  _ = dict_hash
+  if self.dict_ref_counters[dict_hash] <= 0 then return end
+  self.dict_ref_counters[dict_hash] = self.dict_ref_counters[dict_hash] - 1
+  if self.dict_ref_counters[dict_hash] <= 0 then
+    self.dict_pool[dict_hash]:close()
+  end
+  local origin_hash = self.dict_pool[dict_hash].meta_info.origin_hash
+  if origin_hash then
+    assert(self.dict_ref_counters[origin_hash] > 0, "Released origin dict before the release of its reverse lookup dict")
+    DictManagerFactory:close(origin_hash)
+  end
 end
 local DictManager = Class()
-function DictManager:init(db_mode, dict_path, origin_dict)
-  self.current_dict = Dict(db_mode, dict_path, origin_dict and origin_dict.current_dict)
-  self.dicts = {self.current_dict}
+function DictManager:init(dicts)
+  self.dicts = dicts
+  self.current_dict = dicts[1]
 end
 function DictManager:close()
   for _, dict in ipairs(self.dicts) do
-    dict:close()
+    DictManagerFactory:close(dict.meta_info.hash)
   end
 end
 function DictManager:load()
@@ -1407,9 +1414,9 @@ function DictManager:seekCandidate(offset)
   self.candidate:reset():skip(offset)
 end
 local ScriptDictManager = Class({}, DictManager)
-function ScriptDictManager:init(db_mode, dict_path, origin_dict)
-  self.current_dict = Dict(db_mode, dict_path, origin_dict and origin_dict.current_dict)
-  self.dicts = {self.current_dict}
+function ScriptDictManager:init(dicts)
+  self.dicts = dicts
+  self.current_dict = dicts[1]
   self.separation = {}
   self.to_update = {}
   self.abbre = false
@@ -1699,9 +1706,9 @@ end
 function EmptyState:lookup(ctx, input)
   return ReverseLookupState:letter(ctx, input)
 end
-function ChineseState:init(schema, db)
+function ChineseState:init(schema)
   local Manager = schema.enable_sentence and ScriptDictManager or DictManager
-  self.db = Manager(schema.db_mode, schema.db_path, db)
+  self.db = Manager({DictManagerFactory:create(schema.db_mode, schema.db_path)})
   self.max_code_len = schema.max_code_len or 0
   self.preedit_format = schema.preedit_format
 end
@@ -1912,7 +1919,7 @@ function Context:init(user_config)
   ChineseState:init(user_config.zh or {})
   EnglishState:init(user_config.en or {})
   MacroState:init(user_config.macros or {})
-  ReverseLookupState:init(user_config.reverse_lookup or {}, ChineseState.db)
+  ReverseLookupState:init(user_config.reverse_lookup or {})
   self.punc_state = {}
   self.punct = {  -- punct should include as much as keys
     [' '] = ' ', ['\t'] = '\t', ['`'] = '`', ['~'] = '·',
