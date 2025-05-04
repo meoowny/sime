@@ -1282,6 +1282,7 @@ function DictMetaInfo:init(header)
   local header_size = HEADER_SIZE
   if self.flag_rev then
     header_size = header_size + 2
+  else return
   end
   assert(#header == header_size * 4)
   self.origin_hash = header:sub(17, 24)
@@ -1305,7 +1306,6 @@ function Dict:init(db_mode, dict_path, origin_dict, meta_info)
   self.dict_path = dict_path or "trie.bin"
   self.dict_mode = db_mode
   self.origin_dict = origin_dict
-  -- load 时会覆盖一份
   self.meta_info = meta_info
 end
 
@@ -1326,7 +1326,7 @@ function Dict:load()
       header = header .. origin_dict_hash
       assert(origin_dict_hash == self.origin_dict.meta_info.hash, "Unmatched origin dict.")
     end
-    self.meta_info = DictMetaInfo(header)
+    self.meta_info = self.meta_info or DictMetaInfo(header)
     if self.meta_info.flag_cps then
       -- NOTE: 解压到临时文件中使用
       local f = assert(io.tmpfile(), "Cannot open tmpfile")
@@ -1809,40 +1809,35 @@ local DictManagerFactory = Class({ dict_pool = {}, dict_ref_counters = {} })
 
 function DictManagerFactory:create(db_mode, dict_path)
   local file = assert(io.open(dict_path, "rb") or io.tmpfile(), "Cannot open tmpfile")
+  -- 读取文件头，获取哈希
   ---@type DictMetaInfo
   local meta_info = DictMetaInfo(file:read((HEADER_SIZE + 2) * 4))
   file:close()
 
+  -- TODO: 如果词典已加载，且模式相符，则返回该词典，引用计数加一
+  -- （如何管理多种模式的同一词典？还是假定同一词典不会以不同模式重复打开？）
   local dict = self.dict_pool[meta_info.hash]
   if dict then
     self.dict_ref_counters[meta_info.hash] = self.dict_ref_counters[meta_info.hash] + 1
     return dict
   end
 
+  -- 查看是否为反查码表，如果是，则加载原码表
   if meta_info.flag_rev then
     local origin_dict = self.dict_pool[meta_info.origin_hash]
-    if origin_dict then
-      dict = Dict(db_mode, dict_path, origin_dict, meta_info)
-      self.dict_ref_counters[meta_info.origin_hash] = self.dict_ref_counters[meta_info.origin_hash] + 1
-    else
-      return nil
-    end
+    assert(origin_dict, "Origin dict not loaded")
+    dict = Dict(db_mode, dict_path, origin_dict, meta_info)
+    self.dict_ref_counters[meta_info.origin_hash] = self.dict_ref_counters[meta_info.origin_hash] + 1
   else
     dict = Dict(db_mode, dict_path, nil, meta_info)
   end
   self.dict_pool[meta_info.hash] = dict
   self.dict_ref_counters[meta_info.hash] = 1
   return dict
-  -- TODO:
-  -- 读取文件头，获取哈希
-  -- 如果已加载，且模式相符，则返回该词典，引用计数加一
-  -- （如何管理多种模式的同一词典？还是假定同一词典不会以不同模式重复打开？）
-  -- 查看是否为反查码表，如果是，则加载原码表（原码表哈希值还未放入）
-  --
-  -- 调整 DictManager 的初始化方式，直接传入一组 Dict 对象
-  -- 相应地，调整各 State 的 init 方法
-  -- 调整 Dict 的初始化方式，传入解析到的文件头
+  -- 调整 Dict 的初始化方式，传入解析到的文件头（已完成）
   -- 未传入则可以认为是新创建的词典
+  -- （但新创建的词典通常用于词典的构建，然后这个场景下不用 DictManager）
+  -- （或许之后需要用 DictManager（字节码逻辑构筑在 DictManager 之上））
   --
   -- TODO:
   -- 管理新建字典，自建索引作为字典的临时索引
@@ -1850,10 +1845,17 @@ function DictManagerFactory:create(db_mode, dict_path)
 end
 
 function DictManagerFactory:close(dict_hash)
-  _ = dict_hash
-  -- TODO:
-  -- 由 DictManager 的 close 方法调用
-  -- 减少引用计数，计数为零则释放
+  if self.dict_ref_counters[dict_hash] <= 0 then return end
+  self.dict_ref_counters[dict_hash] = self.dict_ref_counters[dict_hash] - 1
+  if self.dict_ref_counters[dict_hash] <= 0 then
+    self.dict_pool[dict_hash]:close()
+  end
+
+  local origin_hash = self.dict_pool[dict_hash].meta_info.origin_hash
+  if origin_hash then
+    assert(self.dict_ref_counters[origin_hash] > 0, "Released origin dict before the release of its reverse lookup dict")
+    DictManagerFactory:close(origin_hash)
+  end
 end
 
 --- Dict Manager ------------------------------------------------ {{{2
@@ -1864,16 +1866,15 @@ end
 ---@field private candidate DatrieIterator?: all output items
 local DictManager = Class()
 
----@param db_mode "f"|"r"|"w"
----@param dict_path string?
-function DictManager:init(db_mode, dict_path, origin_dict)
-  self.current_dict = Dict(db_mode, dict_path, origin_dict and origin_dict.current_dict)
-  self.dicts = {self.current_dict}
+---@param dicts Dict[]
+function DictManager:init(dicts)
+  self.dicts = dicts
+  self.current_dict = dicts[1]
 end
 
 function DictManager:close()
   for _, dict in ipairs(self.dicts) do
-    dict:close()
+    DictManagerFactory:close(dict.meta_info.hash)
   end
 end
 
@@ -1938,11 +1939,10 @@ end
 ---@field private abbre boolean
 local ScriptDictManager = Class({}, DictManager)
 
----@param db_mode "f"|"r"|"w"
----@param dict_path string?
-function ScriptDictManager:init(db_mode, dict_path, origin_dict)
-  self.current_dict = Dict(db_mode, dict_path, origin_dict and origin_dict.current_dict)
-  self.dicts = {self.current_dict}
+---@param dicts Dict[]
+function ScriptDictManager:init(dicts)
+  self.dicts = dicts
+  self.current_dict = dicts[1]
   self.separation = {}
   self.to_update = {}
   self.abbre = false
@@ -2359,9 +2359,9 @@ end
 
 --- Chinese State ----------------------------------------------- {{{2
 
-function ChineseState:init(schema, db)
+function ChineseState:init(schema)
   local Manager = schema.enable_sentence and ScriptDictManager or DictManager
-  self.db = Manager(schema.db_mode, schema.db_path, db)
+  self.db = Manager({DictManagerFactory:create(schema.db_mode, schema.db_path)})
   self.max_code_len = schema.max_code_len or 0
   self.preedit_format = schema.preedit_format
 end
@@ -2647,7 +2647,7 @@ function Context:init(user_config)
   ChineseState:init(user_config.zh or {})
   EnglishState:init(user_config.en or {})
   MacroState:init(user_config.macros or {})
-  ReverseLookupState:init(user_config.reverse_lookup or {}, ChineseState.db)
+  ReverseLookupState:init(user_config.reverse_lookup or {})
 
   self.punc_state = {}
   self.punct = {  -- punct should include as much as keys
