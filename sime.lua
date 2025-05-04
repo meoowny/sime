@@ -1495,6 +1495,14 @@ function Dict:stepKey(state, byte)
   return self.key:step(state, byte)
 end
 
+function Dict:getFirstChild(state)
+  if state == nil or self.key:isSpare(state) then return nil end
+  while state and not self.key:isLeaf(state) do
+    state = self.key:getNextChild(state, true)
+  end
+  return state
+end
+
 function Dict:getValue(state)
   local id = self.key:getBase(state)
   if self:isReverseLookup() then
@@ -1513,7 +1521,7 @@ end
 
 -- TODO: 未处理反查码表，反查码表的权重信息待设计
 function Dict:getWeight(state)
-  state = self.key:getNextChild(state, true)
+  state = self:getFirstChild(state)
   local id = state and self.key:getBase(state)
   local weight_state = id and self.value:step(id, 9) -- '\t'
   -- TODO: 使用算法或其它方法调整该默认值
@@ -2021,25 +2029,23 @@ function ScriptDictManager:getFirstCandidate()
   local components = {}
   local node, current_tail
   for i, separation in ipairs(self.separation) do
-    if not node and #separation == 0 then break end
+    -- if not node and #separation == 0 then break end
     node = node or self.current_dict.INITIAL_KEY
     current_tail = current_tail or optimal_separation[cur_sep_idx]
 
     node = assert(self.current_dict:stepKey(node, separation[0]))
     if i == current_tail then
-      node = self.current_dict:stepKey(node, 9) -- '\t'
+      node = self.current_dict:getFirstChild(
+        self.current_dict:stepKey(node, 9) -- '\t'
+        or node
+      )
       if node then
-        node = assert(self.current_dict:stepKey(node, 0))
         table.insert(components, self.current_dict:getValue(node))
-      else
       end
       node = nil
       current_tail = nil
       cur_sep_idx = cur_sep_idx + 1
     end
-  end
-  if cur_sep_idx <= #optimal_separation then
-    print("=== TODO: handle tail syllables ===", #optimal_separation, cur_sep_idx, node)
   end
   return table.concat(components)
 end
