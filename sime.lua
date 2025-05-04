@@ -1541,7 +1541,8 @@ end
 ---@field opts table<string, any>
 ---@field origin_set KeyValueSet
 ---@field has_weights boolean
-local KeyValueSet = Class()
+---@field private K integer: static const
+local KeyValueSet = Class({ K = 65536 })
 
 function KeyValueSet:init(opts, origin_set)
   self.keys = {}
@@ -1648,14 +1649,13 @@ function KeyValueSet:load(filename, opts)
 end
 
 function KeyValueSet:push(key, value)
+  self.map[key] = self.map[key] or {}
   if not self.origin_set then
-    self.map[key] = self.map[key] or {}
     table.insert(self.map[key], value)
     table.insert(self.values, value)
   else
-    local reverse_keys = self.origin_set.reverse_map[value]
-    if not reverse_keys then return self end
-    self.map[key] = self.map[key] or {}
+    -- NOTE: pushLine 中已提前排除 origin_set 中不存在的 text(value)
+    local reverse_keys = assert(self.origin_set.reverse_map[value])
     for _, reverse_key in ipairs(reverse_keys) do
       table.insert(self.map[key], reverse_key)
       if self.opts.by_weight then
@@ -1692,7 +1692,7 @@ function KeyValueSet:handleWeight()
 
     print("total weights:", total_weight)
     for i, weight in pairs(self.weights) do
-      self.weights[i] = math.floor(-65536 * math.log((weight + 1) / total_weight, 2))
+      self.weights[i] = math.floor(-self.K * math.log((weight + 1) / total_weight, 2))
     end
     self.has_weights = true
   end
