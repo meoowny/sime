@@ -824,7 +824,6 @@ function Iterator:reroot(root_state)
 end
 function Iterator:move(byte, kept_root)
   self.ptr = 0
-  print(kept_root)
   if self.current_state == nil then return self end
   self.current_state = self.trie:step(self.current_state, byte) or kept_root
   self.root_state = self.current_state
@@ -1078,6 +1077,13 @@ end
 function Dict:stepKey(state, byte)
   return self.key:step(state, byte)
 end
+function Dict:getFirstChild(state)
+  if state == nil or self.key:isSpare(state) then return nil end
+  while state and not self.key:isLeaf(state) do
+    state = self.key:getNextChild(state, true)
+  end
+  return state
+end
 function Dict:getValue(state)
   local id = self.key:getBase(state)
   if self:isReverseLookup() then
@@ -1091,7 +1097,7 @@ function Dict:getReverseKey(state)
   return self.origin_dict.key:getValue(value_state)
 end
 function Dict:getWeight(state)
-  state = self.key:step(state, 1)
+  state = self:getFirstChild(state)
   local id = state and self.key:getBase(state)
   local weight_state = id and self.value:step(id, 9) -- '\t'
   return weight_state and assert(self.value:getBase(weight_state)) or 5000000
@@ -1469,16 +1475,16 @@ function ScriptDictManager:getFirstCandidate()
   local components = {}
   local node, current_tail
   for i, separation in ipairs(self.separation) do
-    if not node and #separation == 0 then break end
     node = node or self.current_dict.INITIAL_KEY
     current_tail = current_tail or optimal_separation[cur_sep_idx]
     node = assert(self.current_dict:stepKey(node, separation[0]))
     if i == current_tail then
-      node = self.current_dict:stepKey(node, 9) -- '\t'
+      node = self.current_dict:getFirstChild(
+        self.current_dict:stepKey(node, 9) -- '\t'
+        or node
+      )
       if node then
-        node = assert(self.current_dict:stepKey(node, 0))
         table.insert(components, self.current_dict:getValue(node))
-      else
       end
       node = nil
       current_tail = nil
