@@ -1102,7 +1102,7 @@ function Dict:getWeight(state)
   local weight_state = id and self.value:step(id, 9) -- '\t'
   return weight_state and assert(self.value:getBase(weight_state)) or 5000000
 end
-local KeyValueSet = Class()
+local KeyValueSet = Class({ K = 65536 })
 function KeyValueSet:init(opts, origin_set)
   self.keys = {}
   self.values = {}
@@ -1198,14 +1198,12 @@ function KeyValueSet:load(filename, opts)
   return self
 end
 function KeyValueSet:push(key, value)
+  self.map[key] = self.map[key] or {}
   if not self.origin_set then
-    self.map[key] = self.map[key] or {}
     table.insert(self.map[key], value)
     table.insert(self.values, value)
   else
-    local reverse_keys = self.origin_set.reverse_map[value]
-    if not reverse_keys then return self end
-    self.map[key] = self.map[key] or {}
+    local reverse_keys = assert(self.origin_set.reverse_map[value])
     for _, reverse_key in ipairs(reverse_keys) do
       table.insert(self.map[key], reverse_key)
       if self.opts.by_weight then
@@ -1240,7 +1238,7 @@ function KeyValueSet:handleWeight()
     end
     print("total weights:", total_weight)
     for i, weight in pairs(self.weights) do
-      self.weights[i] = math.floor(-65536 * math.log((weight + 1) / total_weight, 2))
+      self.weights[i] = math.floor(-self.K * math.log((weight + 1) / total_weight, 2))
     end
     self.has_weights = true
   end
@@ -1477,9 +1475,9 @@ function ScriptDictManager:getFirstCandidate()
   for i, separation in ipairs(self.separation) do
     node = node or self.current_dict.INITIAL_KEY
     current_tail = current_tail or optimal_separation[cur_sep_idx]
-    node = assert(self.current_dict:stepKey(node, separation[0]))
+    node = self.current_dict:stepKey(node, separation[0]) ---@type integer? 可能无匹配项（如 fi）
     if i == current_tail then
-      node = self.current_dict:getFirstChild(
+      node = node and self.current_dict:getFirstChild(
         self.current_dict:stepKey(node, 9) -- '\t'
         or node
       )
