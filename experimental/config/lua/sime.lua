@@ -1452,7 +1452,7 @@ function ScriptDictManager:getOptimalSeparation()
         if not optimal_tail[tail + 1] then
           optimal_tail[tail + 1] = {partial_weight, i}
           last_tail = math.max(last_tail or 0, tail + 1)
-        elseif partial_weight < optimal_tail[tail + 1][1] then
+        elseif partial_weight <= optimal_tail[tail + 1][1] then
           optimal_tail[tail + 1][1] = partial_weight
           optimal_tail[tail + 1][2] = i
         end

@@ -2001,7 +2001,8 @@ function ScriptDictManager:getOptimalSeparation()
         if not optimal_tail[tail + 1] then
           optimal_tail[tail + 1] = {partial_weight, i}
           last_tail = math.max(last_tail or 0, tail + 1)
-        elseif partial_weight < optimal_tail[tail + 1][1] then
+        elseif partial_weight <= optimal_tail[tail + 1][1] then
+          -- NOTE: 使用小于还是使用小于等于完全取决于这里希望靠前词组更短还是更长
           optimal_tail[tail + 1][1] = partial_weight
           optimal_tail[tail + 1][2] = i
         end
