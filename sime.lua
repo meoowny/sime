@@ -2033,9 +2033,9 @@ function ScriptDictManager:getFirstCandidate()
     node = node or self.current_dict.INITIAL_KEY
     current_tail = current_tail or optimal_separation[cur_sep_idx]
 
-    node = assert(self.current_dict:stepKey(node, separation[0]))
+    node = self.current_dict:stepKey(node, separation[0]) ---@type integer? 可能无匹配项（如 fi）
     if i == current_tail then
-      node = self.current_dict:getFirstChild(
+      node = node and self.current_dict:getFirstChild(
         self.current_dict:stepKey(node, 9) -- '\t'
         or node
       )
