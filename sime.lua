@@ -1808,6 +1808,8 @@ end
 local DictManagerFactory = Class({ dict_pool = {}, dict_ref_counters = {} })
 
 function DictManagerFactory:create(db_mode, dict_path)
+  -- TODO: 暂时不能选择不加载反查码表
+  if not (db_mode and dict_path) then return end
   local file = assert(io.open(dict_path, "rb") or io.tmpfile(), "Cannot open tmpfile")
   -- 读取文件头，获取哈希
   ---@type DictMetaInfo
