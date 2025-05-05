@@ -158,7 +158,7 @@ new_work(function()
           dt.xform("in$", "B"),
           dt.xform("in ", "B "),
           dt.xlit("QWRTYUIOPSDFGHJKLZXCVBNM", "qwrtyuiopsdfghjklzxcvbnm"),
-          dt.xform(" ", ""),
+          dt.xform(" ", ""),  -- TODO: delimiter
         }
       }
     }
