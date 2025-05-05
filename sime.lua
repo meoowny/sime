@@ -1996,7 +1996,6 @@ function ScriptDictManager:getOptimalSeparation()
       for _, pair in ipairs(separation) do
         -- NOTE: Magic number TODO: use Constants
         local tail, state = pair[1], pair[2]
-        -- TODO: for not self.abbre, seek for leaf
         local weight = self.current_dict:getWeight(state)
         local partial_weight = weight + optimal_tail[i][1]
         -- 更新相关终点的起始权重与对应的音节段起点
