@@ -386,6 +386,28 @@ function XXH64:finish()
   return acc:xorRshift(33):mul(PRIME64_2):xorRshift(29):mul(PRIME64_3):xorRshift(32)
 end
 
+--- Character Matcher ------------------------------------------- {{{2
+
+---@class Matcher
+---@field private alphabet integer[]
+local Matcher = Class()
+
+function Matcher:init(alphabet)
+  self.alphabet = {}
+  for i = 0, 256 / 32 - 1 do
+    self.alphabet[i] = 0
+  end
+  for _, byte in ipairs{ alphabet:byte(1, -1) } do
+    self.alphabet[rshift(byte, 5)] = bor(self.alphabet[rshift(byte, 5)], lshift(1, byte % 32))
+  end
+end
+
+function Matcher:match(char)
+  local byte = char:byte(1)
+  return band(self.alphabet[rshift(byte, 5)], lshift(1, byte % 32)) ~= 0
+  -- return self.alphabet[char / 32] & (1 << (char % 32))
+end
+
 --- Miscellaneous ----------------------------------------------- {{{2
 
 -- TODO: 一个简单的冒泡排序，待替换为更好的稳定排序
@@ -2232,6 +2254,7 @@ end
 ---@class State
 ---@field private db DictManager?
 ---@field private preedit_format (fun(string): string)[]?
+---@field private alphabet Matcher
 local State = Class()
 
 function State:getProcessor(input) _ = input end
@@ -2266,15 +2289,15 @@ local EmptyState = Class({}, State)
 ---@class ChineseState: State
 ---@field private db DictManager
 ---@field private max_code_len integer
-local ChineseState = Class({}, State)
+local ChineseState = Class({ alphabet = Matcher('abcdefghijklmnopqrstuvwxy') }, State)
 ---@class MacroState: State
 ---@field private db MacroDict
 local MacroState = Class({}, State)
 ---@class NumberState: State
-local NumberState = Class({}, State)
+local NumberState = Class({ alphabet = Matcher('0123456789.:') }, State)
 ---@class EnglishState: ChineseState
 ---@field private db DictManager
-local EnglishState = Class({}, ChineseState)
+local EnglishState = Class({ alphabet = Matcher("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/'._-") }, ChineseState)
 ---@class ReverseLookupState: ChineseState
 ---@field private db DictManager
 local ReverseLookupState = Class({}, ChineseState)
@@ -2368,14 +2391,14 @@ function ChineseState:init(schema)
 end
 
 function ChineseState:getProcessor(input)
-  if input >= '0' and input <= '9' then return { 'select', params = { id = input - '0' } }
+  if self.alphabet:match(input) then return { 'letter' }
+  elseif input >= '0' and input <= '9' then return { 'select', params = { id = input - '0' } }
   elseif input == ' ' then return { 'select' }
   elseif input == ';' then return { 'select', params = { id = 2 } }
   elseif input == '\'' then return { 'select', params = { id = 3 } }
   elseif input == KeyCode.Tab then return { 'select', params = { id = 4 } }
   elseif input == '[' then return { 'page', params = { is_up = false } }
   elseif input == ']' then return { 'page', params = { is_up = true } }
-  elseif input >= 'a' and input <= 'z' then return { 'letter' }
     -- 含大写字母
   elseif input >= '!' and input <= '~' then return { 'redirect' }
   end
@@ -2477,7 +2500,7 @@ end
 --- Number State ------------------------------------------------ {{{2
 
 function NumberState:getProcessor(input)
-  if input >= '0' and input <= '9' or input == '.' or input == ':' then return { 'number' }
+  if self.alphabet:match(input) then return { 'number' }
   elseif input == ' ' then return { 'enter' }
   end
 end
@@ -2495,19 +2518,7 @@ end
 
 --- English State ----------------------------------------------- {{{2
 
--- 复用 init letter select redirect page
-function EnglishState:getProcessor(input)
-  if input >= '0' and input <= '9' or input >= 'a' and input <= 'z'
-    or input >= 'A' and input <= 'Z' or input == '\'' or input == '-'
-    or input == '/' or input == '.' or input == '_' then return { 'letter' }
-  elseif input == ' ' then return { 'select' }
-  elseif input == ';' then return { 'select', params = { id = 2 } }
-  elseif input == '[' then return { 'page', params = { is_up = false } }
-  elseif input == ']' then return { 'page', params = { is_up = true } }
-  elseif input >= '!' and input <= '~' then return { 'redirect' }
-  end
-end
-
+-- 复用 init letter select redirect page getProcessor
 function EnglishState:refineCandidate(ctx, input)
   self.db:refineCandidate(ctx, input:lower():byte(1))
 end
