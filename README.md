@@ -5,6 +5,8 @@ A simple input method with datrie based on file IO, instead of loading into memo
 四个大方向：
 - 拼音输入法
 - 多词典扩展管理
+    - 用户造词
+    - 细胞词库
 - 词典头部字节码
 - 状态机架构重构
 
@@ -17,7 +19,7 @@ A simple input method with datrie based on file IO, instead of loading into memo
 （多线程异步模型下，各状态在一子线程中运行，无任务时由一个接收函数阻塞，收到任务开始工作）
 解耦时需要为 Menu/Context 添加一个 current_char 字段用于简化 refine 操作
 
-- [x] 码表反查
+- [x] 码表反查（rime 的反查是基于简单的码表匹配的？）
     - [x] 编码提示
 - [ ] 可选符号
 - [ ] 用户造词（添加一个 UserDB 的支持，rime 使用 LevelDB，但为了无依赖可以暂时考虑使用当前的 Trie 树）
