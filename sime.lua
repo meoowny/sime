@@ -2388,6 +2388,7 @@ function ChineseState:init(schema)
   self.db = Manager({DictManagerFactory:create(schema.db_mode, schema.db_path)})
   self.max_code_len = schema.max_code_len or 0
   self.preedit_format = schema.preedit_format
+  self.alphabet = schema.alphabet or self.alphabet
 end
 
 function ChineseState:getProcessor(input)
