@@ -268,6 +268,20 @@ function XXH64:finish()
   end
   return acc:xorRshift(33):mul(PRIME64_2):xorRshift(29):mul(PRIME64_3):xorRshift(32)
 end
+local Matcher = Class()
+function Matcher:init(alphabet)
+  self.alphabet = {}
+  for i = 0, 256 / 32 - 1 do
+    self.alphabet[i] = 0
+  end
+  for _, byte in ipairs{ alphabet:byte(1, -1) } do
+    self.alphabet[rshift(byte, 5)] = bor(self.alphabet[rshift(byte, 5)], lshift(1, byte % 32))
+  end
+end
+function Matcher:match(char)
+  local byte = char:byte(1)
+  return band(self.alphabet[rshift(byte, 5)], lshift(1, byte % 32)) ~= 0
+end
 local function stableSort(tbl, cmp)
   local len = #tbl
   for i = len, 1, -1 do
@@ -1333,6 +1347,7 @@ function DictTools.erase(pattern)
 end
 local DictManagerFactory = Class({ dict_pool = {}, dict_ref_counters = {} })
 function DictManagerFactory:create(db_mode, dict_path)
+  if not (db_mode and dict_path) then return end
   local file = assert(io.open(dict_path, "rb") or io.tmpfile(), "Cannot open tmpfile")
   local meta_info = DictMetaInfo(file:read((HEADER_SIZE + 2) * 4))
   file:close()
@@ -1553,13 +1568,13 @@ function MacroDict:init(macros)
   self.anchor, self.hijack = 1, true
 end
 function MacroDict:renewCandidate(ctx, input)
-  ctx.menu.display = {}
+  ctx.composition.display = {}
   local cmd, args = parseMacroCommand(input)
   local macros = self.macros[cmd]
   if macros then
     self.hijack = false
     for i, macro in ipairs(macros) do
-      ctx.menu.display[i] = macro:display(ctx, args)
+      ctx.composition.display[i] = macro:display(ctx, args)
       self.hijack = macro.hijack or self.hijack
     end
     self.command = { macros = macros, args = args }
@@ -1609,7 +1624,7 @@ function EvalMacro:display(_, args)
   end)
 end
 function EvalMacro:trigger(ctx, args)
-  ctx.menu.output = tostring(self.expr(args))
+  ctx.composition.output = tostring(self.expr(args))
   return true
 end
 local State = Class()
@@ -1617,7 +1632,7 @@ function State:getProcessor(input) _ = input end
 function State:get_ascii_composer(ctx, input)
   if input == KeyCode.Shift then return { 'toggle' }
   elseif ctx.switches.ascii_mode then return { 'normalProcess' }
-  elseif not ctx.menu.is_composing then
+  elseif not ctx.composition.is_composing then
     if input >= '0' and input <= '9' then return { 'number' }
     elseif input == 'z' then return { 'lookup' }
     elseif input >= 'a' and input <= 'z' then return { 'letter' }
@@ -1638,23 +1653,23 @@ function State:process(ctx, input)
   return f(self, ctx, func.params or input)
 end
 local EmptyState = Class({}, State)
-local ChineseState = Class({}, State)
+local ChineseState = Class({ alphabet = Matcher('abcdefghijklmnopqrstuvwxy') }, State)
 local MacroState = Class({}, State)
-local NumberState = Class({}, State)
-local EnglishState = Class({}, ChineseState)
+local NumberState = Class({ alphabet = Matcher('0123456789.:') }, State)
+local EnglishState = Class({ alphabet = Matcher("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/'._-") }, ChineseState)
 local ReverseLookupState = Class({}, ChineseState)
 function State:loadCandidate(ctx)
   if self.db then
-    self.db:renewCandidate(ctx, ctx.menu.input)
+    self.db:renewCandidate(ctx, ctx.composition.input)
   end
 end
 function State:normalProcess(ctx, input)
-  ctx.menu.output = nil
+  ctx.composition.output = nil
   return self:clear(ctx, input)
 end
 function State:clear(ctx, _)
-  ctx.menu.confirm = true
-  ctx.menu:reset()
+  ctx.composition.confirm = true
+  ctx.composition:reset()
   if self.db then self.db:reset() end
   return EmptyState
 end
@@ -1663,23 +1678,23 @@ function State:toggle(ctx, input)
   return self:clear(ctx, input)
 end
 function State:backspace(ctx, input)
-  if ctx.menu:backspace() then
+  if ctx.composition:backspace() then
     self:loadCandidate(ctx)
     return self
   else return self:clear(ctx, input)
   end
 end
 function State:navigate(ctx, input)
-  ctx.menu:navigate(ctx, input and input.is_forward, self.db)
+  ctx.composition:navigate(ctx, input and input.is_forward, self.db)
   return self
 end
 function State:enter(ctx, input)
-  ctx.menu.output = ctx.menu.input
+  ctx.composition.output = ctx.composition.input
   return self:clear(ctx, input)
 end
 function State:punct(ctx, input)
   local punct = ctx.punct
-  ctx.menu.confirm = true
+  ctx.composition.confirm = true
   if ctx.switches.ascii_punct then
     ctx:appendOutput(input)
   elseif type(punct[input]) == 'table' then
@@ -1711,16 +1726,17 @@ function ChineseState:init(schema)
   self.db = Manager({DictManagerFactory:create(schema.db_mode, schema.db_path)})
   self.max_code_len = schema.max_code_len or 0
   self.preedit_format = schema.preedit_format
+  self.alphabet = schema.alphabet or self.alphabet
 end
 function ChineseState:getProcessor(input)
-  if input >= '0' and input <= '9' then return { 'select', params = { id = input - '0' } }
+  if self.alphabet:match(input) then return { 'letter' }
+  elseif input >= '0' and input <= '9' then return { 'select', params = { id = input - '0' } }
   elseif input == ' ' then return { 'select' }
   elseif input == ';' then return { 'select', params = { id = 2 } }
   elseif input == '\'' then return { 'select', params = { id = 3 } }
   elseif input == KeyCode.Tab then return { 'select', params = { id = 4 } }
   elseif input == '[' then return { 'page', params = { is_up = false } }
   elseif input == ']' then return { 'page', params = { is_up = true } }
-  elseif input >= 'a' and input <= 'z' then return { 'letter' }
   elseif input >= '!' and input <= '~' then return { 'redirect' }
   end
 end
@@ -1728,18 +1744,18 @@ function ChineseState:refineCandidate(ctx, input)
   self.db:refineCandidate(ctx, input:byte(1))
 end
 function ChineseState:letter(ctx, input)
-  local menu = ctx.menu
-  if self.max_code_len > 0 and #menu.input >= self.max_code_len then
+  local composition = ctx.composition
+  if self.max_code_len > 0 and #composition.input >= self.max_code_len then
     self:select(ctx, { keep = true })
   end
-  menu.preedit_format = self.preedit_format or {}
-  menu.page_offset = 0
-  menu.selected_candidate = 1
-  menu:pushInput(input)
-  if menu.is_composing then self:refineCandidate(ctx, input)
+  composition.preedit_format = self.preedit_format or {}
+  composition.page_offset = 0
+  composition.selected_candidate = 1
+  composition:pushInput(input)
+  if composition.is_composing then self:refineCandidate(ctx, input)
   else self:loadCandidate(ctx)
   end
-  menu.is_composing = true
+  composition.is_composing = true
   return self
 end
 function ChineseState:redirect(ctx, input)
@@ -1747,18 +1763,18 @@ function ChineseState:redirect(ctx, input)
   return EmptyState:process(ctx, input)
 end
 function ChineseState:select(ctx, input)
-  local selected_cand = ctx.menu:getCandidate(input and input.id)
+  local selected_cand = ctx.composition:getCandidate(input and input.id)
   if selected_cand == nil then
     if ctx.switches.ignore_mismatch then selected_cand = NewCandidate("")
     elseif input and input.keep then return self
-    else selected_cand = NewCandidate(ctx.menu.input)
+    else selected_cand = NewCandidate(ctx.composition.input)
     end
   end
   ctx:appendOutput(selected_cand:getText())
   return self:clear(ctx, input)
 end
 function ChineseState:page(ctx, input)
-  ctx.menu:page(self.db, ctx, not input or input.is_up)
+  ctx.composition:page(self.db, ctx, not input or input.is_up)
   return self
 end
 function MacroState:init(macros_set)
@@ -1772,70 +1788,59 @@ function MacroState:getProcessor(input)
   end
 end
 function MacroState:slash(ctx, input)
-  if ctx.menu.input == '/' or not self.db.hijack then
+  if ctx.composition.input == '/' or not self.db.hijack then
     self:clear(ctx, input)
     return State:punct(ctx, input)
   else return self:letter(ctx, input) -- 含初始输入的情况，即输入为空
   end
 end
 function MacroState:letter(ctx, input)
-  ctx.menu:pushInput(input)
-  ctx.menu.is_composing = true
+  ctx.composition:pushInput(input)
+  ctx.composition.is_composing = true
   self:loadCandidate(ctx)
   return MacroState
 end
 function MacroState:confirm(ctx, input)
-  local id = input and input.id or ctx.menu.selected_candidate
-  local command = ctx.menu:getCandidate(input and input.id)
+  local id = input and input.id or ctx.composition.selected_candidate
+  local command = ctx.composition:getCandidate(input and input.id)
   if command then
     command = command.text
     if command:trigger(ctx, self.db.command.args) then
       return self:clear(ctx, input)
     else
-      ctx.menu.display[id] = command:display(ctx, self.db.command.args)
+      ctx.composition.display[id] = command:display(ctx, self.db.command.args)
     end
   elseif not ctx.switches.ignore_mismatch then
-    ctx:appendOutput(ctx.menu.input)
+    ctx:appendOutput(ctx.composition.input)
     return self:clear(ctx, input)
   end
   return MacroState
 end
 function NumberState:getProcessor(input)
-  if input >= '0' and input <= '9' or input == '.' or input == ':' then return { 'number' }
+  if self.alphabet:match(input) then return { 'number' }
   elseif input == ' ' then return { 'enter' }
   end
 end
 function NumberState:number(ctx, input)
-  ctx.menu:pushInput(input)
-  ctx.menu.is_composing = true
+  ctx.composition:pushInput(input)
+  ctx.composition.is_composing = true
   return NumberState
 end
 function NumberState:normalProcess(ctx, input)
   self:enter(ctx, input)
   return EmptyState:process(ctx, input)
 end
-function EnglishState:getProcessor(input)
-  if input >= '0' and input <= '9' or input >= 'a' and input <= 'z'
-    or input >= 'A' and input <= 'Z' or input == '\'' or input == '-'
-    or input == '/' or input == '.' or input == '_' then return { 'letter' }
-  elseif input == ' ' then return { 'select' }
-  elseif input == ';' then return { 'select', params = { id = 2 } }
-  elseif input == '[' then return { 'page', params = { is_up = false } }
-  elseif input == ']' then return { 'page', params = { is_up = true } }
-  elseif input >= '!' and input <= '~' then return { 'redirect' }
-  end
-end
 function EnglishState:refineCandidate(ctx, input)
   self.db:refineCandidate(ctx, input:lower():byte(1))
 end
 function EnglishState:loadCandidate(ctx)
-  self.db:renewCandidate(ctx, ctx.menu.input:lower())
+  self.db:renewCandidate(ctx, ctx.composition.input:lower())
 end
 function ReverseLookupState:loadCandidate(ctx)
-  self.db:renewCandidate(ctx, ctx.menu.input:sub(2))
+  self.db:renewCandidate(ctx, ctx.composition.input:sub(2))
 end
-local Menu = Class()
-function Menu:init()
+local Composition = Class()
+function Composition:init()
   self.input = ''
   self.is_composing = false
   self.selected_candidate = 1
@@ -1845,32 +1850,32 @@ function Menu:init()
   self.page_offset = 0
   self.preedit_format = {}
 end
-function Menu:resetOutput()
+function Composition:resetOutput()
   self.output, self.confirm = '', false
 end
-function Menu:reset()
+function Composition:reset()
   self.input, self.is_composing, self.selected_candidate = '', false, 1
   self.page_offset = 0
   self.preedit_format = {}
   for k = 1, #self.display do self.display[k] = nil end
 end
-function Menu:pushInput(input)
+function Composition:pushInput(input)
   self.input = self.input .. input
 end
-function Menu:getSelectedCandidateId()
+function Composition:getSelectedCandidateId()
   return self.selected_candidate > #self.display and #self.display or self.selected_candidate
 end
-function Menu:getInput()
+function Composition:getInput()
   local input = self.input
   for _, algebra in ipairs(self.preedit_format) do
     input = algebra(input)
   end
   return input
 end
-function Menu:getCandidate(idx)
+function Composition:getCandidate(idx)
   return not idx and self.display[self:getSelectedCandidateId()] or self.display[idx]
 end
-function Menu:backspace()
+function Composition:backspace()
   if #self.input > 1 then
     self.page_offset = 0
     self.input = self.input:sub(1, -2)
@@ -1879,7 +1884,7 @@ function Menu:backspace()
   end
   return false
 end
-function Menu:navigate(ctx, is_forward, dict)
+function Composition:navigate(ctx, is_forward, dict)
   local display_len = #self.display
   if is_forward then
     if self.selected_candidate < display_len then
@@ -1901,7 +1906,7 @@ function Menu:navigate(ctx, is_forward, dict)
     end
   end
 end
-function Menu:page(dict, ctx, is_up)
+function Composition:page(dict, ctx, is_up)
   if is_up and dict:isCandidateAvailable() then
     self.page_offset = self.page_offset + ctx.page_size
     ctx:loadCandidate(dict)
@@ -1951,19 +1956,19 @@ function Context:init(user_config)
   end
   self.toggle_event = user_config and user_config.toggle_event or {}
   self.page_size = user_config and user_config.page_size or 5
-  self.menu = Menu()
+  self.composition = Composition()
 end
 function Context:loadCandidate(dict)
   local getValue = dict:valueGetter()
   local getText = function(cand)
     return getValue(cand.text)
   end
-  self.menu.display = {}
+  self.composition.display = {}
   for i = 1, self.page_size do
     local state = dict:getNextCandidate()
     if state == nil then break end
     local comment = dict:getCurrentComment()
-    self.menu.display[i] = NewCandidate(state, comment, getText)
+    self.composition.display[i] = NewCandidate(state, comment, getText)
   end
 end
 function Context:toggle()
@@ -1971,7 +1976,7 @@ function Context:toggle()
   for _, event in ipairs(self.toggle_event) do event() end
 end
 function Context:appendOutput(output)
-  self.menu.output = self.menu.output .. output
+  self.composition.output = self.composition.output .. output
 end
 function Context:close()
   ReverseLookupState.db:close()
@@ -1987,13 +1992,13 @@ function Engine:close()
   self.context:close()
 end
 function Engine:processKey(input)
-  self.context.menu:resetOutput()
+  self.context.composition:resetOutput()
   self.state = self.state:process(self.context, input)
 end
-function Engine:getMenu()
-  return self.context.menu
+function Engine:getContext()
+  return self.context.composition
 end
-function Engine:getStatus()
+function Engine:getMode()
   return self.context.switches.ascii_mode and "En" or "中"
 end
 function Engine.newWord(key, value)
@@ -2011,14 +2016,14 @@ if vim.uv.thread_getname(vim.uv.thread_self()) == 'nvim' and (arg[1] or not vim.
       reverse_lookup = {db_path = arg[5] or "db/py.bin", db_mode="f"},
       switches = {ascii_mode = false},
     })
-    local menu, result = im:getMenu(), ""
+    local composition, result = im:getContext(), ""
     for ch in arg[2]:gmatch(".") do
       im:processKey(ch)
-      if menu.confirm then
-        result = result .. (menu.output or ch)
+      if composition.confirm then
+        result = result .. (composition.output or ch)
       end
     end
-    local display = menu.display
+    local display = composition.display
     if #display == 0 then print(result) end
     for _, cand in ipairs(display) do
       print(result .. cand:getText())
@@ -2100,12 +2105,12 @@ local function get_cmdline_pos()
   local cmdline_width = vim.fn.strdisplaywidth(cmdline) + 1
   return math.ceil(cmdline_width / columns), cmdline_width % columns
 end
-local function set_candidates_win(menu)
-  if menu.is_composing then
-    local input = menu:getInput()
+local function set_candidates_win(composition)
+  if composition.is_composing then
+    local input = composition:getInput()
     buf_config.width = #input
-    local selected_candidate = menu:getSelectedCandidateId()
-    local lines = vim.iter(menu.display):enumerate():map(function (i, v)
+    local selected_candidate = composition:getSelectedCandidateId()
+    local lines = vim.iter(composition.display):enumerate():map(function (i, v)
       local text = (selected_candidate == i and "%d. [%s]" or "%d. %s"):format(i, v:getText())
       local comment = v.comment and (" <%s>"):format(v.comment) or ""
       local cand = text .. comment
@@ -2146,40 +2151,40 @@ local function set_candidates_win(menu)
     M.win_id = 0
   end
 end
-local function get_virt_text(menu)
-  local cand = menu:getCandidate()
+local function get_virt_text(composition)
+  local cand = composition:getCandidate()
   return cand and (cand:getText() .. (cand.comment and ("[%s]"):format(cand.comment) or ""))
 end
-local function get_preedit_info(menu)
+local function get_preedit_info(composition)
   local block_icon = "■"
-  local len = #menu.display
+  local len = #composition.display
   if len < 1 then
     return {{block_icon:rep(3), "DiagnosticVirtualTextError"}}
   elseif len == 1 then
     return {{block_icon, "DiagnosticVirtualTextOk"}}
   else
-    local selected_candidate = menu:getSelectedCandidateId()
+    local selected_candidate = composition:getSelectedCandidateId()
     return {{block_icon:rep(selected_candidate - 1), "DiagnosticVirtualTextWarn"},
       {block_icon, "DiagnosticVirtualTextOk"},
       {block_icon:rep(len - selected_candidate), "DiagnosticVirtualTextWarn"}}
   end
 end
-local function set_preedit_extmark(menu, opts)
-  if menu.is_composing then
+local function set_preedit_extmark(composition, opts)
+  if composition.is_composing then
     local virt_text = {}
-    local input = menu:getInput()
+    local input = composition:getInput()
     if opts.preedit_type == "preview" then
-      virt_text = {{get_virt_text(menu) or input, "Comment"}}
+      virt_text = {{get_virt_text(composition) or input, "Comment"}}
     elseif opts.preedit_type == "preview_all" then -- TODO:
     elseif opts.preedit_type == "both" then
-      virt_text = {{input, "Comment"}, {'(', "Comment"}, {get_virt_text(menu) or '', "Comment"}, {')', "Comment"}}
+      virt_text = {{input, "Comment"}, {'(', "Comment"}, {get_virt_text(composition) or '', "Comment"}, {')', "Comment"}}
     elseif opts.preedit_type == "composition" then
       virt_text = {{input, "Comment"}}
     else -- if preedit_style == "none" --> virt_text = {}
     end
     table.insert(virt_text, 1, {" ", "Normal"})
     if opts.show_preedit_info then
-      vim.list_extend(virt_text, get_preedit_info(menu))
+      vim.list_extend(virt_text, get_preedit_info(composition))
     end
     local pos = vim.api.nvim_win_get_cursor(0)
     local ns = vim.api.nvim_create_namespace("sime")
@@ -2196,24 +2201,24 @@ local function handler(im, input, keycode)
   local ch = keycode or input
   return function()
     im:processKey(ch)
-    local menu = im:getMenu()
+    local composition = im:getContext()
     vim.schedule(function()
       if config.style.show_candidates then
-        set_candidates_win(menu)
+        set_candidates_win(composition)
       end
       if config.style.preedit_type then
-        set_preedit_extmark(menu, config.style)
+        set_preedit_extmark(composition, config.style)
       end
     end)
-    if menu.confirm then
-      local is_termcode = not menu.output and input:match("^<")
-      local output = menu.output or is_termcode and vim.api.nvim_replace_termcodes(input, true, false, true) or input
+    if composition.confirm then
+      local is_termcode = not composition.output and input:match("^<")
+      local output = composition.output or is_termcode and vim.api.nvim_replace_termcodes(input, true, false, true) or input
       vim.api.nvim_feedkeys(output, vim.fn.mode(), not is_termcode)
     end
   end
 end
-function M.status()
-  return M.im and M.im:getStatus() or '><'
+function M.mode()
+  return M.im and M.im:getMode() or '><'
 end
 function M.toggle()
   if M.im then M.im:processKey(KeyCode.Shift) end
