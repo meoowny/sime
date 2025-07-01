@@ -553,7 +553,7 @@ H.default_content_active = function()
   local fileinfo      = MiniStatusline.section_fileinfo({ trunc_width = 120 })
   local location      = MiniStatusline.section_location({ trunc_width = 75 })
   local search        = MiniStatusline.section_searchcount({ trunc_width = 75 })
-  local imstatus      = "{" .. require("sime").status() .. "}"
+  local imstatus      = "{" .. require("sime").mode() .. "}"
   H.use_icons = nil
 
   -- Usage of `MiniStatusline.combine_groups()` ensures highlighting and

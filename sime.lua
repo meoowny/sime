@@ -2150,7 +2150,7 @@ function MacroDict:init(macros)
 end
 
 function MacroDict:renewCandidate(ctx, input)
-  ctx.menu.display = {}
+  ctx.composition.display = {}
   local cmd, args = parseMacroCommand(input)
 
   local macros = self.macros[cmd]
@@ -2158,7 +2158,7 @@ function MacroDict:renewCandidate(ctx, input)
     -- TODO: 待调整为复用 Context 的逻辑
     self.hijack = false
     for i, macro in ipairs(macros) do
-      ctx.menu.display[i] = macro:display(ctx, args)
+      ctx.composition.display[i] = macro:display(ctx, args)
       self.hijack = macro.hijack or self.hijack
     end
     self.command = { macros = macros, args = args }
@@ -2245,7 +2245,7 @@ end
 function EvalMacro:trigger(ctx, args)
   -- TODO: 当前使用方案的 eval 宏支持配置显示与结果计算分离
   -- 如果 expr 为 table 则在 display 与 trigger 阶段调用不同的函数
-  ctx.menu.output = tostring(self.expr(args))
+  ctx.composition.output = tostring(self.expr(args))
   return true
 end
 
@@ -2261,7 +2261,7 @@ function State:getProcessor(input) _ = input end
 function State:get_ascii_composer(ctx, input)
   if input == KeyCode.Shift then return { 'toggle' }
   elseif ctx.switches.ascii_mode then return { 'normalProcess' }
-  elseif not ctx.menu.is_composing then
+  elseif not ctx.composition.is_composing then
     -- INFO: 必为空状态
     if input >= '0' and input <= '9' then return { 'number' }
     elseif input == 'z' then return { 'lookup' }
@@ -2304,7 +2304,7 @@ local ReverseLookupState = Class({}, ChineseState)
 
 function State:loadCandidate(ctx)
   if self.db then
-    self.db:renewCandidate(ctx, ctx.menu.input)
+    self.db:renewCandidate(ctx, ctx.composition.input)
   end
 end
 
@@ -2312,13 +2312,13 @@ end
 -- 可见字符（不含空格）除了数字模式可能不处理，其他模式都会处理掉
 -- 因此该函数仅用于处理不可见字符，但本意是用于处理输入法不处理的按键的
 function State:normalProcess(ctx, input)
-  ctx.menu.output = nil
+  ctx.composition.output = nil
   return self:clear(ctx, input)
 end
 
 function State:clear(ctx, _)
-  ctx.menu.confirm = true
-  ctx.menu:reset()
+  ctx.composition.confirm = true
+  ctx.composition:reset()
   if self.db then self.db:reset() end
   return EmptyState
 end
@@ -2329,7 +2329,7 @@ function State:toggle(ctx, input)
 end
 
 function State:backspace(ctx, input)
-  if ctx.menu:backspace() then
+  if ctx.composition:backspace() then
     -- TODO: 可优化，使用迭代器时通过 check 回溯即可
     self:loadCandidate(ctx)
     return self
@@ -2338,18 +2338,18 @@ function State:backspace(ctx, input)
 end
 
 function State:navigate(ctx, input)
-  ctx.menu:navigate(ctx, input and input.is_forward, self.db)
+  ctx.composition:navigate(ctx, input and input.is_forward, self.db)
   return self
 end
 
 function State:enter(ctx, input)
-  ctx.menu.output = ctx.menu.input
+  ctx.composition.output = ctx.composition.input
   return self:clear(ctx, input)
 end
 
 function State:punct(ctx, input)
   local punct = ctx.punct
-  ctx.menu.confirm = true
+  ctx.composition.confirm = true
 
   if ctx.switches.ascii_punct then
     ctx:appendOutput(input)
@@ -2410,19 +2410,19 @@ function ChineseState:refineCandidate(ctx, input)
 end
 
 function ChineseState:letter(ctx, input)
-  local menu = ctx.menu
-  if self.max_code_len > 0 and #menu.input >= self.max_code_len then
+  local composition = ctx.composition
+  if self.max_code_len > 0 and #composition.input >= self.max_code_len then
     self:select(ctx, { keep = true })
   end
 
-  menu.preedit_format = self.preedit_format or {}
-  menu.page_offset = 0
-  menu.selected_candidate = 1
-  menu:pushInput(input)
-  if menu.is_composing then self:refineCandidate(ctx, input)
+  composition.preedit_format = self.preedit_format or {}
+  composition.page_offset = 0
+  composition.selected_candidate = 1
+  composition:pushInput(input)
+  if composition.is_composing then self:refineCandidate(ctx, input)
   else self:loadCandidate(ctx)
   end
-  menu.is_composing = true
+  composition.is_composing = true
   return self
 end
 
@@ -2432,12 +2432,12 @@ function ChineseState:redirect(ctx, input)
 end
 
 function ChineseState:select(ctx, input)
-  local selected_cand = ctx.menu:getCandidate(input and input.id)
+  local selected_cand = ctx.composition:getCandidate(input and input.id)
   -- 无可选项时使键失效
   if selected_cand == nil then
     if ctx.switches.ignore_mismatch then selected_cand = NewCandidate("")
     elseif input and input.keep then return self
-    else selected_cand = NewCandidate(ctx.menu.input)
+    else selected_cand = NewCandidate(ctx.composition.input)
     end
   end
   ctx:appendOutput(selected_cand:getText())
@@ -2445,7 +2445,7 @@ function ChineseState:select(ctx, input)
 end
 
 function ChineseState:page(ctx, input)
-  ctx.menu:page(self.db, ctx, not input or input.is_up)
+  ctx.composition:page(self.db, ctx, not input or input.is_up)
   return self
 end
 
@@ -2465,7 +2465,7 @@ function MacroState:getProcessor(input)
 end
 
 function MacroState:slash(ctx, input)
-  if ctx.menu.input == '/' or not self.db.hijack then
+  if ctx.composition.input == '/' or not self.db.hijack then
     -- self:enter(ctx, input)
     self:clear(ctx, input)
     return State:punct(ctx, input)
@@ -2474,25 +2474,25 @@ function MacroState:slash(ctx, input)
 end
 
 function MacroState:letter(ctx, input)
-  ctx.menu:pushInput(input)
-  ctx.menu.is_composing = true
+  ctx.composition:pushInput(input)
+  ctx.composition.is_composing = true
   self:loadCandidate(ctx)
   return MacroState
 end
 
 function MacroState:confirm(ctx, input)
-  local id = input and input.id or ctx.menu.selected_candidate
-  local command = ctx.menu:getCandidate(input and input.id)
+  local id = input and input.id or ctx.composition.selected_candidate
+  local command = ctx.composition:getCandidate(input and input.id)
   if command then
     command = command.text
     if command:trigger(ctx, self.db.command.args) then
       return self:clear(ctx, input)
     else
       -- TODO: 为 candidate 添加 getComment 方法
-      ctx.menu.display[id] = command:display(ctx, self.db.command.args)
+      ctx.composition.display[id] = command:display(ctx, self.db.command.args)
     end
   elseif not ctx.switches.ignore_mismatch then
-    ctx:appendOutput(ctx.menu.input)
+    ctx:appendOutput(ctx.composition.input)
     return self:clear(ctx, input)
   end
   return MacroState
@@ -2507,8 +2507,8 @@ function NumberState:getProcessor(input)
 end
 
 function NumberState:number(ctx, input)
-  ctx.menu:pushInput(input)
-  ctx.menu.is_composing = true
+  ctx.composition:pushInput(input)
+  ctx.composition.is_composing = true
   return NumberState
 end
 
@@ -2525,18 +2525,18 @@ function EnglishState:refineCandidate(ctx, input)
 end
 
 function EnglishState:loadCandidate(ctx)
-  self.db:renewCandidate(ctx, ctx.menu.input:lower())
+  self.db:renewCandidate(ctx, ctx.composition.input:lower())
 end
 
 --- Reverse Lookup State ---------------------------------------- {{{2
 
 function ReverseLookupState:loadCandidate(ctx)
-  self.db:renewCandidate(ctx, ctx.menu.input:sub(2))
+  self.db:renewCandidate(ctx, ctx.composition.input:sub(2))
 end
 
---- Menu & Context ---------------------------------------------- {{{1
+--- Composition & Context ---------------------------------------------- {{{1
 
----@class Menu
+---@class Composition
 ---@field input string: 与 is_composing 相关联，在 state 外 input 空则 is_composing 为假
 ---                     但 state 内部处理时并不保持同步修改，如中英模式的 letter 中
 ---@field selected_candidate integer
@@ -2546,9 +2546,9 @@ end
 ---@field confirm boolean: whether the output should be written.
 ---@field page_offset integer: work with display and candidate, which range of candidate items will be displayed
 ---@field preedit_format (fun(code):string)[]
-local Menu = Class()
+local Composition = Class()
 
-function Menu:init()
+function Composition:init()
   self.input = ''
   self.is_composing = false
   self.selected_candidate = 1
@@ -2559,26 +2559,26 @@ function Menu:init()
   self.preedit_format = {}
 end
 
-function Menu:resetOutput()
+function Composition:resetOutput()
   self.output, self.confirm = '', false
 end
 
-function Menu:reset()
+function Composition:reset()
   self.input, self.is_composing, self.selected_candidate = '', false, 1
   self.page_offset = 0
   self.preedit_format = {}
   for k = 1, #self.display do self.display[k] = nil end
 end
 
-function Menu:pushInput(input)
+function Composition:pushInput(input)
   self.input = self.input .. input
 end
 
-function Menu:getSelectedCandidateId()
+function Composition:getSelectedCandidateId()
   return self.selected_candidate > #self.display and #self.display or self.selected_candidate
 end
 
-function Menu:getInput()
+function Composition:getInput()
   local input = self.input
   for _, algebra in ipairs(self.preedit_format) do
     input = algebra(input)
@@ -2588,11 +2588,11 @@ end
 
 ---@param idx integer
 ---@return Candidate?
-function Menu:getCandidate(idx)
+function Composition:getCandidate(idx)
   return not idx and self.display[self:getSelectedCandidateId()] or self.display[idx]
 end
 
-function Menu:backspace()
+function Composition:backspace()
   if #self.input > 1 then
     self.page_offset = 0
     self.input = self.input:sub(1, -2)
@@ -2604,7 +2604,7 @@ end
 
 ---@param dict DictManager
 ---@param ctx Context
-function Menu:navigate(ctx, is_forward, dict)
+function Composition:navigate(ctx, is_forward, dict)
   local display_len = #self.display
   if is_forward then
     if self.selected_candidate < display_len then
@@ -2630,7 +2630,7 @@ end
 ---@param dict DictManager
 ---@param ctx Context
 ---@param is_up boolean
-function Menu:page(dict, ctx, is_up)
+function Composition:page(dict, ctx, is_up)
   if is_up and dict:isCandidateAvailable() then
     self.page_offset = self.page_offset + ctx.page_size
     ctx:loadCandidate(dict)
@@ -2649,7 +2649,7 @@ end
 ---@field punc_state table<string, integer>
 ---@field page_size integer
 ---@field switches table<string, boolean|string>
----@field menu Menu
+---@field composition Composition
 ---@field toggle_event fun()[]
 ---
 ---@field current_schema string: TODO: 添加 Schema 类或 Dict 类加强，并可以
@@ -2694,7 +2694,7 @@ function Context:init(user_config)
   end
   self.toggle_event = user_config and user_config.toggle_event or {}
   self.page_size = user_config and user_config.page_size or 5
-  self.menu = Menu()
+  self.composition = Composition()
 end
 
 function Context:loadCandidate(dict)
@@ -2702,14 +2702,14 @@ function Context:loadCandidate(dict)
   local getText = function(cand)
     return getValue(cand.text)
   end
-  self.menu.display = {}
+  self.composition.display = {}
   -- TODO: 去重逻辑待实现
   for i = 1, self.page_size do
     local state = dict:getNextCandidate()
     if state == nil then break end
     simeDebug("load value state:", tostring(state))
     local comment = dict:getCurrentComment()
-    self.menu.display[i] = NewCandidate(state, comment, getText)
+    self.composition.display[i] = NewCandidate(state, comment, getText)
   end
 end
 
@@ -2719,13 +2719,13 @@ function Context:toggle()
 end
 
 function Context:appendOutput(output)
-  self.menu.output = self.menu.output .. output
+  self.composition.output = self.composition.output .. output
 end
 -- TODO: help to simplify `clear` function of State
 -- function Context:commitText(output)
---   self.menu.output = self.menu.output .. output
---   self.menu.confirm = true
---   self.menu:reset()
+--   self.composition.output = self.composition.output .. output
+--   self.composition.confirm = true
+--   self.composition:reset()
 -- end
 
 function Context:close()
@@ -2755,15 +2755,15 @@ end
 
 ---@param input string
 function Engine:processKey(input)
-  self.context.menu:resetOutput()
+  self.context.composition:resetOutput()
   self.state = self.state:process(self.context, input)
 end
 
-function Engine:getMenu()
-  return self.context.menu
+function Engine:getContext()
+  return self.context.composition
 end
 
-function Engine:getStatus()
+function Engine:getMode()
   return self.context.switches.ascii_mode and "En" or "中"
 end
 
@@ -2785,15 +2785,15 @@ if vim.uv.thread_getname(vim.uv.thread_self()) == 'nvim' and (arg[1] or not vim.
       reverse_lookup = {db_path = arg[5] or "db/py.bin", db_mode="f"},
       switches = {ascii_mode = false},
     })
-    local menu, result = im:getMenu(), ""
+    local composition, result = im:getContext(), ""
     for ch in arg[2]:gmatch(".") do
       im:processKey(ch)
-      if menu.confirm then
-        result = result .. (menu.output or ch)
+      if composition.confirm then
+        result = result .. (composition.output or ch)
       end
     end
 
-    local display = menu.display
+    local display = composition.display
     if #display == 0 then print(result) end
     for _, cand in ipairs(display) do
       print(result .. cand:getText())

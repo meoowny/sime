@@ -84,12 +84,12 @@ local function get_cmdline_pos()
   return math.ceil(cmdline_width / columns), cmdline_width % columns
 end
 
-local function set_candidates_win(menu)
-  if menu.is_composing then
-    local input = menu:getInput()
+local function set_candidates_win(composition)
+  if composition.is_composing then
+    local input = composition:getInput()
     buf_config.width = #input
-    local selected_candidate = menu:getSelectedCandidateId()
-    local lines = vim.iter(menu.display):enumerate():map(function (i, v)
+    local selected_candidate = composition:getSelectedCandidateId()
+    local lines = vim.iter(composition.display):enumerate():map(function (i, v)
       local text = (selected_candidate == i and "%d. [%s]" or "%d. %s"):format(i, v:getText())
       local comment = v.comment and (" <%s>"):format(v.comment) or ""
       local cand = text .. comment
@@ -133,43 +133,43 @@ local function set_candidates_win(menu)
   end
 end
 
-local function get_virt_text(menu)
-  local cand = menu:getCandidate()
+local function get_virt_text(composition)
+  local cand = composition:getCandidate()
   return cand and (cand:getText() .. (cand.comment and ("[%s]"):format(cand.comment) or ""))
 end
 
-local function get_preedit_info(menu)
+local function get_preedit_info(composition)
   local block_icon = "■"
-  local len = #menu.display
+  local len = #composition.display
   if len < 1 then
     return {{block_icon:rep(3), "DiagnosticVirtualTextError"}}
   elseif len == 1 then
     return {{block_icon, "DiagnosticVirtualTextOk"}}
   else
-    local selected_candidate = menu:getSelectedCandidateId()
+    local selected_candidate = composition:getSelectedCandidateId()
     return {{block_icon:rep(selected_candidate - 1), "DiagnosticVirtualTextWarn"},
       {block_icon, "DiagnosticVirtualTextOk"},
       {block_icon:rep(len - selected_candidate), "DiagnosticVirtualTextWarn"}}
   end
 end
 
-local function set_preedit_extmark(menu, opts)
-  if menu.is_composing then
+local function set_preedit_extmark(composition, opts)
+  if composition.is_composing then
     local virt_text = {}
-    local input = menu:getInput()
+    local input = composition:getInput()
     -- 对于无编码显示的情况可以添加一个当前码长提示，用什么符号表示还没想好
     if opts.preedit_type == "preview" then
-      virt_text = {{get_virt_text(menu) or input, "Comment"}}
+      virt_text = {{get_virt_text(composition) or input, "Comment"}}
     elseif opts.preedit_type == "preview_all" then -- TODO:
     elseif opts.preedit_type == "both" then
-      virt_text = {{input, "Comment"}, {'(', "Comment"}, {get_virt_text(menu) or '', "Comment"}, {')', "Comment"}}
+      virt_text = {{input, "Comment"}, {'(', "Comment"}, {get_virt_text(composition) or '', "Comment"}, {')', "Comment"}}
     elseif opts.preedit_type == "composition" then
       virt_text = {{input, "Comment"}}
     else -- if preedit_style == "none" --> virt_text = {}
     end
     table.insert(virt_text, 1, {" ", "Normal"})
     if opts.show_preedit_info then
-      vim.list_extend(virt_text, get_preedit_info(menu))
+      vim.list_extend(virt_text, get_preedit_info(composition))
     end
     local pos = vim.api.nvim_win_get_cursor(0)
     local ns = vim.api.nvim_create_namespace("sime")
@@ -187,25 +187,25 @@ local function handler(im, input, keycode)
   local ch = keycode or input
   return function()
     im:processKey(ch)
-    local menu = im:getMenu()
+    local composition = im:getContext()
     vim.schedule(function()
       if config.style.show_candidates then
-        set_candidates_win(menu)
+        set_candidates_win(composition)
       end
       if config.style.preedit_type then
-        set_preedit_extmark(menu, config.style)
+        set_preedit_extmark(composition, config.style)
       end
     end)
-    if menu.confirm then
-      local is_termcode = not menu.output and input:match("^<")
-      local output = menu.output or is_termcode and vim.api.nvim_replace_termcodes(input, true, false, true) or input
+    if composition.confirm then
+      local is_termcode = not composition.output and input:match("^<")
+      local output = composition.output or is_termcode and vim.api.nvim_replace_termcodes(input, true, false, true) or input
       vim.api.nvim_feedkeys(output, vim.fn.mode(), not is_termcode)
     end
   end
 end
 
-function M.status()
-  return M.im and M.im:getStatus() or '><'
+function M.mode()
+  return M.im and M.im:getMode() or '><'
 end
 
 function M.toggle()

@@ -1,6 +1,6 @@
 vim.opt.shadafile = 'NONE'
 vim.opt.iminsert = 1
-vim.opt.statusline = [[%<%f %h%m%r%=[%{%v:lua.require'nvim-sime'.status()%}] %-14.(%l,%c%V%) %P]]
+vim.opt.statusline = [[%<%f %h%m%r%=[%{%v:lua.require'nvim-sime'.mode()%}] %-14.(%l,%c%V%) %P]]
 
 local map = vim.keymap.set
 map({"n"}, "<C-s>", require("nvim-sime").toggle)
