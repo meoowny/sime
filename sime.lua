@@ -1168,107 +1168,6 @@ function Datrie:getValue(state, delimiter, n)
   return result
 end
 
---- Iterator ---------------------------------------------------- {{{1
-
----@class DatrieIterator
----@field private trie Datrie
----@field private root_state integer?
----@field private current_state integer?
----@field private bytes integer[]
----@field private ptr integer
----@field private head_size integer
-local Iterator = Class()
-
-function Iterator:init(trie, head_size, root_state)
-  self.trie, self.bytes = trie, {}
-  self.root_state, self.current_state = root_state, root_state
-  self.ptr, self.head_size = 0, head_size or 0
-end
-
-function Iterator:reroot(root_state)
-  self.root_state = root_state
-  self.current_state = root_state
-  self.bytes = {}
-  self.ptr = 0
-  return self
-end
-
-function Iterator:move(byte, kept_root)
-  simeDebug("move to:", string.char(byte), byte, string.char(unpack(self.bytes)))
-  self.ptr = 0
-  if self.current_state == nil then return self end
-  self.current_state = self.trie:step(self.current_state, byte) or kept_root
-  self.root_state = self.current_state
-  self.bytes = {}
-  return self
-end
-
----返回正值时为一般 DATrie 索引，nil 为迭代器无后继
----负值保留，可用于表示约定候选项
----@return integer?
-function Iterator:next()
-  if self.ptr <= self.head_size then
-    self.ptr = self.ptr + 1
-    if self.ptr <= self.head_size then
-      return -self.ptr
-    end
-  end
-  if self.current_state == nil then return end
-  repeat
-    local next_state, new_byte = self.trie:getNextChild(self.current_state, true)
-
-    if next_state and new_byte then
-      table.insert(self.bytes, new_byte)
-      self.current_state = next_state
-    else
-      if not self.bytes[1] then self.current_state = nil end
-      while self.bytes[1] do
-        local current_byte = table.remove(self.bytes)
-        local parent_state = assert(self.trie:getCheck(self.current_state), "Invalid state")
-        local sibling_state, sibling_byte = self.trie:getNextChild(parent_state, true, current_byte + 1)
-        if sibling_state then
-          table.insert(self.bytes, sibling_byte)
-          self.current_state = sibling_state
-          break
-        else
-          self.current_state = parent_state ~= self.root_state and parent_state or nil
-        end
-      end
-    end
-  until self.current_state == nil or self.trie:isLeaf(self.current_state)
-  simeDebug("next state:", self.current_state)
-  return self.current_state
-end
-
-function Iterator:skip(n)
-  for _ = 1, n do
-    if self:next() == nil then break end
-  end
-  return self
-end
-
-function Iterator:peek()
-  if self.ptr <= self.head_size then
-    return -self.ptr
-  end
-  return self.current_state
-end
-
-function Iterator:isConsumed()
-  return self.ptr > self.head_size and self.current_state == nil
-end
-
-function Iterator:reset()
-  self.current_state = self.root_state
-  self.bytes = {}
-  self.ptr = 0
-  return self
-end
-
-function Iterator:getBytes()
-  return self.bytes
-end
-
 --- Generic Dict ------------------------------------------------ {{{1
 
 ---@class DictMetaInfo
@@ -1311,11 +1210,11 @@ function DictMetaInfo:init(header)
 end
 
 ---@class Dict
----@field private key Datrie?
----@field private value Datrie?
+---@field protected key Datrie?
+---@field protected value Datrie?
 ---@field private dict_path string
 ---@field private dict_mode "f"|"r"|"w"
----@field private origin_dict Dict
+---@field protected origin_dict Dict
 ---@field INITIAL_KEY integer: static const
 ---@field meta_info DictMetaInfo
 ---@field hash Num64
@@ -1333,7 +1232,7 @@ end
 
 --- Load, close and dump ---------------------------------------- {{{2
 
----@private
+---@protected
 function Dict:load()
   if self.origin_dict and not self.origin_dict:isLoaded() then
     self.origin_dict:load()
@@ -1476,19 +1375,20 @@ end
 
 -- TODO: 待优化，未被调用
 function Dict:convert(filename)
-  if not self:isLoaded() then self:load() end
-  local f = io.open(filename, "w")
-  if not f then return end
-  local iter = assert(self:getNewCandidate())
-  iter:reroot(Datrie.INITIAL_STATE)
-  while not iter:isConsumed() do
-    local state = iter:next()
-    if not state then break end
-    local key = string.char(unpack(self.key:getValue(state))):sub(1, -3)
-    local value = self:getValue(state)
-    f:write(key .. '\t' .. value .. '\n')
-  end
-  f:close()
+  _ = filename
+  -- if not self:isLoaded() then self:load() end
+  -- local f = io.open(filename, "w")
+  -- if not f then return end
+  -- local iter = assert(self:getNewCandidate()) -- TODO: 重构后未更新
+  -- iter:reroot(Datrie.INITIAL_STATE)
+  -- while not iter:isConsumed() do
+  --   local state = iter:next()
+  --   if not state then break end
+  --   local key = string.char(unpack(self.key:getValue(state))):sub(1, -3)
+  --   local value = self:getValue(state)
+  --   f:write(key .. '\t' .. value .. '\n')
+  -- end
+  -- f:close()
 end
 
 --- Application Layer ------------------------------------------- {{{2
@@ -1501,11 +1401,6 @@ function Dict:isReverseLookup()
   return self.origin_dict ~= nil
 end
 
-function Dict:getNewCandidate(head_size)
-  if not self:isLoaded() then self:load() end
-  return Iterator(self.key, head_size)
-end
-
 function Dict:lookup(input)
   -- lazy loading
   if not self:isLoaded() then self:load() end
@@ -1513,41 +1408,172 @@ function Dict:lookup(input)
   return self.key:walk(input)
 end
 
-function Dict:stepKey(state, byte)
-  return self.key:step(state, byte)
+--- Dictionary Iterator ----------------------------------------- {{{1
+
+---@class DictIter : Dict
+---@field private dict Dict
+---@field private chained_iter DictIter : TODO
+---@field private root_state integer?
+---@field private current_state integer?
+---@field private bytes integer[]
+---@field private ptr integer
+---@field private head_size integer
+local DictIter = Class()
+
+---@param dict Dict
+---@param head_size integer?
+---@param root_state integer?
+function DictIter:init(dict, head_size, root_state)
+  self.dict, self.bytes = dict, {}
+  self.root_state, self.current_state = root_state, root_state
+  self.ptr, self.head_size = 0, head_size or 0
 end
 
-function Dict:getFirstChild(state)
-  if state == nil or self.key:isSpare(state) then return nil end
-  while state and not self.key:isLeaf(state) do
-    state = self.key:getNextChild(state, true)
+function DictIter:reroot(root_state)
+  self.root_state = root_state
+  self.current_state = root_state
+  self.bytes = {}
+  self.ptr = 0
+  return self
+end
+
+function DictIter:move(byte, kept_root)
+  if not self.dict:isLoaded() then self.dict:load() end
+  simeDebug("move to:", string.char(byte), byte, string.char(unpack(self.bytes)))
+  self.ptr = 0
+  if self.current_state == nil then return self end
+  self.current_state = self.dict.key:step(self.current_state, byte) or kept_root
+  self.root_state = self.current_state
+  self.bytes = {}
+  return self
+end
+
+---返回正值时为一般 DATrie 索引，nil 为迭代器无后继
+---负值保留，可用于表示约定候选项
+---@return integer?
+function DictIter:next()
+  if not self.dict:isLoaded() then self.dict:load() end
+  if self.ptr <= self.head_size then
+    self.ptr = self.ptr + 1
+    if self.ptr <= self.head_size then
+      return -self.ptr
+    end
+  end
+  if self.current_state == nil then return end
+  repeat
+    local next_state, new_byte = self.dict.key:getNextChild(self.current_state, true)
+
+    if next_state and new_byte then
+      table.insert(self.bytes, new_byte)
+      self.current_state = next_state
+    else
+      if not self.bytes[1] then self.current_state = nil end
+      while self.bytes[1] do
+        local current_byte = table.remove(self.bytes)
+        local parent_state = assert(self.dict.key:getCheck(self.current_state), "Invalid state")
+        local sibling_state, sibling_byte = self.dict.key:getNextChild(parent_state, true, current_byte + 1)
+        if sibling_state then
+          table.insert(self.bytes, sibling_byte)
+          self.current_state = sibling_state
+          break
+        else
+          self.current_state = parent_state ~= self.root_state and parent_state or nil
+        end
+      end
+    end
+  until self.current_state == nil or self.dict.key:isLeaf(self.current_state)
+  simeDebug("next state:", self.current_state)
+  return self.current_state
+end
+
+function DictIter:skip(n)
+  for _ = 1, n do
+    if self:next() == nil then break end
+  end
+  return self
+end
+
+function DictIter:peek()
+  if self.ptr <= self.head_size then
+    return -self.ptr
+  end
+  return self.current_state
+end
+
+function DictIter:isConsumed()
+  return self.ptr > self.head_size and self.current_state == nil
+end
+
+function DictIter:reset()
+  self.current_state = self.root_state
+  self.bytes = {}
+  self.ptr = 0
+  return self
+end
+
+function DictIter:getBytes()
+  return self.bytes
+end
+
+function DictIter:getCurrentComment()
+  -- NOTE: Magic number -1，见 Iterator:next() 的说明
+  -- (以上说明主要针对 ScriptTranslation)
+  if self.head_size > 0 and self:peek() < 0 then return "~" end
+  local bytes = self.dict:isReverseLookup()
+                and self:getReverseKey(self:peek())
+                or self:getBytes()
+  local comment = string.char(unpack(bytes)):match("[^\t]*\t")
+  return comment and #comment > 1 and comment:sub(1, -2) or nil
+end
+
+--- Application layer ------------------------------------------- {{{2
+
+function DictIter:lookup(input)
+  if not self.dict:isLoaded() then self.dict:load() end
+  simeDebug("walk to:", input)
+  return self.dict.key:walk(input)
+end
+
+function DictIter:stepKey(state, byte)
+  if not self.dict:isLoaded() then self.dict:load() end
+  return self.dict.key:step(state, byte)
+end
+
+function DictIter:getFirstChild(state)
+  if not self.dict:isLoaded() then self.dict:load() end
+  if state == nil or self.dict.key:isSpare(state) then return nil end
+  while state and not self.dict.key:isLeaf(state) do
+    state = self.dict.key:getNextChild(state, true)
   end
   return state
 end
 
-function Dict:getValue(state)
-  local id = self.key:getBase(state)
-  if self:isReverseLookup() then
-    id = self.origin_dict.key:getBase(id)
+function DictIter:getValue(state)
+  if not self.dict:isLoaded() then self.dict:load() end
+  local id = self.dict.key:getBase(state)
+  if self.dict:isReverseLookup() then
+    id = self.dict.origin_dict.key:getBase(id)
   end
-  return string.char(unpack(self.value:getValue(id)))
+  return string.char(unpack(self.dict.value:getValue(id)))
 end
 
 ---@param state integer
 ---@return integer[]?
-function Dict:getReverseKey(state)
-  if not self:isReverseLookup() then return end
-  local value_state = self.key:getBase(state)
-  return self.origin_dict.key:getValue(value_state)
+function DictIter:getReverseKey(state)
+  if not self.dict:isLoaded() then self.dict:load() end
+  if not self.dict:isReverseLookup() then return end
+  local value_state = self.dict.key:getBase(state)
+  return self.dict.origin_dict.key:getValue(value_state)
 end
 
 -- TODO: 未处理反查码表，反查码表的权重信息待设计
-function Dict:getWeight(state)
+function DictIter:getWeight(state)
+  if not self.dict:isLoaded() then self.dict:load() end
   state = self:getFirstChild(state)
-  local id = state and self.key:getBase(state)
-  local weight_state = id and self.value:step(id, 9) -- '\t'
+  local id = state and self.dict.key:getBase(state)
+  local weight_state = id and self.dict.value:step(id, 9) -- '\t'
   -- TODO: 使用算法或其它方法调整该默认值
-  return weight_state and assert(self.value:getBase(weight_state)) or 5000000
+  return weight_state and assert(self.dict.value:getBase(weight_state)) or 5000000
 end
 
 --- Key Value Set ----------------------------------------------- {{{1
@@ -1821,6 +1847,241 @@ function DictTools.erase(pattern)
   end
 end
 
+--- Translation ------------------------------------------------- {{{1
+
+---@class Candidate
+---@field private text string
+---@field comment string
+---@field getText fun(self): string
+
+---@param text any?
+---@param comment string?
+---@return Candidate
+local function NewCandidate(text, comment, getTextFunc)
+  return {
+    text = text or "",
+    comment = comment,
+    getText = getTextFunc or function(self)
+      return self.text
+    end,
+  }
+end
+
+--- Common Translation ------------------------------------------ {{{2
+
+---@class Translation
+---@field protected candidate DictIter?
+local Translation = Class()
+
+function Translation:init(cand)
+  self.candidate = cand
+end
+
+function Translation:refine(byte)
+  self.candidate:reset():move(byte)
+end
+
+function Translation:next()
+  local state = self.candidate:next()
+  if state == nil then return false end
+  simeDebug("load value state:", tostring(state))
+  -- TODO: ??
+  if self.candidate:peek() < 0 then return "~" end
+  return true
+end
+
+function Translation:peek()
+  local state = self.candidate:peek()
+  local comment = self.candidate:getCurrentComment()
+  return NewCandidate(state, comment, function(cand)
+    return self.candidate:getValue(cand.text)
+  end)
+end
+
+function Translation:isConsumed()
+  return self.candidate:isConsumed()
+end
+
+function Translation:seekCandidate(offset)
+  -- TODO: use buffer to optimize
+  self.candidate:reset():skip(offset)
+end
+
+--- Script Translation ------------------------------------------ {{{2
+
+---@class ScriptTranslation : Translation
+---@field private separation integer[][][]: [0 for current byte, other for (tail, state) pair]
+---@field private to_update integer[]
+---@field private abbre boolean
+local ScriptTranslation = Class({}, Translation)
+
+function ScriptTranslation:init(cand, input)
+  self.candidate = cand
+  self.separation = {}
+  self.to_update = {}
+  self.abbre = false
+
+  -- TODO: 候选策略：成句输入时首项为句子，后续为最长匹配到最短匹配对应的精准候选
+  -- 精准候选可以添加 tab 限定范围
+  -- 最长匹配可以先和首项候选一起，先完成最长项分割，然后首项候选暂时选择各
+  -- 段首选
+  if #input > 0 then
+    for i = 1, #input do
+      self:updateSeparation(input:byte(i))
+    end
+  end
+  local state = self.candidate:lookup(input)
+  if state == nil then return end
+  self.candidate:reroot(state)
+end
+
+---@private
+---@param new_byte integer
+function ScriptTranslation:updateSeparation(new_byte)
+  local len = #self.separation + 1
+  local new_to_update = {}
+  table.insert(self.to_update, 1, {len, Dict.INITIAL_KEY})
+  self.separation[len] = { [0] = new_byte }
+  for _, p in ipairs(self.to_update) do
+    local i = p[1]
+    local node = self.candidate:stepKey(p[2], new_byte)
+    if node then
+      table.insert(new_to_update, {i, node})
+      node = self.abbre and node or self.candidate:stepKey(node, 9)
+      if node then -- '\t'
+        table.insert(self.separation[i], {len, node})
+      end
+    end
+  end
+  self.to_update = new_to_update
+end
+
+---音节尾结点保存最优来源与相应权重，然后从终点反向遍历得到整体最优路径
+---TODO: 增量处理
+---@private
+function ScriptTranslation:getOptimalSeparation()
+  -- (partial_weight, optimal_head)[] （partial_weight 为到达当前路径的最优权重，与 optimal_head 路径相对应）
+  local optimal_tail = {{0}}
+  local last_tail
+
+  -- TODO: 当前 separation 暂未对末尾的未完成音节做特殊切分
+  for i, separation in ipairs(self.separation) do
+    if optimal_tail[i] then
+      for _, pair in ipairs(separation) do
+        -- NOTE: Magic number TODO: use Constants
+        local tail, state = pair[1], pair[2]
+        local weight = self.candidate:getWeight(state)
+        local partial_weight = weight + optimal_tail[i][1]
+        -- 更新相关终点的起始权重与对应的音节段起点
+        if not optimal_tail[tail + 1] then
+          optimal_tail[tail + 1] = {partial_weight, i}
+          last_tail = math.max(last_tail or 0, tail + 1)
+        elseif partial_weight <= optimal_tail[tail + 1][1] then
+          -- NOTE: 使用小于还是使用小于等于完全取决于这里希望靠前词组更短还是更长
+          optimal_tail[tail + 1][1] = partial_weight
+          optimal_tail[tail + 1][2] = i
+        end
+      end
+    end
+  end
+
+  simeDebug(last_tail)
+  local result = { (not last_tail or last_tail <= #self.separation) and #self.separation or nil }
+  while last_tail and last_tail > 0 do
+    table.insert(result, 1, last_tail - 1)
+    last_tail = optimal_tail[last_tail][2]
+  end
+  -- TODO: 未处理末尾未完成音节情况下的特判
+  if result[1] ~= 0 then table.insert(result, 1, 0) end
+
+  return result
+end
+
+---@private
+function ScriptTranslation:getFirstCandidate()
+  local optimal_separation = self:getOptimalSeparation()
+  local cur_sep_idx = 2
+  simeDebug(vim.inspect(optimal_separation))
+  local components = {}
+  local node, current_tail
+  for i, separation in ipairs(self.separation) do
+    -- if not node and #separation == 0 then break end
+    node = node or Dict.INITIAL_KEY
+    current_tail = current_tail or optimal_separation[cur_sep_idx]
+
+    node = self.candidate:stepKey(node, separation[0]) ---@type integer? 可能无匹配项（如 fi）
+    if i == current_tail then
+      node = node and self.candidate:getFirstChild(
+        self.candidate:stepKey(node, 9) -- '\t'
+        or node
+      )
+      if node then
+        table.insert(components, self.candidate:getValue(node))
+      end
+      node = nil
+      current_tail = nil
+      cur_sep_idx = cur_sep_idx + 1
+    end
+  end
+  return table.concat(components)
+end
+
+function ScriptTranslation:refine(byte)
+  self:updateSeparation(byte)
+  -- TODO: 改用新的专有迭代器，以获取长度递减的首音节候选
+  local head_separation = self.separation[1]
+  local kept_state = head_separation and #head_separation > 0
+                      and head_separation[#head_separation][2] or nil
+  self.candidate:reset():move(byte, kept_state)
+end
+
+function ScriptTranslation:peek()
+  local state = self.candidate:peek()
+  local comment = self.candidate:getCurrentComment()
+  return NewCandidate(state, comment, function(cand)
+    -- NOTE: Magic number -1，见 Iterator:next() 的说明
+    if cand.text == -1 then
+      return self:getFirstCandidate()
+    else
+      return self.candidate:getValue(cand.text)
+    end
+  end)
+end
+
+--- Macro Translation ------------------------------------------- {{{2
+
+---@class MacroTranslation : Translation
+---@field private macros table<string, Candidate[]>
+---@field private anchor integer
+local MacroTranslation = Class({}, Translation)
+
+function MacroTranslation:init(macros)
+  self.macros, self.anchor = macros or {}, 0
+end
+
+function MacroTranslation:refine(byte)
+  _ = byte
+  -- [UNIMPLEMENTED]
+end
+
+function MacroTranslation:next()
+  if self.anchor > #self.macros then return false end
+  self.anchor = self.anchor + 1
+  return true
+end
+
+function MacroTranslation:peek()
+  return self.macros[self.anchor]
+end
+
+function MacroTranslation:isConsumed()
+  return self.anchor > #self.macros
+end
+
+function MacroTranslation:seekCandidate(offset)
+  self.anchor = offset
+end
+
 --- Dict Manager ------------------------------------------------ {{{1
 --- Dict Manager Factory ---------------------------------------- {{{2
 
@@ -1887,7 +2148,6 @@ end
 ---@class DictManager
 ---@field private dicts Dict[]
 ---@field private current_dict Dict
----@field private candidate DatrieIterator?: all output items
 local DictManager = Class()
 
 ---@param dicts Dict[]
@@ -1902,229 +2162,27 @@ function DictManager:close()
   end
 end
 
----@private
-function DictManager:load()
-  self.candidate = self.current_dict:getNewCandidate() -- `load` current_dict in `getNewCandidate`
-end
-
-function DictManager:reset()
-  self.candidate:reroot()
-end
-
-function DictManager:renewCandidate(ctx, input)
-  -- lazy loading
-  if not self.candidate then self:load() end
-  local state = self.current_dict:lookup(input)
-  if state == nil then return end
-  self.candidate:reroot(state)
-  ctx:loadCandidate(self)
-end
-
-function DictManager:refineCandidate(ctx, byte)
-  self.candidate:reset():move(byte)
-  ctx:loadCandidate(self)
-end
-
-function DictManager:getNextCandidate()
-  return self.candidate:next()
-end
-
-function DictManager:valueGetter()
-  return function(state)
-    return self.current_dict:getValue(state)
-  end
-end
-
-function DictManager:getCurrentComment()
-  local bytes = self.current_dict:isReverseLookup()
-                and self.current_dict:getReverseKey(self.candidate:peek())
-                or self.candidate:getBytes()
-  local comment = string.char(unpack(bytes)):match("[^\t]*\t")
-  return comment and #comment > 1 and comment:sub(1, -2) or nil
-end
-
-function DictManager:isCandidateAvailable()
-  return not self.candidate:isConsumed()
-end
-
-function DictManager:seekCandidate(offset)
-  -- TODO: use buffer to optimize
-  self.candidate:reset():skip(offset)
+function DictManager:getTranslation(input)
+  local candidate = DictIter(self.current_dict)
+  local state = candidate:lookup(input)
+  if state == nil then return Translation(candidate) end
+  candidate:reroot(state)
+  return Translation(candidate)
 end
 
 --- Script Dict Manager ----------------------------------------- {{{2
 
----@class ScriptDictManager: DictManager method: close getNextCandidate isCandidateAvailable seekCandidate
+---@class ScriptDictManager : DictManager method: close
 ---@field private dicts Dict[]
 ---@field private current_dict Dict
----@field private candidate DatrieIterator?: all output items
----@field private separation integer[][][]: [0 for current byte, other for (tail, state) pair]
----@field private to_update integer[]
----@field private abbre boolean
 local ScriptDictManager = Class({}, DictManager)
 
----@param dicts Dict[]
-function ScriptDictManager:init(dicts)
-  self.dicts = dicts
-  self.current_dict = dicts[1]
-  self.separation = {}
-  self.to_update = {}
-  self.abbre = false
+function ScriptDictManager:getTranslation(input)
+  local candidate = DictIter(self.current_dict, 1)
+  return ScriptTranslation(candidate, input)
 end
 
----@private
-function ScriptDictManager:load()
-  self.candidate = self.current_dict:getNewCandidate(1) -- `load` current_dict in `getNewCandidate`
-end
-
-function ScriptDictManager:reset()
-  self.candidate:reroot()
-  self.separation = {}
-  self.to_update = {}
-end
-
----@private
----@param new_byte integer
-function ScriptDictManager:updateSeparation(new_byte)
-  local len = #self.separation + 1
-  local new_to_update = {}
-  table.insert(self.to_update, 1, {len, self.current_dict.INITIAL_KEY})
-  self.separation[len] = { [0] = new_byte }
-  for _, p in ipairs(self.to_update) do
-    local i = p[1]
-    local node = self.current_dict:stepKey(p[2], new_byte)
-    if node then
-      table.insert(new_to_update, {i, node})
-      node = self.abbre and node or self.current_dict:stepKey(node, 9)
-      if node then -- '\t'
-        table.insert(self.separation[i], {len, node})
-      end
-    end
-  end
-  self.to_update = new_to_update
-end
-
----音节尾结点保存最优来源与相应权重，然后从终点反向遍历得到整体最优路径
----TODO: 增量处理
----@private
-function ScriptDictManager:getOptimalSeparation()
-  -- (partial_weight, optimal_head)[] （partial_weight 为到达当前路径的最优权重，与 optimal_head 路径相对应）
-  local optimal_tail = {{0}}
-  local last_tail
-
-  -- TODO: 当前 separation 暂未对末尾的未完成音节做特殊切分
-  for i, separation in ipairs(self.separation) do
-    if optimal_tail[i] then
-      for _, pair in ipairs(separation) do
-        -- NOTE: Magic number TODO: use Constants
-        local tail, state = pair[1], pair[2]
-        local weight = self.current_dict:getWeight(state)
-        local partial_weight = weight + optimal_tail[i][1]
-        -- 更新相关终点的起始权重与对应的音节段起点
-        if not optimal_tail[tail + 1] then
-          optimal_tail[tail + 1] = {partial_weight, i}
-          last_tail = math.max(last_tail or 0, tail + 1)
-        elseif partial_weight <= optimal_tail[tail + 1][1] then
-          -- NOTE: 使用小于还是使用小于等于完全取决于这里希望靠前词组更短还是更长
-          optimal_tail[tail + 1][1] = partial_weight
-          optimal_tail[tail + 1][2] = i
-        end
-      end
-    end
-  end
-
-  simeDebug(last_tail)
-  local result = { (not last_tail or last_tail <= #self.separation) and #self.separation or nil }
-  while last_tail and last_tail > 0 do
-    table.insert(result, 1, last_tail - 1)
-    last_tail = optimal_tail[last_tail][2]
-  end
-  -- TODO: 未处理末尾未完成音节情况下的特判
-  if result[1] ~= 0 then table.insert(result, 1, 0) end
-
-  return result
-end
-
----@private
-function ScriptDictManager:getFirstCandidate()
-  local optimal_separation = self:getOptimalSeparation()
-  local cur_sep_idx = 2
-  simeDebug(vim.inspect(optimal_separation))
-  local components = {}
-  local node, current_tail
-  for i, separation in ipairs(self.separation) do
-    -- if not node and #separation == 0 then break end
-    node = node or self.current_dict.INITIAL_KEY
-    current_tail = current_tail or optimal_separation[cur_sep_idx]
-
-    node = self.current_dict:stepKey(node, separation[0]) ---@type integer? 可能无匹配项（如 fi）
-    if i == current_tail then
-      node = node and self.current_dict:getFirstChild(
-        self.current_dict:stepKey(node, 9) -- '\t'
-        or node
-      )
-      if node then
-        table.insert(components, self.current_dict:getValue(node))
-      end
-      node = nil
-      current_tail = nil
-      cur_sep_idx = cur_sep_idx + 1
-    end
-  end
-  return table.concat(components)
-end
-
-function ScriptDictManager:renewCandidate(ctx, input)
-  -- TODO: 候选策略：成句输入时首项为句子，后续为最长匹配到最短匹配对应的精准候选
-  -- 精准候选可以添加 tab 限定范围
-  -- 最长匹配可以先和首项候选一起，先完成最长项分割，然后首项候选暂时选择各
-  -- 段首选
-  if not self.candidate then self:load() end
-  self.separation = {}
-  self.to_update = {}
-  if #input > 0 then
-    for i = 1, #input do
-      self:updateSeparation(input:byte(i))
-    end
-  end
-  local state = self.current_dict:lookup(input)
-  if state == nil then return end
-  self.candidate:reroot(state)
-  ctx:loadCandidate(self)
-end
-
-function ScriptDictManager:refineCandidate(ctx, byte)
-  self:updateSeparation(byte)
-  -- TODO: 改用新的专有迭代器，以获取长度递减的首音节候选
-  local head_separation = self.separation[1]
-  local kept_state = head_separation and #head_separation > 0
-                      and head_separation[#head_separation][2] or nil
-  self.candidate:reset():move(byte, kept_state)
-  ctx:loadCandidate(self)
-end
-
-function ScriptDictManager:valueGetter()
-  return function(state)
-    -- NOTE: Magic number -1，见 Iterator:next() 的说明
-    if state == -1 then
-      return self:getFirstCandidate()
-    else
-      return self.current_dict:getValue(state)
-    end
-  end
-end
-
-function ScriptDictManager:getCurrentComment()
-  -- NOTE: Magic number -1，见 Iterator:next() 的说明
-  if self.candidate:peek() == -1 then return "~" end
-  local bytes = self.current_dict:isReverseLookup()
-                and self.current_dict:getReverseKey(self.candidate:peek())
-                or self.candidate:getBytes()
-  local comment = string.char(unpack(bytes)):match("[^\t]*\t")
-  return comment and #comment > 1 and comment:sub(1, -2) or nil
-end
-
---- Macro Dict -------------------------------------------------- {{{1
+--- Macro Dict -------------------------------------------------- {{{2
 
 local function parseMacroCommand(input)
   local iter = input:gmatch("[^/]+")
@@ -2149,24 +2207,22 @@ function MacroDict:init(macros)
   self.anchor, self.hijack = 1, true
 end
 
-function MacroDict:renewCandidate(ctx, input)
-  ctx.composition.display = {}
+function MacroDict:getTranslation(input, ctx)
   local cmd, args = parseMacroCommand(input)
 
   local macros = self.macros[cmd]
+  local candidates = {}
   if macros then
-    -- TODO: 待调整为复用 Context 的逻辑
     self.hijack = false
     for i, macro in ipairs(macros) do
-      ctx.composition.display[i] = macro:display(ctx, args)
+      candidates[i] = macro:display(ctx, args)
       self.hijack = macro.hijack or self.hijack
     end
     self.command = { macros = macros, args = args }
   else self.command = nil
   end
+  return MacroTranslation(candidates)
 end
-
-function MacroDict:isCandidateAvailable() return false end
 
 function MacroDict:reset()
   self.hijack, self.anchor, self.command = true, 1, nil
@@ -2174,24 +2230,6 @@ end
 
 --- Simple FSM Implements --------------------------------------- {{{1
 --- Utils ------------------------------------------------------- {{{2
-
----@class Candidate
----@field private text string
----@field comment string
----@field getText fun(self): string
-
----@param text any?
----@param comment string?
----@return Candidate
-local function NewCandidate(text, comment, getTextFunc)
-  return {
-    text = text or "",
-    comment = comment,
-    getText = getTextFunc or function(self)
-      return self.text
-    end,
-  }
-end
 
 ---@class Macro
 ---@field name string
@@ -2252,9 +2290,9 @@ end
 --- Base State -------------------------------------------------- {{{2
 
 ---@class State
----@field private db DictManager?
----@field private preedit_format (fun(string): string)[]?
----@field private alphabet Matcher
+---@field protected db DictManager?
+---@field protected preedit_format (fun(string): string)[]?
+---@field protected alphabet Matcher
 local State = Class()
 
 function State:getProcessor(input) _ = input end
@@ -2304,7 +2342,7 @@ local ReverseLookupState = Class({}, ChineseState)
 
 function State:loadCandidate(ctx)
   if self.db then
-    self.db:renewCandidate(ctx, ctx.composition.input)
+    ctx.composition:renewCandidate(ctx, ctx.composition.input, self.db)
   end
 end
 
@@ -2319,7 +2357,6 @@ end
 function State:clear(ctx, _)
   ctx.composition.confirm = true
   ctx.composition:reset()
-  if self.db then self.db:reset() end
   return EmptyState
 end
 
@@ -2406,7 +2443,7 @@ function ChineseState:getProcessor(input)
 end
 
 function ChineseState:refineCandidate(ctx, input)
-  self.db:refineCandidate(ctx, input:byte(1))
+  ctx.composition:refineCandidate(ctx, input:byte(1))
 end
 
 function ChineseState:letter(ctx, input)
@@ -2445,7 +2482,7 @@ function ChineseState:select(ctx, input)
 end
 
 function ChineseState:page(ctx, input)
-  ctx.composition:page(self.db, ctx, not input or input.is_up)
+  ctx.composition:page(ctx, not input or input.is_up)
   return self
 end
 
@@ -2462,6 +2499,11 @@ function MacroState:getProcessor(input)
   elseif not self.db.hijack and input >= '1' and input <= '9' then return { 'confirm', params = { id = input - '0' } }
   elseif input >= '!' and input <= '~' then return { 'letter' }
   end
+end
+
+function MacroState:clear(ctx, input)
+  self.db:reset()
+  return State:clear(ctx, input)
 end
 
 function MacroState:slash(ctx, input)
@@ -2521,17 +2563,17 @@ end
 
 -- 复用 init letter select redirect page getProcessor
 function EnglishState:refineCandidate(ctx, input)
-  self.db:refineCandidate(ctx, input:lower():byte(1))
+  ctx.composition:refineCandidate(ctx, input:lower():byte(1))
 end
 
 function EnglishState:loadCandidate(ctx)
-  self.db:renewCandidate(ctx, ctx.composition.input:lower())
+  ctx.composition:renewCandidate(ctx, ctx.composition.input:lower(), self.db)
 end
 
 --- Reverse Lookup State ---------------------------------------- {{{2
 
 function ReverseLookupState:loadCandidate(ctx)
-  self.db:renewCandidate(ctx, ctx.composition.input:sub(2))
+  ctx.composition:renewCandidate(ctx, ctx.composition.input:sub(2), self.db)
 end
 
 --- Composition & Context ---------------------------------------------- {{{1
@@ -2546,6 +2588,7 @@ end
 ---@field confirm boolean: whether the output should be written.
 ---@field page_offset integer: work with display and candidate, which range of candidate items will be displayed
 ---@field preedit_format (fun(code):string)[]
+---@field private translation Translation?
 local Composition = Class()
 
 function Composition:init()
@@ -2557,6 +2600,7 @@ function Composition:init()
   self.confirm = false
   self.page_offset = 0
   self.preedit_format = {}
+  self.translation = nil
 end
 
 function Composition:resetOutput()
@@ -2568,6 +2612,26 @@ function Composition:reset()
   self.page_offset = 0
   self.preedit_format = {}
   for k = 1, #self.display do self.display[k] = nil end
+  self.translation = nil
+end
+
+function Composition:renewCandidate(ctx, input, db)
+  self.translation = db:getTranslation(input, ctx)
+  self:loadCandidate(ctx)
+end
+
+function Composition:refineCandidate(ctx, byte)
+  self.translation:refine(byte)
+  self:loadCandidate(ctx)
+end
+
+function Composition:loadCandidate(ctx)
+  self.display = {}
+  -- TODO: 去重逻辑待实现
+  for i = 1, ctx.page_size do
+    if not self.translation:next() then break end
+    self.display[i] = self.translation:peek()
+  end
 end
 
 function Composition:pushInput(input)
@@ -2609,7 +2673,7 @@ function Composition:navigate(ctx, is_forward, dict)
   if is_forward then
     if self.selected_candidate < display_len then
       self.selected_candidate = self.selected_candidate + 1
-    elseif dict and self:page(dict, ctx, true) then
+    elseif dict and self:page(ctx, true) then
       self.selected_candidate = 1
     end
   else
@@ -2621,24 +2685,23 @@ function Composition:navigate(ctx, is_forward, dict)
       elseif display_len == 1 then
         self.selected_candidate = 1
       end
-    elseif dict and self:page(dict, ctx, false) then
+    elseif dict and self:page(ctx, false) then
       self.selected_candidate = #self.display
     end
   end
 end
 
----@param dict DictManager
 ---@param ctx Context
 ---@param is_up boolean
-function Composition:page(dict, ctx, is_up)
-  if is_up and dict:isCandidateAvailable() then
+function Composition:page(ctx, is_up)
+  if is_up and not self.translation:isConsumed() then
     self.page_offset = self.page_offset + ctx.page_size
-    ctx:loadCandidate(dict)
+    self:loadCandidate(ctx)
     return true
   elseif not is_up and self.page_offset > 0 then
     self.page_offset = self.page_offset - ctx.page_size
-    dict:seekCandidate(self.page_offset)
-    ctx:loadCandidate(dict)
+    self.translation:seekCandidate(self.page_offset)
+    self:loadCandidate(ctx)
     return true
   end
   return false
@@ -2695,22 +2758,6 @@ function Context:init(user_config)
   self.toggle_event = user_config and user_config.toggle_event or {}
   self.page_size = user_config and user_config.page_size or 5
   self.composition = Composition()
-end
-
-function Context:loadCandidate(dict)
-  local getValue = dict:valueGetter()
-  local getText = function(cand)
-    return getValue(cand.text)
-  end
-  self.composition.display = {}
-  -- TODO: 去重逻辑待实现
-  for i = 1, self.page_size do
-    local state = dict:getNextCandidate()
-    if state == nil then break end
-    simeDebug("load value state:", tostring(state))
-    local comment = dict:getCurrentComment()
-    self.composition.display[i] = NewCandidate(state, comment, getText)
-  end
 end
 
 function Context:toggle()
