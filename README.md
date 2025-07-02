@@ -5,8 +5,8 @@ A simple input method with datrie based on file IO, instead of loading into memo
 四个大方向：
 - 拼音输入法
 - 多词典扩展管理
-    - 用户造词
-    - 细胞词库
+    - [ ] 用户造词
+    - [x] 细胞词库
 - 词典头部字节码
 - 状态机架构重构
 

@@ -1845,30 +1845,35 @@ local function NewCandidate(text, comment, getTextFunc)
   }
 end
 
---- Common Translation ------------------------------------------ {{{2
-
 ---@class Translation
----@field protected candidate DictIter?
-local Translation = Class()
+---@field public refine fun(byte: integer)
+---@field public next fun(): boolean
+---@field public peek fun(): Candidate
+---@field public isConsumed fun(): boolean
+---@field public seekCandidate fun(offset: integer)
 
-function Translation:init(cand)
+--- Simple Translation ------------------------------------------ {{{2
+
+---@class SimpleTranslation : Translation
+---@field protected candidate DictIter?
+local SimpleTranslation = Class()
+
+function SimpleTranslation:init(cand)
   self.candidate = cand
 end
 
-function Translation:refine(byte)
+function SimpleTranslation:refine(byte)
   self.candidate:reset():move(byte)
 end
 
-function Translation:next()
+function SimpleTranslation:next()
   local state = self.candidate:next()
   if state == nil then return false end
   simeDebug("load value state:", tostring(state))
-  -- TODO: ??
-  if self.candidate:peek() < 0 then return "~" end
   return true
 end
 
-function Translation:peek()
+function SimpleTranslation:peek()
   local state = self.candidate:peek()
   local comment = self.candidate:getCurrentComment()
   return NewCandidate(state, comment, function(cand)
@@ -1876,22 +1881,83 @@ function Translation:peek()
   end)
 end
 
-function Translation:isConsumed()
+function SimpleTranslation:isConsumed()
   return self.candidate:isConsumed()
 end
 
-function Translation:seekCandidate(offset)
+function SimpleTranslation:seekCandidate(offset)
   -- TODO: use buffer to optimize
   self.candidate:reset():skip(offset)
 end
 
+--- Complex Translation ----------------------------------------- {{{2
+
+---@class ComplexTranslation : Translation
+---@field protected candidates DictIter[]
+---@field protected anchor integer
+--- TODO: 多词典需要考虑权重时，按有序合并数组的方式进行，选头部最大的一项
+local ComplexTranslation = Class()
+
+function ComplexTranslation:init(cands)
+  self.candidates = cands
+  self.anchor = 1
+end
+
+function ComplexTranslation:refine(byte)
+  for _, cand in ipairs(self.candidates) do
+    cand:reset():move(byte)
+  end
+  self.anchor = 1
+end
+
+function ComplexTranslation:next()
+  local state
+  while state == nil and self.anchor <= #self.candidates do
+    state = self.candidates[self.anchor]:next()
+    if state == nil then self.anchor = self.anchor + 1 end
+  end
+  simeDebug("load value state:", tostring(state))
+  return state ~= nil
+end
+
+function ComplexTranslation:peek()
+  local anchor = self.anchor
+  local state = self.candidates[anchor]:peek()
+  local comment = self.candidates[anchor]:getCurrentComment()
+  return NewCandidate(state, comment, function(cand)
+    return self.candidates[anchor]:getValue(cand.text)
+  end)
+end
+
+function ComplexTranslation:isConsumed()
+  return self.anchor > #self.candidates
+    or self.anchor == #self.candidates
+    and self.candidates[self.anchor]:isConsumed()
+end
+
+-- TODO: use buffer to optimize
+function ComplexTranslation:seekCandidate(offset)
+  for i = 1, math.min(self.anchor, #self.candidates) do
+    self.candidates[i]:reset()
+  end
+  self.anchor = 1
+  local idx = 1
+  while idx <= offset and self.anchor <= #self.candidates do
+    if self.candidates[self.anchor]:next() == nil then
+      self.anchor = self.anchor + 1
+    else
+      idx = idx + 1
+    end
+  end
+end
+
 --- Script Translation ------------------------------------------ {{{2
 
----@class ScriptTranslation : Translation
+---@class ScriptTranslation : SimpleTranslation
 ---@field private separation integer[][][]: [0 for current byte, other for (tail, state) pair]
 ---@field private to_update integer[]
 ---@field private abbre boolean
-local ScriptTranslation = Class({}, Translation)
+local ScriptTranslation = Class({}, SimpleTranslation)
 
 function ScriptTranslation:init(cand, input)
   self.candidate = cand
@@ -2029,13 +2095,13 @@ end
 
 --- Macro Translation ------------------------------------------- {{{2
 
----@class MacroTranslation : Translation
+---@class MacroTranslation: Translation
 ---@field private macros table<string, Candidate[]>
----@field private anchor integer
-local MacroTranslation = Class({}, Translation)
+---@field private cur_id integer
+local MacroTranslation = Class()
 
 function MacroTranslation:init(macros)
-  self.macros, self.anchor = macros or {}, 0
+  self.macros, self.cur_id = macros or {}, 0
 end
 
 function MacroTranslation:refine(byte)
@@ -2044,21 +2110,21 @@ function MacroTranslation:refine(byte)
 end
 
 function MacroTranslation:next()
-  if self.anchor > #self.macros then return false end
-  self.anchor = self.anchor + 1
+  if self.cur_id > #self.macros then return false end
+  self.cur_id = self.cur_id + 1
   return true
 end
 
 function MacroTranslation:peek()
-  return self.macros[self.anchor]
+  return self.macros[self.cur_id]
 end
 
 function MacroTranslation:isConsumed()
-  return self.anchor > #self.macros
+  return self.cur_id > #self.macros
 end
 
 function MacroTranslation:seekCandidate(offset)
-  self.anchor = offset
+  self.cur_id = offset
 end
 
 --- Dict Manager ------------------------------------------------ {{{1
@@ -2117,6 +2183,7 @@ function DictManagerFactory:close(dict_hash)
 
   local origin_hash = self.dict_pool[dict_hash].meta_info.origin_hash
   if origin_hash then
+    if self.dict_ref_counters[origin_hash] <= 0 then return end
     assert(self.dict_ref_counters[origin_hash] > 0, "Released origin dict before the release of its reverse lookup dict")
     DictManagerFactory:close(origin_hash)
   end
@@ -2126,13 +2193,13 @@ end
 
 ---@class DictManager
 ---@field protected dicts Dict[]
----@field protected current_dict Dict
+---@field private single_dict boolean
 local DictManager = Class()
 
 ---@param dicts Dict[]
 function DictManager:init(dicts)
   self.dicts = dicts
-  self.current_dict = dicts[1]
+  self.single_dict = #dicts == 1
 end
 
 function DictManager:close()
@@ -2142,11 +2209,21 @@ function DictManager:close()
 end
 
 function DictManager:getTranslation(input)
-  local candidate = DictIter(self.current_dict)
-  local state = candidate:lookup(input)
-  if state == nil then return Translation(candidate) end
-  candidate:reroot(state)
-  return Translation(candidate)
+  if self.single_dict then
+    local candidate = DictIter(self.dicts[1])
+    local state = candidate:lookup(input)
+    if state == nil then return SimpleTranslation(candidate) end
+    candidate:reroot(state)
+    return SimpleTranslation(candidate)
+  else
+    local cands = {}
+    for _, dict in ipairs(self.dicts) do
+      local cand = DictIter(dict)
+      cand:reroot(cand:lookup(input))
+      table.insert(cands, cand)
+    end
+    return ComplexTranslation(cands)
+  end
 end
 
 --- Script Dict Manager ----------------------------------------- {{{2
@@ -2155,7 +2232,7 @@ end
 local ScriptDictManager = Class({}, DictManager)
 
 function ScriptDictManager:getTranslation(input)
-  local candidate = DictIter(self.current_dict, 1)
+  local candidate = DictIter(self.dicts[1], 1)
   return ScriptTranslation(candidate, input)
 end
 
@@ -2277,7 +2354,6 @@ function State:get_ascii_composer(ctx, input)
   if input == KeyCode.Shift then return { 'toggle' }
   elseif ctx.switches.ascii_mode then return { 'normalProcess' }
   elseif not ctx.composition:isComposing() then
-    -- INFO: 必为空状态
     if input >= '0' and input <= '9' then return { 'number' }
     elseif input == 'z' then return { 'lookup' }
     elseif input >= 'a' and input <= 'z' then return { 'letter' }
@@ -2399,7 +2475,11 @@ end
 
 function ChineseState:init(schema)
   local Manager = schema.enable_sentence and ScriptDictManager or DictManager
-  self.db = Manager({DictManagerFactory:create(schema.db_mode, schema.db_path)})
+  local dicts = {}
+  for i, dict in ipairs(schema.dicts or {schema}) do
+    dicts[i] = DictManagerFactory:create(dict.db_mode, dict.db_path)
+  end
+  self.db = Manager(dicts)
   self.max_code_len = schema.max_code_len or 0
   self.preedit_format = schema.preedit_format
   self.alphabet = schema.alphabet or self.alphabet
