@@ -20,7 +20,7 @@ new_work(function()
 end)
 
 new_work(function()
-  print("Building Chinese dict...")
+  print("Building User dict...")
   require("sime").DictTools.buildWith("db/cell.bin", "dicts/user.txt", { compress = true })
   return "cell.bin"
 end)
