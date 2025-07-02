@@ -85,7 +85,7 @@ local function get_cmdline_pos()
 end
 
 local function set_candidates_win(composition)
-  if composition.is_composing then
+  if composition:isComposing() then
     local input = composition:getInput()
     buf_config.width = #input
     local selected_candidate = composition:getSelectedCandidateId()
@@ -154,7 +154,7 @@ local function get_preedit_info(composition)
 end
 
 local function set_preedit_extmark(composition, opts)
-  if composition.is_composing then
+  if composition:isComposing() then
     local virt_text = {}
     local input = composition:getInput()
     -- 对于无编码显示的情况可以添加一个当前码长提示，用什么符号表示还没想好

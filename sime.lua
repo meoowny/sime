@@ -1232,6 +1232,10 @@ end
 
 --- Load, close and dump ---------------------------------------- {{{2
 
+function Dict:isLoaded()
+  return self.key and self.value
+end
+
 ---@protected
 function Dict:load()
   if self.origin_dict and not self.origin_dict:isLoaded() then
@@ -1391,28 +1395,11 @@ function Dict:convert(filename)
   -- f:close()
 end
 
---- Application Layer ------------------------------------------- {{{2
-
-function Dict:isLoaded()
-  return self.key and self.value
-end
-
-function Dict:isReverseLookup()
-  return self.origin_dict ~= nil
-end
-
-function Dict:lookup(input)
-  -- lazy loading
-  if not self:isLoaded() then self:load() end
-  simeDebug("walk to:", input)
-  return self.key:walk(input)
-end
-
 --- Dictionary Iterator ----------------------------------------- {{{1
 
 ---@class DictIter : Dict
 ---@field private dict Dict
----@field private chained_iter DictIter : TODO
+---@field private chained_iters DictIter[2] : TODO
 ---@field private root_state integer?
 ---@field private current_state integer?
 ---@field private bytes integer[]
@@ -1511,24 +1498,24 @@ function DictIter:reset()
   return self
 end
 
-function DictIter:getBytes()
-  return self.bytes
-end
+--- Application layer ------------------------------------------- {{{2
 
 function DictIter:getCurrentComment()
   -- NOTE: Magic number -1，见 Iterator:next() 的说明
   -- (以上说明主要针对 ScriptTranslation)
   if self.head_size > 0 and self:peek() < 0 then return "~" end
-  local bytes = self.dict:isReverseLookup()
-                and self:getReverseKey(self:peek())
-                or self:getBytes()
+  local bytes = self.bytes
+  if self.dict.origin_dict then
+    if not self.dict:isLoaded() then self.dict:load() end
+    local value_state = self.dict.key:getBase(self:peek())
+    bytes = self.dict.origin_dict.key:getValue(value_state)
+  end
   local comment = string.char(unpack(bytes)):match("[^\t]*\t")
   return comment and #comment > 1 and comment:sub(1, -2) or nil
 end
 
---- Application layer ------------------------------------------- {{{2
-
 function DictIter:lookup(input)
+  -- lazy loading
   if not self.dict:isLoaded() then self.dict:load() end
   simeDebug("walk to:", input)
   return self.dict.key:walk(input)
@@ -1551,19 +1538,10 @@ end
 function DictIter:getValue(state)
   if not self.dict:isLoaded() then self.dict:load() end
   local id = self.dict.key:getBase(state)
-  if self.dict:isReverseLookup() then
+  if self.dict.origin_dict then
     id = self.dict.origin_dict.key:getBase(id)
   end
   return string.char(unpack(self.dict.value:getValue(id)))
-end
-
----@param state integer
----@return integer[]?
-function DictIter:getReverseKey(state)
-  if not self.dict:isLoaded() then self.dict:load() end
-  if not self.dict:isReverseLookup() then return end
-  local value_state = self.dict.key:getBase(state)
-  return self.dict.origin_dict.key:getValue(value_state)
 end
 
 -- TODO: 未处理反查码表，反查码表的权重信息待设计
@@ -1925,13 +1903,12 @@ function ScriptTranslation:init(cand, input)
   -- 精准候选可以添加 tab 限定范围
   -- 最长匹配可以先和首项候选一起，先完成最长项分割，然后首项候选暂时选择各
   -- 段首选
-  if #input > 0 then
-    for i = 1, #input do
-      self:updateSeparation(input:byte(i))
-    end
+  for i = 1, #input do
+    self:updateSeparation(input:byte(i))
   end
-  local state = self.candidate:lookup(input)
-  if state == nil then return end
+  local head_separation = self.separation[1]
+  local state = head_separation and #head_separation > 0
+                and head_separation[#head_separation][2] or Dict.INITIAL_KEY
   self.candidate:reroot(state)
 end
 
@@ -1954,6 +1931,8 @@ function ScriptTranslation:updateSeparation(new_byte)
     end
   end
   self.to_update = new_to_update
+  -- TODO: backspace 优化时，separation 根据 len 删除即可
+  -- to_update 可能需要重新构建
 end
 
 ---音节尾结点保存最优来源与相应权重，然后从终点反向遍历得到整体最优路径
@@ -2146,8 +2125,8 @@ end
 --- Dict Manager ------------------------------------------------ {{{2
 
 ---@class DictManager
----@field private dicts Dict[]
----@field private current_dict Dict
+---@field protected dicts Dict[]
+---@field protected current_dict Dict
 local DictManager = Class()
 
 ---@param dicts Dict[]
@@ -2173,8 +2152,6 @@ end
 --- Script Dict Manager ----------------------------------------- {{{2
 
 ---@class ScriptDictManager : DictManager method: close
----@field private dicts Dict[]
----@field private current_dict Dict
 local ScriptDictManager = Class({}, DictManager)
 
 function ScriptDictManager:getTranslation(input)
@@ -2299,7 +2276,7 @@ function State:getProcessor(input) _ = input end
 function State:get_ascii_composer(ctx, input)
   if input == KeyCode.Shift then return { 'toggle' }
   elseif ctx.switches.ascii_mode then return { 'normalProcess' }
-  elseif not ctx.composition.is_composing then
+  elseif not ctx.composition:isComposing() then
     -- INFO: 必为空状态
     if input >= '0' and input <= '9' then return { 'number' }
     elseif input == 'z' then return { 'lookup' }
@@ -2452,14 +2429,14 @@ function ChineseState:letter(ctx, input)
     self:select(ctx, { keep = true })
   end
 
+  local is_composing = composition:isComposing()
   composition.preedit_format = self.preedit_format or {}
   composition.page_offset = 0
   composition.selected_candidate = 1
   composition:pushInput(input)
-  if composition.is_composing then self:refineCandidate(ctx, input)
+  if is_composing then self:refineCandidate(ctx, input)
   else self:loadCandidate(ctx)
   end
-  composition.is_composing = true
   return self
 end
 
@@ -2517,7 +2494,6 @@ end
 
 function MacroState:letter(ctx, input)
   ctx.composition:pushInput(input)
-  ctx.composition.is_composing = true
   self:loadCandidate(ctx)
   return MacroState
 end
@@ -2550,7 +2526,6 @@ end
 
 function NumberState:number(ctx, input)
   ctx.composition:pushInput(input)
-  ctx.composition.is_composing = true
   return NumberState
 end
 
@@ -2579,11 +2554,9 @@ end
 --- Composition & Context ---------------------------------------------- {{{1
 
 ---@class Composition
----@field input string: 与 is_composing 相关联，在 state 外 input 空则 is_composing 为假
----                     但 state 内部处理时并不保持同步修改，如中英模式的 letter 中
+---@field input string
 ---@field selected_candidate integer
 ---@field display Candidate[]: items to be displayed, include items to be selected and input chars.
----@field is_composing boolean
 ---@field output string?: nil for origin input and '' for empty output, when confirm is true the output is written on the screen
 ---@field confirm boolean: whether the output should be written.
 ---@field page_offset integer: work with display and candidate, which range of candidate items will be displayed
@@ -2593,7 +2566,6 @@ local Composition = Class()
 
 function Composition:init()
   self.input = ''
-  self.is_composing = false
   self.selected_candidate = 1
   self.display = {}
   self.output = ''
@@ -2608,11 +2580,15 @@ function Composition:resetOutput()
 end
 
 function Composition:reset()
-  self.input, self.is_composing, self.selected_candidate = '', false, 1
+  self.input, self.selected_candidate = '', 1
   self.page_offset = 0
   self.preedit_format = {}
   for k = 1, #self.display do self.display[k] = nil end
   self.translation = nil
+end
+
+function Composition:isComposing()
+  return self.input ~= ''
 end
 
 function Composition:renewCandidate(ctx, input, db)
@@ -2696,15 +2672,13 @@ end
 function Composition:page(ctx, is_up)
   if is_up and not self.translation:isConsumed() then
     self.page_offset = self.page_offset + ctx.page_size
-    self:loadCandidate(ctx)
-    return true
   elseif not is_up and self.page_offset > 0 then
     self.page_offset = self.page_offset - ctx.page_size
     self.translation:seekCandidate(self.page_offset)
-    self:loadCandidate(ctx)
-    return true
+  else return false
   end
-  return false
+  self:loadCandidate(ctx)
+  return true
 end
 
 ---@class Context
