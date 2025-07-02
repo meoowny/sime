@@ -823,82 +823,6 @@ function Datrie:getValue(state, delimiter, n)
   end
   return result
 end
-local Iterator = Class()
-function Iterator:init(trie, head_size, root_state)
-  self.trie, self.bytes = trie, {}
-  self.root_state, self.current_state = root_state, root_state
-  self.ptr, self.head_size = 0, head_size or 0
-end
-function Iterator:reroot(root_state)
-  self.root_state = root_state
-  self.current_state = root_state
-  self.bytes = {}
-  self.ptr = 0
-  return self
-end
-function Iterator:move(byte, kept_root)
-  self.ptr = 0
-  if self.current_state == nil then return self end
-  self.current_state = self.trie:step(self.current_state, byte) or kept_root
-  self.root_state = self.current_state
-  self.bytes = {}
-  return self
-end
-function Iterator:next()
-  if self.ptr <= self.head_size then
-    self.ptr = self.ptr + 1
-    if self.ptr <= self.head_size then
-      return -self.ptr
-    end
-  end
-  if self.current_state == nil then return end
-  repeat
-    local next_state, new_byte = self.trie:getNextChild(self.current_state, true)
-    if next_state and new_byte then
-      table.insert(self.bytes, new_byte)
-      self.current_state = next_state
-    else
-      if not self.bytes[1] then self.current_state = nil end
-      while self.bytes[1] do
-        local current_byte = table.remove(self.bytes)
-        local parent_state = assert(self.trie:getCheck(self.current_state), "Invalid state")
-        local sibling_state, sibling_byte = self.trie:getNextChild(parent_state, true, current_byte + 1)
-        if sibling_state then
-          table.insert(self.bytes, sibling_byte)
-          self.current_state = sibling_state
-          break
-        else
-          self.current_state = parent_state ~= self.root_state and parent_state or nil
-        end
-      end
-    end
-  until self.current_state == nil or self.trie:isLeaf(self.current_state)
-  return self.current_state
-end
-function Iterator:skip(n)
-  for _ = 1, n do
-    if self:next() == nil then break end
-  end
-  return self
-end
-function Iterator:peek()
-  if self.ptr <= self.head_size then
-    return -self.ptr
-  end
-  return self.current_state
-end
-function Iterator:isConsumed()
-  return self.ptr > self.head_size and self.current_state == nil
-end
-function Iterator:reset()
-  self.current_state = self.root_state
-  self.bytes = {}
-  self.ptr = 0
-  return self
-end
-function Iterator:getBytes()
-  return self.bytes
-end
 local DictMetaInfo = Class()
 function DictMetaInfo:init(header)
   assert(#header >= HEADER_SIZE * 4)
@@ -929,6 +853,9 @@ function Dict:init(db_mode, dict_path, origin_dict, meta_info)
   self.dict_mode = db_mode
   self.origin_dict = origin_dict
   self.meta_info = meta_info
+end
+function Dict:isLoaded()
+  return self.key and self.value
 end
 function Dict:load()
   if self.origin_dict and not self.origin_dict:isLoaded() then
@@ -1061,61 +988,124 @@ function Dict:dump(filename, need_compress)
   return self
 end
 function Dict:convert(filename)
-  if not self:isLoaded() then self:load() end
-  local f = io.open(filename, "w")
-  if not f then return end
-  local iter = assert(self:getNewCandidate())
-  iter:reroot(Datrie.INITIAL_STATE)
-  while not iter:isConsumed() do
-    local state = iter:next()
-    if not state then break end
-    local key = string.char(unpack(self.key:getValue(state))):sub(1, -3)
-    local value = self:getValue(state)
-    f:write(key .. '\t' .. value .. '\n')
+  _ = filename
+end
+local DictIter = Class()
+function DictIter:init(dict, head_size, root_state)
+  self.dict, self.bytes = dict, {}
+  self.root_state, self.current_state = root_state, root_state
+  self.ptr, self.head_size = 0, head_size or 0
+end
+function DictIter:reroot(root_state)
+  self.root_state = root_state
+  self.current_state = root_state
+  self.bytes = {}
+  self.ptr = 0
+  return self
+end
+function DictIter:move(byte, kept_root)
+  if not self.dict:isLoaded() then self.dict:load() end
+  self.ptr = 0
+  if self.current_state == nil then return self end
+  self.current_state = self.dict.key:step(self.current_state, byte) or kept_root
+  self.root_state = self.current_state
+  self.bytes = {}
+  return self
+end
+function DictIter:next()
+  if not self.dict:isLoaded() then self.dict:load() end
+  if self.ptr <= self.head_size then
+    self.ptr = self.ptr + 1
+    if self.ptr <= self.head_size then
+      return -self.ptr
+    end
   end
-  f:close()
+  if self.current_state == nil then return end
+  repeat
+    local next_state, new_byte = self.dict.key:getNextChild(self.current_state, true)
+    if next_state and new_byte then
+      table.insert(self.bytes, new_byte)
+      self.current_state = next_state
+    else
+      if not self.bytes[1] then self.current_state = nil end
+      while self.bytes[1] do
+        local current_byte = table.remove(self.bytes)
+        local parent_state = assert(self.dict.key:getCheck(self.current_state), "Invalid state")
+        local sibling_state, sibling_byte = self.dict.key:getNextChild(parent_state, true, current_byte + 1)
+        if sibling_state then
+          table.insert(self.bytes, sibling_byte)
+          self.current_state = sibling_state
+          break
+        else
+          self.current_state = parent_state ~= self.root_state and parent_state or nil
+        end
+      end
+    end
+  until self.current_state == nil or self.dict.key:isLeaf(self.current_state)
+  return self.current_state
 end
-function Dict:isLoaded()
-  return self.key and self.value
+function DictIter:skip(n)
+  for _ = 1, n do
+    if self:next() == nil then break end
+  end
+  return self
 end
-function Dict:isReverseLookup()
-  return self.origin_dict ~= nil
+function DictIter:peek()
+  if self.ptr <= self.head_size then
+    return -self.ptr
+  end
+  return self.current_state
 end
-function Dict:getNewCandidate(head_size)
-  if not self:isLoaded() then self:load() end
-  return Iterator(self.key, head_size)
+function DictIter:isConsumed()
+  return self.ptr > self.head_size and self.current_state == nil
 end
-function Dict:lookup(input)
-  if not self:isLoaded() then self:load() end
-  return self.key:walk(input)
+function DictIter:reset()
+  self.current_state = self.root_state
+  self.bytes = {}
+  self.ptr = 0
+  return self
 end
-function Dict:stepKey(state, byte)
-  return self.key:step(state, byte)
+function DictIter:getCurrentComment()
+  if self.head_size > 0 and self:peek() < 0 then return "~" end
+  local bytes = self.bytes
+  if self.dict.origin_dict then
+    if not self.dict:isLoaded() then self.dict:load() end
+    local value_state = self.dict.key:getBase(self:peek())
+    bytes = self.dict.origin_dict.key:getValue(value_state)
+  end
+  local comment = string.char(unpack(bytes)):match("[^\t]*\t")
+  return comment and #comment > 1 and comment:sub(1, -2) or nil
 end
-function Dict:getFirstChild(state)
-  if state == nil or self.key:isSpare(state) then return nil end
-  while state and not self.key:isLeaf(state) do
-    state = self.key:getNextChild(state, true)
+function DictIter:lookup(input)
+  if not self.dict:isLoaded() then self.dict:load() end
+  return self.dict.key:walk(input)
+end
+function DictIter:stepKey(state, byte)
+  if not self.dict:isLoaded() then self.dict:load() end
+  return self.dict.key:step(state, byte)
+end
+function DictIter:getFirstChild(state)
+  if not self.dict:isLoaded() then self.dict:load() end
+  if state == nil or self.dict.key:isSpare(state) then return nil end
+  while state and not self.dict.key:isLeaf(state) do
+    state = self.dict.key:getNextChild(state, true)
   end
   return state
 end
-function Dict:getValue(state)
-  local id = self.key:getBase(state)
-  if self:isReverseLookup() then
-    id = self.origin_dict.key:getBase(id)
+function DictIter:getValue(state)
+  if not self.dict:isLoaded() then self.dict:load() end
+  local id = self.dict.key:getBase(state)
+  if self.dict.origin_dict then
+    id = self.dict.origin_dict.key:getBase(id)
   end
-  return string.char(unpack(self.value:getValue(id)))
+  return string.char(unpack(self.dict.value:getValue(id)))
 end
-function Dict:getReverseKey(state)
-  if not self:isReverseLookup() then return end
-  local value_state = self.key:getBase(state)
-  return self.origin_dict.key:getValue(value_state)
-end
-function Dict:getWeight(state)
+function DictIter:getWeight(state)
+  if not self.dict:isLoaded() then self.dict:load() end
   state = self:getFirstChild(state)
-  local id = state and self.key:getBase(state)
-  local weight_state = id and self.value:step(id, 9) -- '\t'
-  return weight_state and assert(self.value:getBase(weight_state)) or 5000000
+  local id = state and self.dict.key:getBase(state)
+  local weight_state = id and self.dict.value:step(id, 9) -- '\t'
+  return weight_state and assert(self.dict.value:getBase(weight_state)) or 5000000
 end
 local KeyValueSet = Class({ K = 65536 })
 function KeyValueSet:init(opts, origin_set)
@@ -1345,6 +1335,208 @@ function DictTools.erase(pattern)
     return not code:match(pattern) and code or nil, nil
   end
 end
+local function NewCandidate(text, comment, getTextFunc)
+  return {
+    text = text or "",
+    comment = comment,
+    getText = getTextFunc or function(self)
+      return self.text
+    end,
+  }
+end
+local SimpleTranslation = Class()
+function SimpleTranslation:init(cand)
+  self.candidate = cand
+end
+function SimpleTranslation:refine(byte)
+  self.candidate:reset():move(byte)
+end
+function SimpleTranslation:next()
+  local state = self.candidate:next()
+  if state == nil then return false end
+  return true
+end
+function SimpleTranslation:peek()
+  local state = self.candidate:peek()
+  local comment = self.candidate:getCurrentComment()
+  return NewCandidate(state, comment, function(cand)
+    return self.candidate:getValue(cand.text)
+  end)
+end
+function SimpleTranslation:isConsumed()
+  return self.candidate:isConsumed()
+end
+function SimpleTranslation:seekCandidate(offset)
+  self.candidate:reset():skip(offset)
+end
+local ComplexTranslation = Class()
+function ComplexTranslation:init(cands)
+  self.candidates = cands
+  self.anchor = 1
+end
+function ComplexTranslation:refine(byte)
+  for _, cand in ipairs(self.candidates) do
+    cand:reset():move(byte)
+  end
+  self.anchor = 1
+end
+function ComplexTranslation:next()
+  local state
+  while state == nil and self.anchor <= #self.candidates do
+    state = self.candidates[self.anchor]:next()
+    if state == nil then self.anchor = self.anchor + 1 end
+  end
+  return state ~= nil
+end
+function ComplexTranslation:peek()
+  local anchor = self.anchor
+  local state = self.candidates[anchor]:peek()
+  local comment = self.candidates[anchor]:getCurrentComment()
+  return NewCandidate(state, comment, function(cand)
+    return self.candidates[anchor]:getValue(cand.text)
+  end)
+end
+function ComplexTranslation:isConsumed()
+  return self.anchor > #self.candidates
+    or self.anchor == #self.candidates
+    and self.candidates[self.anchor]:isConsumed()
+end
+function ComplexTranslation:seekCandidate(offset)
+  for i = 1, math.min(self.anchor, #self.candidates) do
+    self.candidates[i]:reset()
+  end
+  self.anchor = 1
+  local idx = 1
+  while idx <= offset and self.anchor <= #self.candidates do
+    if self.candidates[self.anchor]:next() == nil then
+      self.anchor = self.anchor + 1
+    else
+      idx = idx + 1
+    end
+  end
+end
+local ScriptTranslation = Class({}, SimpleTranslation)
+function ScriptTranslation:init(cand, input)
+  self.candidate = cand
+  self.separation = {}
+  self.to_update = {}
+  self.abbre = false
+  for i = 1, #input do
+    self:updateSeparation(input:byte(i))
+  end
+  local head_separation = self.separation[1]
+  local state = head_separation and #head_separation > 0
+                and head_separation[#head_separation][2] or Dict.INITIAL_KEY
+  self.candidate:reroot(state)
+end
+function ScriptTranslation:updateSeparation(new_byte)
+  local len = #self.separation + 1
+  local new_to_update = {}
+  table.insert(self.to_update, 1, {len, Dict.INITIAL_KEY})
+  self.separation[len] = { [0] = new_byte }
+  for _, p in ipairs(self.to_update) do
+    local i = p[1]
+    local node = self.candidate:stepKey(p[2], new_byte)
+    if node then
+      table.insert(new_to_update, {i, node})
+      node = self.abbre and node or self.candidate:stepKey(node, 9)
+      if node then -- '\t'
+        table.insert(self.separation[i], {len, node})
+      end
+    end
+  end
+  self.to_update = new_to_update
+end
+function ScriptTranslation:getOptimalSeparation()
+  local optimal_tail = {{0}}
+  local last_tail
+  for i, separation in ipairs(self.separation) do
+    if optimal_tail[i] then
+      for _, pair in ipairs(separation) do
+        local tail, state = pair[1], pair[2]
+        local weight = self.candidate:getWeight(state)
+        local partial_weight = weight + optimal_tail[i][1]
+        if not optimal_tail[tail + 1] then
+          optimal_tail[tail + 1] = {partial_weight, i}
+          last_tail = math.max(last_tail or 0, tail + 1)
+        elseif partial_weight <= optimal_tail[tail + 1][1] then
+          optimal_tail[tail + 1][1] = partial_weight
+          optimal_tail[tail + 1][2] = i
+        end
+      end
+    end
+  end
+  local result = { (not last_tail or last_tail <= #self.separation) and #self.separation or nil }
+  while last_tail and last_tail > 0 do
+    table.insert(result, 1, last_tail - 1)
+    last_tail = optimal_tail[last_tail][2]
+  end
+  if result[1] ~= 0 then table.insert(result, 1, 0) end
+  return result
+end
+function ScriptTranslation:getFirstCandidate()
+  local optimal_separation = self:getOptimalSeparation()
+  local cur_sep_idx = 2
+  local components = {}
+  local node, current_tail
+  for i, separation in ipairs(self.separation) do
+    node = node or Dict.INITIAL_KEY
+    current_tail = current_tail or optimal_separation[cur_sep_idx]
+    node = self.candidate:stepKey(node, separation[0]) ---@type integer? 可能无匹配项（如 fi）
+    if i == current_tail then
+      node = node and self.candidate:getFirstChild(
+        self.candidate:stepKey(node, 9) -- '\t'
+        or node
+      )
+      if node then
+        table.insert(components, self.candidate:getValue(node))
+      end
+      node = nil
+      current_tail = nil
+      cur_sep_idx = cur_sep_idx + 1
+    end
+  end
+  return table.concat(components)
+end
+function ScriptTranslation:refine(byte)
+  self:updateSeparation(byte)
+  local head_separation = self.separation[1]
+  local kept_state = head_separation and #head_separation > 0
+                      and head_separation[#head_separation][2] or nil
+  self.candidate:reset():move(byte, kept_state)
+end
+function ScriptTranslation:peek()
+  local state = self.candidate:peek()
+  local comment = self.candidate:getCurrentComment()
+  return NewCandidate(state, comment, function(cand)
+    if cand.text == -1 then
+      return self:getFirstCandidate()
+    else
+      return self.candidate:getValue(cand.text)
+    end
+  end)
+end
+local MacroTranslation = Class()
+function MacroTranslation:init(macros)
+  self.macros, self.cur_id = macros or {}, 0
+end
+function MacroTranslation:refine(byte)
+  _ = byte
+end
+function MacroTranslation:next()
+  if self.cur_id > #self.macros then return false end
+  self.cur_id = self.cur_id + 1
+  return true
+end
+function MacroTranslation:peek()
+  return self.macros[self.cur_id]
+end
+function MacroTranslation:isConsumed()
+  return self.cur_id > #self.macros
+end
+function MacroTranslation:seekCandidate(offset)
+  self.cur_id = offset
+end
 local DictManagerFactory = Class({ dict_pool = {}, dict_ref_counters = {} })
 function DictManagerFactory:create(db_mode, dict_path)
   if not (db_mode and dict_path) then return end
@@ -1376,6 +1568,7 @@ function DictManagerFactory:close(dict_hash)
   end
   local origin_hash = self.dict_pool[dict_hash].meta_info.origin_hash
   if origin_hash then
+    if self.dict_ref_counters[origin_hash] <= 0 then return end
     assert(self.dict_ref_counters[origin_hash] > 0, "Released origin dict before the release of its reverse lookup dict")
     DictManagerFactory:close(origin_hash)
   end
@@ -1383,174 +1576,34 @@ end
 local DictManager = Class()
 function DictManager:init(dicts)
   self.dicts = dicts
-  self.current_dict = dicts[1]
+  self.single_dict = #dicts == 1
 end
 function DictManager:close()
   for _, dict in ipairs(self.dicts) do
     DictManagerFactory:close(dict.meta_info.hash)
   end
 end
-function DictManager:load()
-  self.candidate = self.current_dict:getNewCandidate() -- `load` current_dict in `getNewCandidate`
-end
-function DictManager:reset()
-  self.candidate:reroot()
-end
-function DictManager:renewCandidate(ctx, input)
-  if not self.candidate then self:load() end
-  local state = self.current_dict:lookup(input)
-  if state == nil then return end
-  self.candidate:reroot(state)
-  ctx:loadCandidate(self)
-end
-function DictManager:refineCandidate(ctx, byte)
-  self.candidate:reset():move(byte)
-  ctx:loadCandidate(self)
-end
-function DictManager:getNextCandidate()
-  return self.candidate:next()
-end
-function DictManager:valueGetter()
-  return function(state)
-    return self.current_dict:getValue(state)
+function DictManager:getTranslation(input)
+  if self.single_dict then
+    local candidate = DictIter(self.dicts[1])
+    local state = candidate:lookup(input)
+    if state == nil then return SimpleTranslation(candidate) end
+    candidate:reroot(state)
+    return SimpleTranslation(candidate)
+  else
+    local cands = {}
+    for _, dict in ipairs(self.dicts) do
+      local cand = DictIter(dict)
+      cand:reroot(cand:lookup(input))
+      table.insert(cands, cand)
+    end
+    return ComplexTranslation(cands)
   end
-end
-function DictManager:getCurrentComment()
-  local bytes = self.current_dict:isReverseLookup()
-                and self.current_dict:getReverseKey(self.candidate:peek())
-                or self.candidate:getBytes()
-  local comment = string.char(unpack(bytes)):match("[^\t]*\t")
-  return comment and #comment > 1 and comment:sub(1, -2) or nil
-end
-function DictManager:isCandidateAvailable()
-  return not self.candidate:isConsumed()
-end
-function DictManager:seekCandidate(offset)
-  self.candidate:reset():skip(offset)
 end
 local ScriptDictManager = Class({}, DictManager)
-function ScriptDictManager:init(dicts)
-  self.dicts = dicts
-  self.current_dict = dicts[1]
-  self.separation = {}
-  self.to_update = {}
-  self.abbre = false
-end
-function ScriptDictManager:load()
-  self.candidate = self.current_dict:getNewCandidate(1) -- `load` current_dict in `getNewCandidate`
-end
-function ScriptDictManager:reset()
-  self.candidate:reroot()
-  self.separation = {}
-  self.to_update = {}
-end
-function ScriptDictManager:updateSeparation(new_byte)
-  local len = #self.separation + 1
-  local new_to_update = {}
-  table.insert(self.to_update, 1, {len, self.current_dict.INITIAL_KEY})
-  self.separation[len] = { [0] = new_byte }
-  for _, p in ipairs(self.to_update) do
-    local i = p[1]
-    local node = self.current_dict:stepKey(p[2], new_byte)
-    if node then
-      table.insert(new_to_update, {i, node})
-      node = self.abbre and node or self.current_dict:stepKey(node, 9)
-      if node then -- '\t'
-        table.insert(self.separation[i], {len, node})
-      end
-    end
-  end
-  self.to_update = new_to_update
-end
-function ScriptDictManager:getOptimalSeparation()
-  local optimal_tail = {{0}}
-  local last_tail
-  for i, separation in ipairs(self.separation) do
-    if optimal_tail[i] then
-      for _, pair in ipairs(separation) do
-        local tail, state = pair[1], pair[2]
-        local weight = self.current_dict:getWeight(state)
-        local partial_weight = weight + optimal_tail[i][1]
-        if not optimal_tail[tail + 1] then
-          optimal_tail[tail + 1] = {partial_weight, i}
-          last_tail = math.max(last_tail or 0, tail + 1)
-        elseif partial_weight <= optimal_tail[tail + 1][1] then
-          optimal_tail[tail + 1][1] = partial_weight
-          optimal_tail[tail + 1][2] = i
-        end
-      end
-    end
-  end
-  local result = { (not last_tail or last_tail <= #self.separation) and #self.separation or nil }
-  while last_tail and last_tail > 0 do
-    table.insert(result, 1, last_tail - 1)
-    last_tail = optimal_tail[last_tail][2]
-  end
-  if result[1] ~= 0 then table.insert(result, 1, 0) end
-  return result
-end
-function ScriptDictManager:getFirstCandidate()
-  local optimal_separation = self:getOptimalSeparation()
-  local cur_sep_idx = 2
-  local components = {}
-  local node, current_tail
-  for i, separation in ipairs(self.separation) do
-    node = node or self.current_dict.INITIAL_KEY
-    current_tail = current_tail or optimal_separation[cur_sep_idx]
-    node = self.current_dict:stepKey(node, separation[0]) ---@type integer? 可能无匹配项（如 fi）
-    if i == current_tail then
-      node = node and self.current_dict:getFirstChild(
-        self.current_dict:stepKey(node, 9) -- '\t'
-        or node
-      )
-      if node then
-        table.insert(components, self.current_dict:getValue(node))
-      end
-      node = nil
-      current_tail = nil
-      cur_sep_idx = cur_sep_idx + 1
-    end
-  end
-  return table.concat(components)
-end
-function ScriptDictManager:renewCandidate(ctx, input)
-  if not self.candidate then self:load() end
-  self.separation = {}
-  self.to_update = {}
-  if #input > 0 then
-    for i = 1, #input do
-      self:updateSeparation(input:byte(i))
-    end
-  end
-  local state = self.current_dict:lookup(input)
-  if state == nil then return end
-  self.candidate:reroot(state)
-  ctx:loadCandidate(self)
-end
-function ScriptDictManager:refineCandidate(ctx, byte)
-  self:updateSeparation(byte)
-  local head_separation = self.separation[1]
-  local kept_state = head_separation and #head_separation > 0
-                      and head_separation[#head_separation][2] or nil
-  self.candidate:reset():move(byte, kept_state)
-  ctx:loadCandidate(self)
-end
-function ScriptDictManager:valueGetter()
-  return function(state)
-    if state == -1 then
-      return self:getFirstCandidate()
-    else
-      return self.current_dict:getValue(state)
-    end
-  end
-end
-function ScriptDictManager:getCurrentComment()
-  if self.candidate:peek() == -1 then return "~" end
-  local bytes = self.current_dict:isReverseLookup()
-                and self.current_dict:getReverseKey(self.candidate:peek())
-                or self.candidate:getBytes()
-  local comment = string.char(unpack(bytes)):match("[^\t]*\t")
-  return comment and #comment > 1 and comment:sub(1, -2) or nil
+function ScriptDictManager:getTranslation(input)
+  local candidate = DictIter(self.dicts[1], 1)
+  return ScriptTranslation(candidate, input)
 end
 local function parseMacroCommand(input)
   local iter = input:gmatch("[^/]+")
@@ -1567,32 +1620,23 @@ function MacroDict:init(macros)
   self.macros = macros or {}
   self.anchor, self.hijack = 1, true
 end
-function MacroDict:renewCandidate(ctx, input)
-  ctx.composition.display = {}
+function MacroDict:getTranslation(input, ctx)
   local cmd, args = parseMacroCommand(input)
   local macros = self.macros[cmd]
+  local candidates = {}
   if macros then
     self.hijack = false
     for i, macro in ipairs(macros) do
-      ctx.composition.display[i] = macro:display(ctx, args)
+      candidates[i] = macro:display(ctx, args)
       self.hijack = macro.hijack or self.hijack
     end
     self.command = { macros = macros, args = args }
   else self.command = nil
   end
+  return MacroTranslation(candidates)
 end
-function MacroDict:isCandidateAvailable() return false end
 function MacroDict:reset()
   self.hijack, self.anchor, self.command = true, 1, nil
-end
-local function NewCandidate(text, comment, getTextFunc)
-  return {
-    text = text or "",
-    comment = comment,
-    getText = getTextFunc or function(self)
-      return self.text
-    end,
-  }
 end
 local SwitchMacro = Class({ catagory = "switch" })
 function SwitchMacro:init(switch)
@@ -1632,7 +1676,7 @@ function State:getProcessor(input) _ = input end
 function State:get_ascii_composer(ctx, input)
   if input == KeyCode.Shift then return { 'toggle' }
   elseif ctx.switches.ascii_mode then return { 'normalProcess' }
-  elseif not ctx.composition.is_composing then
+  elseif not ctx.composition:isComposing() then
     if input >= '0' and input <= '9' then return { 'number' }
     elseif input == 'z' then return { 'lookup' }
     elseif input >= 'a' and input <= 'z' then return { 'letter' }
@@ -1660,7 +1704,7 @@ local EnglishState = Class({ alphabet = Matcher("abcdefghijklmnopqrstuvwxyzABCDE
 local ReverseLookupState = Class({}, ChineseState)
 function State:loadCandidate(ctx)
   if self.db then
-    self.db:renewCandidate(ctx, ctx.composition.input)
+    ctx.composition:renewCandidate(ctx, ctx.composition.input, self.db)
   end
 end
 function State:normalProcess(ctx, input)
@@ -1670,7 +1714,6 @@ end
 function State:clear(ctx, _)
   ctx.composition.confirm = true
   ctx.composition:reset()
-  if self.db then self.db:reset() end
   return EmptyState
 end
 function State:toggle(ctx, input)
@@ -1723,7 +1766,11 @@ function EmptyState:lookup(ctx, input)
 end
 function ChineseState:init(schema)
   local Manager = schema.enable_sentence and ScriptDictManager or DictManager
-  self.db = Manager({DictManagerFactory:create(schema.db_mode, schema.db_path)})
+  local dicts = {}
+  for i, dict in ipairs(schema.dicts or {schema}) do
+    dicts[i] = DictManagerFactory:create(dict.db_mode, dict.db_path)
+  end
+  self.db = Manager(dicts)
   self.max_code_len = schema.max_code_len or 0
   self.preedit_format = schema.preedit_format
   self.alphabet = schema.alphabet or self.alphabet
@@ -1741,21 +1788,21 @@ function ChineseState:getProcessor(input)
   end
 end
 function ChineseState:refineCandidate(ctx, input)
-  self.db:refineCandidate(ctx, input:byte(1))
+  ctx.composition:refineCandidate(ctx, input:byte(1))
 end
 function ChineseState:letter(ctx, input)
   local composition = ctx.composition
   if self.max_code_len > 0 and #composition.input >= self.max_code_len then
     self:select(ctx, { keep = true })
   end
+  local is_composing = composition:isComposing()
   composition.preedit_format = self.preedit_format or {}
   composition.page_offset = 0
   composition.selected_candidate = 1
   composition:pushInput(input)
-  if composition.is_composing then self:refineCandidate(ctx, input)
+  if is_composing then self:refineCandidate(ctx, input)
   else self:loadCandidate(ctx)
   end
-  composition.is_composing = true
   return self
 end
 function ChineseState:redirect(ctx, input)
@@ -1774,7 +1821,7 @@ function ChineseState:select(ctx, input)
   return self:clear(ctx, input)
 end
 function ChineseState:page(ctx, input)
-  ctx.composition:page(self.db, ctx, not input or input.is_up)
+  ctx.composition:page(ctx, not input or input.is_up)
   return self
 end
 function MacroState:init(macros_set)
@@ -1787,6 +1834,10 @@ function MacroState:getProcessor(input)
   elseif input >= '!' and input <= '~' then return { 'letter' }
   end
 end
+function MacroState:clear(ctx, input)
+  self.db:reset()
+  return State:clear(ctx, input)
+end
 function MacroState:slash(ctx, input)
   if ctx.composition.input == '/' or not self.db.hijack then
     self:clear(ctx, input)
@@ -1796,7 +1847,6 @@ function MacroState:slash(ctx, input)
 end
 function MacroState:letter(ctx, input)
   ctx.composition:pushInput(input)
-  ctx.composition.is_composing = true
   self:loadCandidate(ctx)
   return MacroState
 end
@@ -1823,7 +1873,6 @@ function NumberState:getProcessor(input)
 end
 function NumberState:number(ctx, input)
   ctx.composition:pushInput(input)
-  ctx.composition.is_composing = true
   return NumberState
 end
 function NumberState:normalProcess(ctx, input)
@@ -1831,33 +1880,52 @@ function NumberState:normalProcess(ctx, input)
   return EmptyState:process(ctx, input)
 end
 function EnglishState:refineCandidate(ctx, input)
-  self.db:refineCandidate(ctx, input:lower():byte(1))
+  ctx.composition:refineCandidate(ctx, input:lower():byte(1))
 end
 function EnglishState:loadCandidate(ctx)
-  self.db:renewCandidate(ctx, ctx.composition.input:lower())
+  ctx.composition:renewCandidate(ctx, ctx.composition.input:lower(), self.db)
 end
 function ReverseLookupState:loadCandidate(ctx)
-  self.db:renewCandidate(ctx, ctx.composition.input:sub(2))
+  ctx.composition:renewCandidate(ctx, ctx.composition.input:sub(2), self.db)
 end
 local Composition = Class()
 function Composition:init()
   self.input = ''
-  self.is_composing = false
   self.selected_candidate = 1
   self.display = {}
   self.output = ''
   self.confirm = false
   self.page_offset = 0
   self.preedit_format = {}
+  self.translation = nil
 end
 function Composition:resetOutput()
   self.output, self.confirm = '', false
 end
 function Composition:reset()
-  self.input, self.is_composing, self.selected_candidate = '', false, 1
+  self.input, self.selected_candidate = '', 1
   self.page_offset = 0
   self.preedit_format = {}
   for k = 1, #self.display do self.display[k] = nil end
+  self.translation = nil
+end
+function Composition:isComposing()
+  return self.input ~= ''
+end
+function Composition:renewCandidate(ctx, input, db)
+  self.translation = db:getTranslation(input, ctx)
+  self:loadCandidate(ctx)
+end
+function Composition:refineCandidate(ctx, byte)
+  self.translation:refine(byte)
+  self:loadCandidate(ctx)
+end
+function Composition:loadCandidate(ctx)
+  self.display = {}
+  for i = 1, ctx.page_size do
+    if not self.translation:next() then break end
+    self.display[i] = self.translation:peek()
+  end
 end
 function Composition:pushInput(input)
   self.input = self.input .. input
@@ -1889,7 +1957,7 @@ function Composition:navigate(ctx, is_forward, dict)
   if is_forward then
     if self.selected_candidate < display_len then
       self.selected_candidate = self.selected_candidate + 1
-    elseif dict and self:page(dict, ctx, true) then
+    elseif dict and self:page(ctx, true) then
       self.selected_candidate = 1
     end
   else
@@ -1901,23 +1969,21 @@ function Composition:navigate(ctx, is_forward, dict)
       elseif display_len == 1 then
         self.selected_candidate = 1
       end
-    elseif dict and self:page(dict, ctx, false) then
+    elseif dict and self:page(ctx, false) then
       self.selected_candidate = #self.display
     end
   end
 end
-function Composition:page(dict, ctx, is_up)
-  if is_up and dict:isCandidateAvailable() then
+function Composition:page(ctx, is_up)
+  if is_up and not self.translation:isConsumed() then
     self.page_offset = self.page_offset + ctx.page_size
-    ctx:loadCandidate(dict)
-    return true
   elseif not is_up and self.page_offset > 0 then
     self.page_offset = self.page_offset - ctx.page_size
-    dict:seekCandidate(self.page_offset)
-    ctx:loadCandidate(dict)
-    return true
+    self.translation:seekCandidate(self.page_offset)
+  else return false
   end
-  return false
+  self:loadCandidate(ctx)
+  return true
 end
 local Context = Class()
 function Context:init(user_config)
@@ -1957,19 +2023,6 @@ function Context:init(user_config)
   self.toggle_event = user_config and user_config.toggle_event or {}
   self.page_size = user_config and user_config.page_size or 5
   self.composition = Composition()
-end
-function Context:loadCandidate(dict)
-  local getValue = dict:valueGetter()
-  local getText = function(cand)
-    return getValue(cand.text)
-  end
-  self.composition.display = {}
-  for i = 1, self.page_size do
-    local state = dict:getNextCandidate()
-    if state == nil then break end
-    local comment = dict:getCurrentComment()
-    self.composition.display[i] = NewCandidate(state, comment, getText)
-  end
 end
 function Context:toggle()
   self.switches.ascii_mode = not self.switches.ascii_mode
@@ -2106,7 +2159,7 @@ local function get_cmdline_pos()
   return math.ceil(cmdline_width / columns), cmdline_width % columns
 end
 local function set_candidates_win(composition)
-  if composition.is_composing then
+  if composition:isComposing() then
     local input = composition:getInput()
     buf_config.width = #input
     local selected_candidate = composition:getSelectedCandidateId()
@@ -2170,7 +2223,7 @@ local function get_preedit_info(composition)
   end
 end
 local function set_preedit_extmark(composition, opts)
-  if composition.is_composing then
+  if composition:isComposing() then
     local virt_text = {}
     local input = composition:getInput()
     if opts.preedit_type == "preview" then
