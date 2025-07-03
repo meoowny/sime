@@ -30,13 +30,16 @@ local function Module()
 end
 
 ---@class Object
+---@field protected mt table
+---@field protected super table
 local Object = {}
 function Object:init() end
 
 local function Class(static_members, parent)
   local class = static_members or {}
   class.__index = class
-  local meta_class = { __index = parent or Object }
+  class.super = parent or Object
+  local meta_class = { __index = class.super }
   class.mt = meta_class -- 用于优化 __call，如 Num64 处可以减少一次 init 调用
   function meta_class:__call(...)
     local obj = setmetatable({}, class)
@@ -114,7 +117,7 @@ end
 
 --- XXH64 Implements -------------------------------------------- {{{2
 
----@class Num64
+---@class Num64 : Object
 ---@field private hi integer
 ---@field private lo integer
 local Num64 = Class()
@@ -477,7 +480,7 @@ end
 
 --- LRU Cache --------------------------------------------------- {{{2
 
----@class LRUNode
+---@class LRUNode : Object
 ---@field key any
 ---@field value any
 ---@field prev LRUNode?
@@ -1404,16 +1407,18 @@ end
 ---@field private current_state integer?
 ---@field private bytes integer[]
 ---@field private ptr integer
----@field private head_size integer
 local DictIter = Class()
 
 ---@param dict Dict
----@param head_size integer?
 ---@param root_state integer?
-function DictIter:init(dict, head_size, root_state)
+function DictIter:init(dict, root_state)
   self.dict, self.bytes = dict, {}
   self.root_state, self.current_state = root_state, root_state
-  self.ptr, self.head_size = 0, head_size or 0
+  self.ptr = 0
+end
+
+function DictIter:getPtr()
+  return self.ptr
 end
 
 function DictIter:reroot(root_state)
@@ -1440,13 +1445,16 @@ end
 ---@return integer?
 function DictIter:next()
   if not self.dict:isLoaded() then self.dict:load() end
-  if self.ptr <= self.head_size then
-    self.ptr = self.ptr + 1
-    if self.ptr <= self.head_size then
-      return -self.ptr
+  if self.current_state == nil then
+    if self.root_state ~= nil and self.ptr == 0 then
+      self.current_state = self.root_state
+    else
+      assert(self.ptr > 1 or self.ptr <= 1 and self.root_state == nil)
+      self.ptr = math.max(self.ptr, 1)
+      return
     end
   end
-  if self.current_state == nil then return end
+  self.ptr = self.ptr + 1
   repeat
     local next_state, new_byte = self.dict.key:getNextChild(self.current_state, true)
 
@@ -1481,14 +1489,11 @@ function DictIter:skip(n)
 end
 
 function DictIter:peek()
-  if self.ptr <= self.head_size then
-    return -self.ptr
-  end
   return self.current_state
 end
 
 function DictIter:isConsumed()
-  return self.ptr > self.head_size and self.current_state == nil
+  return self.current_state == nil
 end
 
 function DictIter:reset()
@@ -1503,7 +1508,6 @@ end
 function DictIter:getCurrentComment()
   -- NOTE: Magic number -1，见 Iterator:next() 的说明
   -- (以上说明主要针对 ScriptTranslation)
-  if self.head_size > 0 and self:peek() < 0 then return "~" end
   local bytes = self.bytes
   if self.dict.origin_dict then
     if not self.dict:isLoaded() then self.dict:load() end
@@ -1845,12 +1849,12 @@ local function NewCandidate(text, comment, getTextFunc)
   }
 end
 
----@class Translation
----@field public refine fun(byte: integer)
+---@class Translation : Object
+---@field public refine fun(self: Translation, byte: integer)
 ---@field public next fun(): boolean
 ---@field public peek fun(): Candidate
 ---@field public isConsumed fun(): boolean
----@field public seekCandidate fun(offset: integer)
+---@field public seekCandidate fun(self: Translation, offset: integer)
 
 --- Simple Translation ------------------------------------------ {{{2
 
@@ -1957,6 +1961,7 @@ end
 ---@field private separation integer[][][]: [0 for current byte, other for (tail, state) pair]
 ---@field private to_update integer[]
 ---@field private abbre boolean
+---@field private ptr integer
 local ScriptTranslation = Class({}, SimpleTranslation)
 
 function ScriptTranslation:init(cand, input)
@@ -1964,6 +1969,7 @@ function ScriptTranslation:init(cand, input)
   self.separation = {}
   self.to_update = {}
   self.abbre = false
+  self.ptr = 0
 
   -- TODO: 候选策略：成句输入时首项为句子，后续为最长匹配到最短匹配对应的精准候选
   -- 精准候选可以添加 tab 限定范围
@@ -2071,7 +2077,16 @@ function ScriptTranslation:getFirstCandidate()
   return table.concat(components)
 end
 
+function ScriptTranslation:next()
+  self.ptr = self.ptr + 1
+  if self.ptr == 1 then
+    return true
+  end
+  return self.super.next(self)
+end
+
 function ScriptTranslation:refine(byte)
+  self.ptr = 0
   self:updateSeparation(byte)
   -- TODO: 改用新的专有迭代器，以获取长度递减的首音节候选
   local head_separation = self.separation[1]
@@ -2081,16 +2096,25 @@ function ScriptTranslation:refine(byte)
 end
 
 function ScriptTranslation:peek()
-  local state = self.candidate:peek()
-  local comment = self.candidate:getCurrentComment()
+  local ptr = self.ptr
+  local state = ptr > 1 and self.candidate:peek()
+  local comment = ptr > 1 and self.candidate:getCurrentComment() or "~"
   return NewCandidate(state, comment, function(cand)
-    -- NOTE: Magic number -1，见 Iterator:next() 的说明
-    if cand.text == -1 then
+    if ptr == 1 then
       return self:getFirstCandidate()
     else
       return self.candidate:getValue(cand.text)
     end
   end)
+end
+
+function ScriptTranslation:isConsumed()
+  return self.ptr >= 1 and self.super.isConsumed(self)
+end
+
+function ScriptTranslation:seekCandidate(offset)
+  self.ptr = offset
+  self.super.seekCandidate(self, offset)
 end
 
 --- Macro Translation ------------------------------------------- {{{2
@@ -2232,7 +2256,7 @@ end
 local ScriptDictManager = Class({}, DictManager)
 
 function ScriptDictManager:getTranslation(input)
-  local candidate = DictIter(self.dicts[1], 1)
+  local candidate = DictIter(self.dicts[1])
   return ScriptTranslation(candidate, input)
 end
 
@@ -2482,7 +2506,7 @@ function ChineseState:init(schema)
   self.db = Manager(dicts)
   self.max_code_len = schema.max_code_len or 0
   self.preedit_format = schema.preedit_format
-  self.alphabet = schema.alphabet or self.alphabet
+  self.alphabet = schema.alphabet and Matcher(schema.alphabet) or self.alphabet
 end
 
 function ChineseState:getProcessor(input)
