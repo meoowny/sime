@@ -20,7 +20,8 @@ function Object:init() end
 local function Class(static_members, parent)
   local class = static_members or {}
   class.__index = class
-  local meta_class = { __index = parent or Object }
+  class.super = parent or Object
+  local meta_class = { __index = class.super }
   class.mt = meta_class -- 用于优化 __call，如 Num64 处可以减少一次 init 调用
   function meta_class:__call(...)
     local obj = setmetatable({}, class)
@@ -793,11 +794,11 @@ function Datrie:forEachChildByte(state, callback)
     end
   end
 end
-function Datrie:getNextChild(state, ignore_leaf, anchor_byte)
+function Datrie:getSiblingChild(state, ignore_leaf, anchor_byte, backward)
   local is_leaf, base = self:isLeaf(state)
   if ignore_leaf and is_leaf then return nil end
   base = math.abs(base or 0)
-  for byte = anchor_byte or 0, 255 do
+  for byte = anchor_byte or backward and 255 or 0, backward and 0 or 255, backward and -1 or 1 do
     local child_state = self:step(state, byte, base)
     if child_state then
       return child_state, byte
@@ -942,7 +943,7 @@ function Dict:push(key, value)
   local key_state = self.key:insert(Datrie.INITIAL_STATE, { (key .. '\t'):byte(1, -1) })
   local leaf_byte = 0
   while true do
-    local leaf_state, byte = self.key:getNextChild(key_state, true, leaf_byte)
+    local leaf_state, byte = self.key:getSiblingChild(key_state, true, leaf_byte)
     if leaf_state and self.key:getBase(leaf_state) == value_state then
       break
     elseif byte then leaf_byte = byte + 1
@@ -991,10 +992,13 @@ function Dict:convert(filename)
   _ = filename
 end
 local DictIter = Class()
-function DictIter:init(dict, head_size, root_state)
+function DictIter:init(dict, root_state)
   self.dict, self.bytes = dict, {}
   self.root_state, self.current_state = root_state, root_state
-  self.ptr, self.head_size = 0, head_size or 0
+  self.ptr = 0
+end
+function DictIter:getPtr()
+  return self.ptr
 end
 function DictIter:reroot(root_state)
   self.root_state = root_state
@@ -1012,17 +1016,22 @@ function DictIter:move(byte, kept_root)
   self.bytes = {}
   return self
 end
-function DictIter:next()
+function DictIter:next(backward)
   if not self.dict:isLoaded() then self.dict:load() end
-  if self.ptr <= self.head_size then
-    self.ptr = self.ptr + 1
-    if self.ptr <= self.head_size then
-      return -self.ptr
+  if self.current_state == nil then
+    if self.root_state ~= nil and
+      (not backward and self.ptr == 0 or backward and self.ptr > 1) then
+      self.current_state = self.root_state
+    else
+      assert(not backward and (self.ptr > 1 or self.ptr <= 1 and self.root_state == nil)
+        or backward and (self.ptr == 0 or self.ptr == 1 and self.root_state == nil))
+      self.ptr = backward and 0 or math.max(self.ptr, 1)
+      return
     end
   end
-  if self.current_state == nil then return end
+  self.ptr = self.ptr + (backward and -1 or 1)
   repeat
-    local next_state, new_byte = self.dict.key:getNextChild(self.current_state, true)
+    local next_state, new_byte = self.dict.key:getSiblingChild(self.current_state, true, nil, backward)
     if next_state and new_byte then
       table.insert(self.bytes, new_byte)
       self.current_state = next_state
@@ -1031,7 +1040,7 @@ function DictIter:next()
       while self.bytes[1] do
         local current_byte = table.remove(self.bytes)
         local parent_state = assert(self.dict.key:getCheck(self.current_state), "Invalid state")
-        local sibling_state, sibling_byte = self.dict.key:getNextChild(parent_state, true, current_byte + 1)
+        local sibling_state, sibling_byte = self.dict.key:getSiblingChild(parent_state, true, current_byte + (backward and -1 or 1), backward)
         if sibling_state then
           table.insert(self.bytes, sibling_byte)
           self.current_state = sibling_state
@@ -1044,20 +1053,17 @@ function DictIter:next()
   until self.current_state == nil or self.dict.key:isLeaf(self.current_state)
   return self.current_state
 end
-function DictIter:skip(n)
+function DictIter:skip(n, backward)
   for _ = 1, n do
-    if self:next() == nil then break end
+    if self:next(backward) == nil then break end
   end
   return self
 end
 function DictIter:peek()
-  if self.ptr <= self.head_size then
-    return -self.ptr
-  end
   return self.current_state
 end
 function DictIter:isConsumed()
-  return self.ptr > self.head_size and self.current_state == nil
+  return self.current_state == nil
 end
 function DictIter:reset()
   self.current_state = self.root_state
@@ -1066,7 +1072,6 @@ function DictIter:reset()
   return self
 end
 function DictIter:getCurrentComment()
-  if self.head_size > 0 and self:peek() < 0 then return "~" end
   local bytes = self.bytes
   if self.dict.origin_dict then
     if not self.dict:isLoaded() then self.dict:load() end
@@ -1088,7 +1093,7 @@ function DictIter:getFirstChild(state)
   if not self.dict:isLoaded() then self.dict:load() end
   if state == nil or self.dict.key:isSpare(state) then return nil end
   while state and not self.dict.key:isLeaf(state) do
-    state = self.dict.key:getNextChild(state, true)
+    state = self.dict.key:getSiblingChild(state, true)
   end
   return state
 end
@@ -1367,7 +1372,13 @@ function SimpleTranslation:isConsumed()
   return self.candidate:isConsumed()
 end
 function SimpleTranslation:seekCandidate(offset)
-  self.candidate:reset():skip(offset)
+  local ptr = self.candidate:getPtr()
+  local diff = math.abs(ptr - offset)
+  if offset < diff then
+    self.candidate:reset():skip(offset)
+  else
+    self.candidate:skip(diff, offset < ptr)
+  end
 end
 local ComplexTranslation = Class()
 function ComplexTranslation:init(cands)
@@ -1421,6 +1432,7 @@ function ScriptTranslation:init(cand, input)
   self.separation = {}
   self.to_update = {}
   self.abbre = false
+  self.ptr = 0
   for i = 1, #input do
     self:updateSeparation(input:byte(i))
   end
@@ -1498,7 +1510,15 @@ function ScriptTranslation:getFirstCandidate()
   end
   return table.concat(components)
 end
+function ScriptTranslation:next()
+  self.ptr = self.ptr + 1
+  if self.ptr == 1 then
+    return true
+  end
+  return self.super.next(self)
+end
 function ScriptTranslation:refine(byte)
+  self.ptr = 0
   self:updateSeparation(byte)
   local head_separation = self.separation[1]
   local kept_state = head_separation and #head_separation > 0
@@ -1506,15 +1526,23 @@ function ScriptTranslation:refine(byte)
   self.candidate:reset():move(byte, kept_state)
 end
 function ScriptTranslation:peek()
-  local state = self.candidate:peek()
-  local comment = self.candidate:getCurrentComment()
+  local ptr = self.ptr
+  local state = ptr > 1 and self.candidate:peek()
+  local comment = ptr > 1 and self.candidate:getCurrentComment() or "~"
   return NewCandidate(state, comment, function(cand)
-    if cand.text == -1 then
+    if ptr == 1 then
       return self:getFirstCandidate()
     else
       return self.candidate:getValue(cand.text)
     end
   end)
+end
+function ScriptTranslation:isConsumed()
+  return self.ptr >= 1 and self.super.isConsumed(self)
+end
+function ScriptTranslation:seekCandidate(offset)
+  self.ptr = offset
+  self.super.seekCandidate(self, offset - 1)
 end
 local MacroTranslation = Class()
 function MacroTranslation:init(macros)
@@ -1602,7 +1630,7 @@ function DictManager:getTranslation(input)
 end
 local ScriptDictManager = Class({}, DictManager)
 function ScriptDictManager:getTranslation(input)
-  local candidate = DictIter(self.dicts[1], 1)
+  local candidate = DictIter(self.dicts[1])
   return ScriptTranslation(candidate, input)
 end
 local function parseMacroCommand(input)
@@ -1773,7 +1801,7 @@ function ChineseState:init(schema)
   self.db = Manager(dicts)
   self.max_code_len = schema.max_code_len or 0
   self.preedit_format = schema.preedit_format
-  self.alphabet = schema.alphabet or self.alphabet
+  self.alphabet = schema.alphabet and Matcher(schema.alphabet) or self.alphabet
 end
 function ChineseState:getProcessor(input)
   if self.alphabet:match(input) then return { 'letter' }
