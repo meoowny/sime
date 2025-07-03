@@ -1483,9 +1483,9 @@ function DictIter:next(backward)
   return self.current_state
 end
 
-function DictIter:skip(n)
+function DictIter:skip(n, backward)
   for _ = 1, n do
-    if self:next() == nil then break end
+    if self:next(backward) == nil then break end
   end
   return self
 end
@@ -1892,8 +1892,13 @@ function SimpleTranslation:isConsumed()
 end
 
 function SimpleTranslation:seekCandidate(offset)
-  -- TODO: use buffer to optimize
-  self.candidate:reset():skip(offset)
+  local ptr = self.candidate:getPtr()
+  local diff = math.abs(ptr - offset)
+  if offset < diff then
+    self.candidate:reset():skip(offset)
+  else
+    self.candidate:skip(diff, offset < ptr)
+  end
 end
 
 --- Complex Translation ----------------------------------------- {{{2
@@ -1941,7 +1946,6 @@ function ComplexTranslation:isConsumed()
     and self.candidates[self.anchor]:isConsumed()
 end
 
--- TODO: use buffer to optimize
 function ComplexTranslation:seekCandidate(offset)
   for i = 1, math.min(self.anchor, #self.candidates) do
     self.candidates[i]:reset()
@@ -2116,7 +2120,7 @@ end
 
 function ScriptTranslation:seekCandidate(offset)
   self.ptr = offset
-  self.super.seekCandidate(self, offset)
+  self.super.seekCandidate(self, offset - 1)
 end
 
 --- Macro Translation ------------------------------------------- {{{2
