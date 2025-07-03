@@ -1947,6 +1947,7 @@ function ComplexTranslation:isConsumed()
 end
 
 function ComplexTranslation:seekCandidate(offset)
+  -- TODO: 使用双向迭代优化
   for i = 1, math.min(self.anchor, #self.candidates) do
     self.candidates[i]:reset()
   end
