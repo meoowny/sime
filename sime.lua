@@ -1406,7 +1406,8 @@ end
 ---@field private root_state integer?
 ---@field private current_state integer?
 ---@field private bytes integer[]
----@field private ptr integer
+---@field private ptr integer: 用于说明当前位置，0 表示未开始，迭代项数加一表示已结束，其余表示迭代到第几项
+---                           isConsumed 为真时，getPtr 减一即为迭代器容量
 local DictIter = Class()
 
 ---@param dict Dict
@@ -1495,7 +1496,7 @@ function DictIter:peek()
 end
 
 function DictIter:isConsumed()
-  return self.current_state == nil
+  return self.current_state == nil and self.ptr > 0
 end
 
 function DictIter:reset()
@@ -1906,12 +1907,14 @@ end
 ---@class ComplexTranslation : Translation
 ---@field protected candidates DictIter[]
 ---@field protected anchor integer
+---@field protected ptr integer
 --- TODO: 多词典需要考虑权重时，按有序合并数组的方式进行，选头部最大的一项
 local ComplexTranslation = Class()
 
 function ComplexTranslation:init(cands)
   self.candidates = cands
   self.anchor = 1
+  self.ptr = 0
 end
 
 function ComplexTranslation:refine(byte)
@@ -1919,9 +1922,11 @@ function ComplexTranslation:refine(byte)
     cand:reset():move(byte)
   end
   self.anchor = 1
+  self.ptr = 0
 end
 
 function ComplexTranslation:next()
+  self.ptr = self.ptr + 1
   local state
   while state == nil and self.anchor <= #self.candidates do
     state = self.candidates[self.anchor]:next()
@@ -1947,19 +1952,88 @@ function ComplexTranslation:isConsumed()
 end
 
 function ComplexTranslation:seekCandidate(offset)
-  -- TODO: 使用双向迭代优化
-  for i = 1, math.min(self.anchor, #self.candidates) do
-    self.candidates[i]:reset()
-  end
-  self.anchor = 1
-  local idx = 1
-  while idx <= offset and self.anchor <= #self.candidates do
-    if self.candidates[self.anchor]:next() == nil then
-      self.anchor = self.anchor + 1
-    else
-      idx = idx + 1
+  -- TODO: 使用双向迭代优化，ptr 成员已准备好
+  -- 可以检查当前迭代器可向后迭代多少，耗尽的迭代器可迭代容量大小，其余可迭
+  -- 代当前位置的大小
+  local diff = math.abs(self.ptr - offset)
+  if offset < diff or true then
+    -- local of, ac = offset, self.anchor
+    -- for i, cand in ipairs(self.candidates) do
+    --  if i > ac then break end
+    --  if of <= 0 then
+    --    cand:reset()
+    --  else
+    --    local is_consumed, ptr = cand:isConsumed(), cand:getPtr()
+    --    if is_consumed and ptr - 1 <= of then
+    --      of = of - ptr + 1
+    --    elseif is_consumed then
+    --      cand:reset():skip(of)
+    --      of = 0
+    --      self.anchor = i
+    --    else
+    --      local diff = math.abs(ptr - of)
+    --      if of < diff then
+    --        cand:reset():skip(of)
+    --        of = 0
+    --        self.anchor = i
+    --      else
+    --        cand:skip(diff, of < ptr)
+    --        if of <= ptr then
+    --          of = 0
+    --          self.anchor = i
+    --        else
+    --          local skipped = cand:getPtr() - (cand:isConsumed() and 1 or 0)
+    --          assert(skipped >= of)
+    --          of = of - skipped
+    --          if of <= 0 then self.anchor = i end
+    --        end
+    --      end
+    --    end
+    --  end
+    --  消耗 of，of < ptr 则使用 reset():skip 或 skip(backward)，更新 anchor
+    -- end
+    --
+    -- 或者使用简化逻辑：
+    -- local of = offset
+    -- for i = 1, math.min(self.anchor, #self.candidates) do
+    --  if of <= 0 then
+    --    self.candidates[i]:reset()
+    --  else
+    --    local is_consumed, ptr = self.candidates[i]:isConsumed(), self.candidates[i].getPtr()
+    --    if is_consumed and of >= ptr - 1 then
+    --      of = of - ptr + 1
+    --    else
+    --      self.candidates[i]:reset():skip(of)
+    --      local skipped = self.candidates[i]:getPtr() - (self.candidates[i]:isConsumed() and 1 or 0)
+    --      of = of - skipped
+    --    end
+    --    if of <= 0 then
+    --      self.anchor = i
+    --    end
+    --  end
+    -- end
+    for i = 1, math.min(self.anchor, #self.candidates) do
+      self.candidates[i]:reset()
     end
+    self.anchor = 1
+    local idx = 1
+    while idx <= offset and self.anchor <= #self.candidates do
+      if self.candidates[self.anchor]:next() == nil then
+        self.anchor = self.anchor + 1
+      else
+        idx = idx + 1
+      end
+    end
+  else
+    -- 区分向前还是向后迭代
+    -- while diff > 0 do
+    --  判断可迭代数
+    --  完成迭代，就近迭代
+    --  更新 diff
+    --  未结束则更新 anchor
+    -- end
   end
+  -- TODO: 更新 self.ptr
 end
 
 --- Script Translation ------------------------------------------ {{{2
