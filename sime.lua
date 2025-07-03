@@ -1137,11 +1137,11 @@ function Datrie:forEachChildByte(state, callback)
   end
 end
 
-function Datrie:getNextChild(state, ignore_leaf, anchor_byte)
+function Datrie:getSiblingChild(state, ignore_leaf, anchor_byte, backward)
   local is_leaf, base = self:isLeaf(state)
   if ignore_leaf and is_leaf then return nil end
   base = math.abs(base or 0)
-  for byte = anchor_byte or 0, 255 do
+  for byte = anchor_byte or backward and 255 or 0, backward and 0 or 255, backward and -1 or 1 do
     local child_state = self:step(state, byte, base)
     if child_state then
       return child_state, byte
@@ -1332,7 +1332,7 @@ function Dict:push(key, value)
   local key_state = self.key:insert(Datrie.INITIAL_STATE, { (key .. '\t'):byte(1, -1) })
   local leaf_byte = 0
   while true do
-    local leaf_state, byte = self.key:getNextChild(key_state, true, leaf_byte)
+    local leaf_state, byte = self.key:getSiblingChild(key_state, true, leaf_byte)
     if leaf_state and self.key:getBase(leaf_state) == value_state then
       break
     elseif byte then leaf_byte = byte + 1
@@ -1443,20 +1443,22 @@ end
 ---返回正值时为一般 DATrie 索引，nil 为迭代器无后继
 ---负值保留，可用于表示约定候选项
 ---@return integer?
-function DictIter:next()
+function DictIter:next(backward)
   if not self.dict:isLoaded() then self.dict:load() end
   if self.current_state == nil then
-    if self.root_state ~= nil and self.ptr == 0 then
+    if self.root_state ~= nil and
+      (not backward and self.ptr == 0 or backward and self.ptr > 1) then
       self.current_state = self.root_state
     else
-      assert(self.ptr > 1 or self.ptr <= 1 and self.root_state == nil)
-      self.ptr = math.max(self.ptr, 1)
+      assert(not backward and (self.ptr > 1 or self.ptr <= 1 and self.root_state == nil)
+        or backward and (self.ptr == 0 or self.ptr == 1 and self.root_state == nil))
+      self.ptr = backward and 0 or math.max(self.ptr, 1)
       return
     end
   end
-  self.ptr = self.ptr + 1
+  self.ptr = self.ptr + (backward and -1 or 1)
   repeat
-    local next_state, new_byte = self.dict.key:getNextChild(self.current_state, true)
+    local next_state, new_byte = self.dict.key:getSiblingChild(self.current_state, true, nil, backward)
 
     if next_state and new_byte then
       table.insert(self.bytes, new_byte)
@@ -1466,7 +1468,7 @@ function DictIter:next()
       while self.bytes[1] do
         local current_byte = table.remove(self.bytes)
         local parent_state = assert(self.dict.key:getCheck(self.current_state), "Invalid state")
-        local sibling_state, sibling_byte = self.dict.key:getNextChild(parent_state, true, current_byte + 1)
+        local sibling_state, sibling_byte = self.dict.key:getSiblingChild(parent_state, true, current_byte + (backward and -1 or 1), backward)
         if sibling_state then
           table.insert(self.bytes, sibling_byte)
           self.current_state = sibling_state
@@ -1534,7 +1536,7 @@ function DictIter:getFirstChild(state)
   if not self.dict:isLoaded() then self.dict:load() end
   if state == nil or self.dict.key:isSpare(state) then return nil end
   while state and not self.dict.key:isLeaf(state) do
-    state = self.dict.key:getNextChild(state, true)
+    state = self.dict.key:getSiblingChild(state, true)
   end
   return state
 end
