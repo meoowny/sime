@@ -997,9 +997,6 @@ function DictIter:init(dict, root_state)
   self.root_state, self.current_state = root_state, root_state
   self.ptr = 0
 end
-function DictIter:getPtr()
-  return self.ptr
-end
 function DictIter:reroot(root_state)
   self.root_state = root_state
   self.current_state = root_state
@@ -1053,17 +1050,28 @@ function DictIter:next(backward)
   until self.current_state == nil or self.dict.key:isLeaf(self.current_state)
   return self.current_state
 end
+function DictIter:seek(offset)
+  local diff = math.abs(self.ptr - offset)
+  if offset < diff then
+    self:reset():skip(offset)
+  else
+    self:skip(diff, offset < self.ptr)
+  end
+end
 function DictIter:skip(n, backward)
   for _ = 1, n do
     if self:next(backward) == nil then break end
   end
   return self
 end
+function DictIter:getPtr()
+  return self.ptr
+end
 function DictIter:peek()
   return self.current_state
 end
 function DictIter:isConsumed()
-  return self.current_state == nil
+  return self.current_state == nil and self.ptr > 0
 end
 function DictIter:reset()
   self.current_state = self.root_state
@@ -1372,13 +1380,7 @@ function SimpleTranslation:isConsumed()
   return self.candidate:isConsumed()
 end
 function SimpleTranslation:seekCandidate(offset)
-  local ptr = self.candidate:getPtr()
-  local diff = math.abs(ptr - offset)
-  if offset < diff then
-    self.candidate:reset():skip(offset)
-  else
-    self.candidate:skip(diff, offset < ptr)
-  end
+  self.candidate:seek(offset)
 end
 local ComplexTranslation = Class()
 function ComplexTranslation:init(cands)
@@ -1413,17 +1415,27 @@ function ComplexTranslation:isConsumed()
     and self.candidates[self.anchor]:isConsumed()
 end
 function ComplexTranslation:seekCandidate(offset)
-  for i = 1, math.min(self.anchor, #self.candidates) do
-    self.candidates[i]:reset()
-  end
-  self.anchor = 1
-  local idx = 1
-  while idx <= offset and self.anchor <= #self.candidates do
-    if self.candidates[self.anchor]:next() == nil then
-      self.anchor = self.anchor + 1
-    else
-      idx = idx + 1
+  local of, sign, anchor = offset, false, self.anchor
+  for i, cand in ipairs(self.candidates) do
+    if i > anchor then break end
+    if of > 0 and not sign then
+      local new_of = of - cand:getPtr() + 1
+      if cand:isConsumed() and new_of >= 0 then
+        of = new_of
+        goto continue
+      end
     end
+    self.anchor = sign and self.anchor or i
+    sign = true
+    if sign or of == 0 then cand:reset() end
+    ::continue::
+  end
+  while of > 0 do
+    local cand = self.candidates[self.anchor]
+    cand:seek(of)
+    local is_consumed = cand:isConsumed() and 1 or 0
+    of = of - (cand:getPtr() - is_consumed)
+    self.anchor = self.anchor + is_consumed
   end
 end
 local ScriptTranslation = Class({}, SimpleTranslation)
