@@ -1962,9 +1962,9 @@ function ComplexTranslation:seekCandidate(offset)
         goto continue
       end
     end
+    if sign or of == 0 then cand:reset() end
     self.anchor = sign and self.anchor or i
     sign = true
-    if sign or of == 0 then cand:reset() end
     ::continue::
   end
 
