@@ -1402,11 +1402,10 @@ function ComplexTranslation:next()
   return state ~= nil
 end
 function ComplexTranslation:peek()
-  local anchor = self.anchor
-  local state = self.candidates[anchor]:peek()
-  local comment = self.candidates[anchor]:getCurrentComment()
-  return NewCandidate(state, comment, function(cand)
-    return self.candidates[anchor]:getValue(cand.text)
+  local cand = self.candidates[self.anchor]
+  local state, comment = cand:peek(), cand:getCurrentComment()
+  return NewCandidate(state, comment, function(c)
+    return cand:getValue(c.text)
   end)
 end
 function ComplexTranslation:isConsumed()
@@ -1425,9 +1424,9 @@ function ComplexTranslation:seekCandidate(offset)
         goto continue
       end
     end
+    if sign or of == 0 then cand:reset() end
     self.anchor = sign and self.anchor or i
     sign = true
-    if sign or of == 0 then cand:reset() end
     ::continue::
   end
   while of > 0 do
