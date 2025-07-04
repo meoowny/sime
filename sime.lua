@@ -1937,11 +1937,10 @@ function ComplexTranslation:next()
 end
 
 function ComplexTranslation:peek()
-  local anchor = self.anchor
-  local state = self.candidates[anchor]:peek()
-  local comment = self.candidates[anchor]:getCurrentComment()
-  return NewCandidate(state, comment, function(cand)
-    return self.candidates[anchor]:getValue(cand.text)
+  local cand = self.candidates[self.anchor]
+  local state, comment = cand:peek(), cand:getCurrentComment()
+  return NewCandidate(state, comment, function(c)
+    return cand:getValue(c.text)
   end)
 end
 
