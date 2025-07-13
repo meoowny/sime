@@ -86,6 +86,7 @@ end
 
 local function set_candidates_win(composition)
   if composition:isComposing() then
+    -- 输入状态获取与处理
     local input = composition:getInput()
     buf_config.width = #input
     local selected_candidate = composition:getSelectedCandidateId()
@@ -97,11 +98,13 @@ local function set_candidates_win(composition)
       return cand
     end):totable()
 
+    -- 候选框缓存区创建与填充
     local need_to_redraw = isInNormalOrCommand()
     if M.buf_id == 0 or not vim.api.nvim_buf_is_valid(M.buf_id) then
       M.buf_id = vim.api.nvim_create_buf(false, true)
     end
     vim.api.nvim_buf_set_lines(M.buf_id, 0, -1, false, lines)
+    -- 候选框配置调整，包括标题、高度、位置
     buf_config.title = input
     buf_config.height = math.max(#lines, 1)
     if need_to_redraw then
@@ -113,19 +116,24 @@ local function set_candidates_win(composition)
       buf_config.row = 1
       buf_config.col = 0
     end
+    -- 候选框高亮处理
     if selected_candidate > 0 then
       -- vim.api.nvim_buf_add_highlight(M.buf_id, -1, "SimeSelected", selected_candidate - 1, 3, -1)
       vim.hl.range(M.buf_id, vim.api.nvim_create_namespace("sime"), "SimeSelected", {selected_candidate - 1, 3}, {selected_candidate - 1, -1})
     end
     if M.win_id == 0 or not vim.api.nvim_win_is_valid(M.win_id) then
+      -- 显示候选框
       M.win_id = vim.api.nvim_open_win(M.buf_id, false, buf_config)
     else
+      -- 更新候选内容
       vim.api.nvim_win_set_config(M.win_id, buf_config)
     end
+    -- 屏幕重绘
     if need_to_redraw then
       vim.cmd.redraw()
     end
   else
+    -- 关闭候选框
     if M.win_id ~= 0 and vim.api.nvim_win_is_valid(M.win_id) then
       vim.api.nvim_win_close(M.win_id, false)
     end
